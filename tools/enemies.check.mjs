@@ -853,7 +853,7 @@ section('수정 확인: 분열·보호막·풀·호출·불러오기·회차(FSM
   let kids = E.list.filter((e) => e.alive && e.split);
   ok(kids.length === 2 && kids.every((k) => k.aggro && k.state !== 'flee' && k.state !== 'waver'), '분열체는 나오자마자 달아나지 않는다: ' + kids.map((k) => k.state + '/' + k.aggro).join(' '));
   ok((w2.state === 'waver' || (w2.state === 'attack' && w2.atkPhase === 'active')) && w2.aggro, '우두머리를 잃은 늑대는 주춤한다(달아나지 않는다): ' + w2.state);
-  ok(deadEv.length === 1 && deadEv[0].split === false && deadEv[0].summoned === false, 'enemy:dead {split:false, summoned:false} (정예 본체)');
+  ok(deadEv.length === 1 && deadEv[0].split === false && deadEv[0].summoned === false && deadEv[0].reinforce === false, 'enemy:dead {split:false, summoned:false} (정예 본체)');
   E.applyHit(kids[0], { dmg: 99999, kind: 'light' });
   ok(deadEv.length === 2 && deadEv[1].split === true && deadEv[1].essence === 0 && deadEv[1].summoned === false, 'enemy:dead {split:true} (분열체)');
   const sm = E.spawn('chaff', 4, 4, { aggro: true, noBurrow: true, essence: 0 }), sm2 = E.spawn('chaff', 5, 4, { aggro: true, noBurrow: true, summoned: true });
@@ -1093,6 +1093,8 @@ section('연출가 시스템(증원·매복 규칙)');
   const cs = E.list.filter((e) => e.source === 'director');
   ok(cs.length >= 1 && cs.every((e) => e.kind === 'chaff') && rein.length === 1 && rein[0].why === 'call', '호출 증원: ' + cs.length + '체');
   ok(D.core.stats.calls === 1, '호출 집계');
+  { let dd = null; const od = events.on('enemy:dead', (x) => { dd = x; }); const e0 = essence; E.applyHit(cs[0], { dmg: 99999, kind: 'light' }); if (typeof od === 'function') od();
+    ok(dd && dd.reinforce === true && dd.summoned === false && dd.split === false && essence > e0, '연출가 증원 처치: enemy:dead {reinforce:true, summoned:false}, 진액 지급'); }
   // 예산이 바닥나면 더 오지 않는다
   D.core.cycleBudget = 0;
   g2.events.emit('enemy:called', { enemy: caller, pos: caller.pos });

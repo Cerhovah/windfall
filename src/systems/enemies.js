@@ -1249,7 +1249,8 @@ export const enemiesSystem = {
     if (this._caller === e) this._caller = null;
     this._unbond(e);
     // split(분열체)·summoned(진액 없이 불려 나온 것)는 전리품 쪽이 온전한 처치로 세지 않는다
-    g.events?.emit('enemy:dead', { enemy: e, kind: e.kind, essence: granted, granted: true, execute: exec, executed: exec, elite: e.isElite, affixes: e.affixes, split: e.split, summoned: e.summoned, pos: e.pos, source: hit?.source, by: hit?.kind });
+    // reinforce: 연출가가 보낸 매복·증원·호출 증원. 진짜 싸움이라 전리품도 처치 수도 그대로다(표식일 뿐, summoned가 아니다).
+    g.events?.emit('enemy:dead', { enemy: e, kind: e.kind, essence: granted, granted: true, execute: exec, executed: exec, elite: e.isElite, affixes: e.affixes, split: e.split, summoned: e.summoned, reinforce: e.source === 'director', pos: e.pos, source: hit?.source, by: hit?.kind });
     // 사기: 우두머리·정예가 쓰러지거나 꺾기를 보면 약한 적이 주춤한다(달아나지 않는다)
     if (e.leader || e.isElite) this._morale(e, e.isElite ? 'elite' : 'leader');
     else if (exec) this._morale(e, 'execute');

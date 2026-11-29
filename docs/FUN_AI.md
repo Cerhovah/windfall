@@ -135,7 +135,7 @@
 
 **이름표**: 512×512 판에 38px 밝은 글자(#f7f2e6)와 8px 어두운 외곽선. 7 m 밖부터 20 m까지 거리에 맞춰 커져서 화면에서 같은 크기로 보인다(34 m까지 보임). 예전에는 6 m에서 글자 높이 8px쯤이었다.
 
-`e.isElite`, `e.affixes`, `enemy:dead {affixes, split, summoned}`를 보상 쪽에 넘긴다. `split`은 분열체, `summoned`는 진액 없이 불려 나온 것(보스 소환 등)이다. 둘 다 온전한 처치로 세지 않도록 넘긴다. 연출가 증원은 `summoned`가 아니다(진액을 준다. `enemy.source === 'director'`로 가릴 수 있다).
+`e.isElite`, `e.affixes`, `enemy:dead {affixes, split, summoned}`를 보상 쪽에 넘긴다. `split`은 분열체, `summoned`는 진액 없이 불려 나온 것(보스 소환 등)이다. 둘 다 온전한 처치로 세지 않도록 넘긴다. 연출가가 보낸 매복·증원·호출 증원은 진짜 싸움이라 `summoned`가 아니다(진액·전리품·처치 수 그대로). 구분이 필요하면 `enemy:dead {reinforce:true}`를 본다.
 
 ## 6. 알림 (소리 + 표식)
 
