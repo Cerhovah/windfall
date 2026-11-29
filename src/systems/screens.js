@@ -617,7 +617,7 @@ export const screensSystem = {
     const items = game.sys.items;
     const gear = st.gear || { weapons: [], main: 0, armor: {}, charms: [] };
     const A5 = { ARMOR: ITEMDATA.ARMOR || {}, LAMPS: ITEMDATA.LAMPS || {}, CHARMS: ITEMDATA.CHARMS || {} };
-    const nameOf = (id, table, key) => { if (!id) return ''; const d = A5[key]?.[id]; return d?.name || table[id]?.name || (typeof table[id] === 'string' ? table[id] : '') || id; };
+    const nameOf = (id, table, key) => { if (!id) return ''; const d = A5[key]?.[id]; return plain(game, d?.name || table[id]?.name || (typeof table[id] === 'string' ? table[id] : '') || id); };
     const wsec = h('div.tw-sec', {}, h('h3', {}, '무기', h('span.tw-count', {}, h('span.key', {}, 'X'), ' 교체')));
     const wgrid = h('div.tw-grid2');
     let wl = null;
@@ -708,8 +708,8 @@ export const screensSystem = {
         ...[['소금물 병', `${it.flask ?? 0} / ${it.flaskMax ?? 3}`], ['병 조각', it.flaskShards || 0], ['회복 앰플', it.ampoule || 0], ['등불 기름', Math.round(it.oil ?? 0)],
           ['소금 한 줌', it.saltPinch || 0], ['불씨 단지', it.emberPot || 0], [isOpen(game) ? '경험치' : '진액', Math.round(st.essence || 0)], [isOpen(game) ? '은화' : '소금', Math.round(st.salt || 0)],
           ['약초 달인 물', it.tonic || 0], ['재얼음 숫돌', it.whetstone || 0],
-          ['고철', it.scrap || 0], ['재얼음', it.iceShard || 0], ['약초', it.herb || 0], ['과심석', it.coreStone || 0], [isOpen(game) ? '경험치 덩이' : '진액 덩이', it.essenceLump || 0], ['잔향 조각', it.echoShard || 0]]
-          .filter(([k]) => !(isOpen(game) && (k === '잔향 조각' || k === '회복 앰플') && !(k === '회복 앰플' ? it.ampoule : it.echoShard)))
+          ['고철', it.scrap || 0], ['재얼음', it.iceShard || 0], ['약초', it.herb || 0], ['과심석', it.coreStone || 0], [isOpen(game) ? '경험치 덩이' : '진액 덩이', it.essenceLump || 0], [isOpen(game) ? '빛바랜 조각' : '잔향 조각', it.echoShard || 0]]
+          .filter(([k]) => !(isOpen(game) && (k === '빛바랜 조각' || k === '회복 앰플') && !(k === '회복 앰플' ? it.ampoule : it.echoShard)))
           .map(([k, v]) => h('div.tw-stat', {}, h('span', {}, k), h('b', {}, String(v))))));
     // 퀵아이템 칸(V로 사용, 1~4로 선택): 눌러서 가진 것 중 다음 것으로 바꾼다
     if (items?.cycleQuick && Array.isArray(gear.quick)) {

@@ -12,7 +12,7 @@
 //   pendingChoice                 — { id, pos, options } after B2 dies, until choose() is called
 //
 // Open world (state.mode 'open', docs/OPEN_WORLD.md): no quest gates. Every boss waits in its arena and the fight starts
-// when the player walks in (OPEN_TRIGGER_R from the centre where a rest site or village shares the arena; the root needs
+// by an explicit challenge at the marker inside the arena (E: bosses.challenge(id); never by proximity; the root needs
 // the abyss, which opens at 3 bosses). boss:dead pays OPEN_BOSS_XP / OPEN_BOSS_COIN (first kill) or ×OPEN_BOSS_REMATCH.
 // After a rest a defeated boss can be challenged again from a prompt at the arena centre (rematch(id)); B2's choice
 // resolves by itself ('end'). The system-voice lines and Hasol's whispers are story-only and stay silent.
@@ -2580,7 +2580,9 @@ class RootBoss extends BossBase {
     if (!short) this.sys.say(stageText(this.def.text.intro, this.stage));
     this.shotDist = 22; this.shotHeight = 6; this.shotLook = 6;
   }
-  onFightStart() { this.cool = 1.2; this.sys.banner(this.def.text.phaseName[0], this.def.short); }
+  /** 단계 이름: 이야기 모드는 창·무명·잔향, 자유 탐험은 1~3단계. */
+  _phaseName(n) { return this.openTune ? `${n}단계` : this.def.text.phaseName[n - 1]; }
+  onFightStart() { this.cool = 1.2; this.sys.banner(this._phaseName(1), this.def.short); }
   invulnerable() { return this.phase === 2; }
   applyDamage(dmg, hit) {
     if (dmg <= 0 || this.phase === 2) return;
@@ -2594,7 +2596,7 @@ class RootBoss extends BossBase {
   checkPhase() { }
   onPhase(n) {
     const T = this.def.text;
-    this.sys.banner(T.phaseName[n - 1], this.def.short);
+    this.sys.banner(this._phaseName(n), this.def.short);
     if (n === 2) {
       this.hpMax = Math.round(this._phaseHp(1) * (this.hpMul || 1)); this.hp = this.hpMax;
       // 자유 탐험: 줄기가 다치지 않는 까닭을 화면에 적는다(핵을 먼저 부숴야 한다)
@@ -2793,7 +2795,7 @@ class RootBoss extends BossBase {
       const max = this.cores.reduce((a, c) => a + c.hpMax, 0) || Math.round(this._phaseHp(1) * (this.hpMul || 1));
       return { name: this.name, hp, max, extra: { phase: 2, label: this.openTune ? `핵 ${left}/${this.cores.length} — 핵을 먼저 부순다` : this.def.text.phaseName[1], sub } };
     }
-    return { name: this.name, hp: this.hp, max: this.hpMax, extra: { phase: this.phase, label: this.def.text.phaseName[this.phase - 1] } };
+    return { name: this.name, hp: this.hp, max: this.hpMax, extra: { phase: this.phase, label: this._phaseName(this.phase) } };
   }
   animate(dt) {
     if (!this.root) return;
@@ -3017,7 +3019,7 @@ export const bossesSystem = {
     if (!c) return;
     if (!m) {
       m = this._marks[id] = new THREE.Group();
-      const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.5, 1.5, 6), new THREE.MeshLambertMaterial({ color: '#4a4640', flatShading: true }));
+      const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.5, 1.5, 6), patchCharacter(lambert('#8a8378'), { rim: 1.0, key: 'boss' }));
       stone.position.y = 0.75;
       const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), new THREE.MeshBasicMaterial({ color: '#ff5a3c', fog: false }));
       flame.position.y = 2.05;

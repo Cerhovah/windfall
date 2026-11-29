@@ -41,7 +41,7 @@ function whaleSilhouette() {
 
 export const titleSystem = {
   name: 'title',
-  t: 0,
+  t: 3.2, // 처음 보이는 각도: 서쪽 바다 위에서 섬을 바라본다(0에서 시작하면 산허리 바로 옆이었다)
   init(game) {
     this.game = game;
     this._look = new THREE.Vector3();
@@ -57,18 +57,10 @@ export const titleSystem = {
   updateCamera(dt, game) {
     this.t += dt * 0.03;
     const cx = -300, cz = 330;
-    const r = 340;
-    const x = cx + Math.cos(this.t) * r, z = cz + Math.sin(this.t) * r;
-    // 시선이 언덕에 묻히지 않게: 보는 곳은 착지 고원 바로 위, 카메라는 그 사이의 땅보다 늘 높이 뜬다
-    let y = Math.max(height(x, z), 0) + 70;
+    // 도는 중심을 들판 쪽으로 옮겼다: 착지 고원을 중심으로 돌면 동쪽에서 섬 한가운데 산허리(높이 320)를 스쳐 화면이 비탈로 덮였다
+    const r = 300;
+    const x = -420 + Math.cos(this.t) * r, z = 420 + Math.sin(this.t) * r;
     const ly = Math.max(height(cx, cz), 0) + 25;
-    for (let i = 1; i < 10; i++) {
-      const k = i / 10, need = (Math.max(height(x + (cx - x) * k, z + (cz - z) * k), 0) + 16 - ly * k) / (1 - k);
-      if (need > y) y = need;
-    }
-    this._camY = this._camY == null ? y : this._camY + (y - this._camY) * Math.min(1, dt * 1.2);
-    y = Math.max(this._camY, Math.max(height(x, z), 0) + 30);
-    game.camera.position.set(x, y, z);
     const wp = this._whale();
     if (this.sil) {
       const show = !wp;
@@ -80,8 +72,23 @@ export const titleSystem = {
       }
     }
     const tgt = wp || (this.sil?.visible ? this.sil.position : LOOK_SKY);
-    // 섬 원경을 대부분 담도록 시선을 섬 쪽으로 기울인다
+    // 섬 원경을 대부분 담도록 시선을 섬 쪽으로 기울인다(보는 곳은 착지 고원 바로 위와 하늘의 고래 사이)
     this._look.set(cx, ly, cz).lerp(tgt, 0.42);
+    // 시선이 언덕에 묻히지 않게: 실제로 보는 방향의 부채꼴(±50°, 240 m) 안의 땅보다 늘 높이 뜬다. 가까운 비탈일수록 여유를 크게 둔다.
+    let y = Math.max(height(x, z), 0) + 70;
+    const fa = Math.atan2(this._look.x - x, this._look.z - z);
+    for (let da = -0.9; da <= 0.91; da += 0.3) for (const d of [25, 60, 100, 150, 240]) {
+      const need = Math.max(height(x + Math.sin(fa + da) * d, z + Math.cos(fa + da) * d), 0) + (d <= 100 ? 34 : 14);
+      if (need > y) y = need;
+    }
+    // 카메라 곁(120 m 안, 사방)의 비탈보다도 높이: 산허리를 스치며 돌 때 화면 절반이 언덕으로 덮이던 문제
+    for (let k = 0; k < 8; k++) for (const d of [30, 70, 120]) {
+      const need = Math.max(height(x + Math.sin(k * Math.PI / 4) * d, z + Math.cos(k * Math.PI / 4) * d), 0) + 38;
+      if (need > y) y = need;
+    }
+    this._camY = this._camY == null ? y : this._camY + (y - this._camY) * Math.min(1, dt * 1.2);
+    y = Math.max(this._camY, Math.max(height(x, z), 0) + 30);
+    game.camera.position.set(x, y, z);
     game.camera.lookAt(this._look);
     game.camera.fov = 52; game.camera.updateProjectionMatrix();
   },
