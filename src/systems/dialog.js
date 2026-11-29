@@ -524,7 +524,8 @@ export const dialogSystem = {
     if (!p) return;
     const want = this.isOpen;
     if (want && !this._locked) {
-      if (p.state !== 'locked') { p.lock('dialog'); this._locked = true; }
+      // never lock a dead player: lock() → unlock() would stand the corpse back up with 0 HP in the middle of the death rewind
+      if (p.state !== 'locked' && p.state !== 'dead') { p.lock('dialog'); this._locked = true; }
     } else if (!want && this._locked) {
       this._locked = false;
       if (p.lockReason === 'dialog') p.unlock();
