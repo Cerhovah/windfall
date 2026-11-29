@@ -1,0 +1,1406 @@
+// 화면(GDD §23): 일시정지, 탭 책(상태·장비·기술·계약·잔향첩·작황표·수확 실적·지도), 의뢰서(J), 설정, 조작 안내,
+// 대장간 openSmith(), 상점 openShop('native'|'maleum'), 데모 끝 showDemoEnd(). 다크 토큰은 ui/screens.css.
+// 다른 시스템은 game.sys.screens?.openBook?.('map') 처럼 방어 호출한다. A5 API(stats/items/contracts)가 있으면 그것을 쓰고,
+// 없으면 state를 직접 읽고 쓰는 대체 경로로 동작한다.
+import { h } from '../ui/ui.js';
+import '../ui/screens.css';
+import { exportSaveCode } from '../core/save.js';
+import { macroData } from '../world/heightfield.js';
+import { restoreMask } from '../world/restore.js';
+import { REGIONS } from '../data/regions.js';
+import { WEAPONS } from '../data/weapons.js';
+import * as ITEMDATA from '../data/items.js';
+import { GODS, MALEUM_SKILLS, NATIVE_SKILLS, ORIGINS, chapterTitle } from '../data/maleum.js';
+
+// ------------------------------------------------------------------ shared helpers (exports kept for other modules)
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+function sfx(game, n, o) { try { game.audio?.sfx?.(n, o); } catch (_) { /* audio not started */ } }
+
+export function josa(word, withBatchim, without) {
+  const s = String(word);
+  const c = s.charCodeAt(s.length - 1);
+  if (c >= 0xac00 && c <= 0xd7a3) return s + (((c - 0xac00) % 28) ? withBatchim : without);
+  return s + withBatchim.replace(/^(이|을|은|과)$/, (m) => ({ 이: '이(가)', 을: '을(를)', 은: '은(는)', 과: '과(와)' }[m]));
+}
+/** '으로' or '로' after a word (ㄹ 받침 and vowels take '로'). */
+function toRo(word) {
+  const s = String(word || '').trim();
+  const c = s.charCodeAt(s.length - 1);
+  if (c >= 0xac00 && c <= 0xd7a3) { const j = (c - 0xac00) % 28; return j && j !== 8 ? '으로' : '로'; }
+  return /[036]$/.test(s) ? '으로' : '로';
+}
+export function fmtPlayTime(sec = 0) {
+  const m = Math.floor(sec / 60), hh = Math.floor(m / 60);
+  if (hh > 0) return `${hh}시간 ${m % 60}분`;
+  return m > 0 ? `${m}분` : '0분';
+}
+const KEY_NAMES = {
+  Space: 'Space', Tab: 'Tab', Escape: 'Esc', Enter: 'Enter', Backspace: 'Bksp', ShiftLeft: '왼 Shift', ShiftRight: '오른 Shift',
+  ControlLeft: '왼 Ctrl', ControlRight: '오른 Ctrl', AltLeft: '왼 Alt', AltRight: '오른 Alt', MetaLeft: 'Win', MetaRight: 'Win',
+  ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', CapsLock: 'Caps', Backquote: '`', Minus: '-', Equal: '=',
+  BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
+  Insert: 'Ins', Delete: 'Del', Home: 'Home', End: 'End', PageUp: 'PgUp', PageDown: 'PgDn',
+  Mouse0: '좌클릭', Mouse1: '휠 클릭', Mouse2: '우클릭', Mouse3: '마우스 4', Mouse4: '마우스 5',
+};
+export function keyLabel(code) {
+  if (!code) return '없음';
+  if (KEY_NAMES[code]) return KEY_NAMES[code];
+  let m = code.match(/^Key([A-Z])$/); if (m) return m[1];
+  m = code.match(/^Digit(\d)$/); if (m) return m[1];
+  m = code.match(/^Numpad(.+)$/); if (m) return '숫자패드 ' + m[1];
+  return code;
+}
+export async function copyText(text) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch (_) { /* fall back */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (_) { return false; }
+}
+
+// ------------------------------------------------------------------ data tables (display fallbacks; A5 데이터가 있으면 그쪽 이름 우선)
+export const ARMOR = {
+  fall: { name: '낙하 당시 옷', head: 2, body: 6, weight: 3 },
+  quilt: { name: '염막 잠수복(누비)', head: 4, body: 10, weight: 6 },
+  miner: { name: '쇠울음 광부 가죽', head: 6, body: 14, weight: 10 },
+  clerk: { name: '마름 서기복', head: 8, body: 18, weight: 7, maleum: true },
+  firekeeper: { name: '불지기 망토', head: 5, body: 12, weight: 5 },
+};
+export const LAMPS = { old: '낡은 휴대등', yeommak: '염막 등잔', firekeeper: '불지기 등' };
+export const CHARMS = {
+  saltKnot: { name: '소금 매듭', desc: '방어 +4' }, shellBell: { name: '조개 방울', desc: '구르기 기력 −2' }, rustNail: { name: '녹슨 못', desc: '근력 +1' },
+  mossPouch: { name: '이끼 주머니', desc: '독 저항' }, emberTooth: { name: '잿불 이빨', desc: '꺾기 피해 +10%' }, wick: { name: '등잔 심지', desc: '기름 +15%' },
+  netScrap: { name: '그물 조각', desc: '낙하 피해 −30%' }, harpoonTip: { name: '작살촉', desc: '찌르기 +8%' },
+  whiteSeal: { name: '흰 도장', desc: '튕겨내기 판정 +0.03초. 착용 중 당도 +1/2분', maleum: true },
+  receipt: { name: '접수표', desc: '진액 +25%. 착용 중 당도 +1/2분', maleum: true },
+  ledgerPage: { name: '장부 쪽', desc: '마름 스킬 재사용 −30%. 착용 중 당도 +1/2분', maleum: true },
+  ripener: { name: '숙성 촉진제', desc: '최대 체력 +20. 착용 중 당도 +1/2분', maleum: true },
+};
+const MEM_KIND = { person: '사람', people: '사람', place: '장소', sense: '감각', name: '이름 글자', origin: '출신' };
+
+/** 강화 비용(§11.1). lv = 도달할 단계(1..5). trust = 쇠울음 신뢰 요구치. */
+export const UPGRADE_TABLE = [null,
+  { scrap: 4, essence: 150, trust: 0 },
+  { scrap: 8, iceShard: 2, essence: 300, trust: 0 },
+  { scrap: 12, salt: 20, essence: 600, trust: 1 },
+  { coreStone: 1, essence: 1000, trust: 2 },
+  { coreStone: 3, essence: 1600, trust: 3 },
+];
+export const MAT_NAMES = { scrap: '고철', iceShard: '재얼음', salt: '소금', coreStone: '과심석', essence: '진액', herb: '약초' };
+export function upgradeCost(lv) { return UPGRADE_TABLE[lv] || null; }
+/** 무기 AP 대체 계산: base × (1 + 0.1×강화) × (정산 1.25). */
+export function weaponAPFallback(id, lv = 0, settled = false) {
+  const w = WEAPONS[id];
+  return w ? Math.round(w.base * (1 + 0.1 * lv) * (settled ? 1.25 : 1)) : 0;
+}
+/** 원주민 가격(§21): 당도 50 이상 +40%, 신뢰 4 이상 −20%. */
+export function nativePrice(base, sugar = 0, trust = 0) {
+  let p = base;
+  if (sugar >= 50) p *= 1.4;
+  if (trust >= 4) p *= 0.8;
+  return Math.max(1, Math.round(p));
+}
+/** 마름 상점 결제 상한: 기준 최대 체력의 50%. */
+export function maleumCanPay(spent, price, baseMax) { return spent + price <= Math.floor(baseMax * 0.5); }
+
+export const NATIVE_GOODS = [
+  { id: 'oil', name: '등불 기름', desc: '기름 +50.', price: 6, give: { oil: 50 } },
+  { id: 'emberPot', name: '불씨 단지', desc: '투척. 반경 3 m 화염 6초. 소지 5.', price: 15, give: { emberPot: 1 }, cap: { emberPot: 5 } },
+  { id: 'quilt', name: '염막 잠수복(누비)', desc: '머리 4 / 몸 10. 무게 6.', price: 60, armor: 'quilt', trust: ['yeommak', 3] },
+  { id: 'miner', name: '쇠울음 광부 가죽', desc: '머리 6 / 몸 14. 무게 10.', price: 120, armor: 'miner', trust: ['soeul', 1] },
+];
+export const MALEUM_GOODS = [
+  { id: 'settled', name: '정산된 무기', desc: '지금 쥔 무기의 AP +25%.', price: 12, kind: 'settle' },
+  { id: 'clerk', name: '마름 서기복', desc: '머리 8 / 몸 18. 착용 중 당도 +1/분.', price: 16, armor: 'clerk' },
+  { id: 'whiteSeal', name: '흰 도장', desc: CHARMS.whiteSeal.desc, price: 8, charm: 'whiteSeal' },
+  { id: 'receipt', name: '접수표', desc: CHARMS.receipt.desc, price: 8, charm: 'receipt' },
+  { id: 'ledgerPage', name: '장부 쪽', desc: CHARMS.ledgerPage.desc, price: 8, charm: 'ledgerPage' },
+  { id: 'ripener', name: '숙성 촉진제', desc: CHARMS.ripener.desc, price: 8, charm: 'ripener' },
+  { id: 'ampoule', name: '회복 앰플', desc: '즉시 체력 60% 회복, 당도 +4. 소지 3.', price: 2, give: { ampoule: 1 }, cap: { ampoule: 3 } },
+  { id: 'flaskShard', name: '병 조각', desc: '2개로 소금물 병 +1(최대 6).', price: 10, give: { flaskShards: 1 } },
+];
+
+/** 불씨터 대체 표(§14.3). restSites.sites가 있으면 그쪽을 쓴다. */
+export const REST_FALLBACK = [
+  { id: 'first', name: '첫 흰 등', kind: 'lamp', x: -280, z: 345 },
+  { id: 'gate', name: '선별장 문', kind: 'lamp', x: -300, z: 300 },
+  { id: 'binul', name: '빈울 우물', kind: 'lamp', x: -540, z: 580 },
+  { id: 'lighthouse', name: '불지기 등대', kind: 'hearth', x: 815, z: 755 },
+  { id: 'yeommak', name: '염막 공동 화덕', kind: 'hearth', x: 640, z: 700 },
+  { id: 'flats', name: '소금 갯벌 끝', kind: 'lamp', x: 470, z: 640 },
+  { id: 'smithy', name: '쇠울음 대장간', kind: 'hearth', x: 530, z: -215 },
+  { id: 'ledger', name: '장부의 문 아래', kind: 'lamp', x: 740, z: -360 },
+  { id: 'iki', name: '이끼사원', kind: 'hearth', x: -520, z: -200 },
+  { id: 'pilgrim', name: '순례자 길', kind: 'lamp', x: -420, z: -260 },
+  { id: 'bingmak', name: '빙막', kind: 'hearth', x: -120, z: -640 },
+  { id: 'endfire', name: '끝불 오두막', kind: 'hearth', x: 0, z: 200 },
+];
+export const BEACONS = [[1, -760, 380], [2, 930, 880], [3, 800, -420], [4, -760, -460], [5, 120, -830]];
+
+const ACTIONS = [
+  ['forward', '앞으로'], ['back', '뒤로'], ['left', '왼쪽'], ['right', '오른쪽'], ['sprint', '달리기'], ['dodge', '구르기'], ['jump', '점프 / 펼치기'],
+  ['attackL', '약공격'], ['attackH', '강공격(길게: 차지)'], ['guard', '막기 / 튕겨내기'], ['lock', '락온'], ['skill1', '계약 스킬 1'], ['skill2', '계약 스킬 2'],
+  ['skillM', '마름 스킬'], ['flask', '소금물 병'], ['useItem', '퀵아이템'], ['lantern', '등불'], ['swap', '무기 교체'], ['interact', '상호작용 · 꺾기'],
+  ['inventory', '상태창(탭 책)'], ['map', '지도'], ['journal', '의뢰서'], ['photo', '사진 모드'],
+];
+export const SETTINGS_DEFAULTS = {
+  master: 0.9, music: 0.55, sfx: 0.8, sensitivity: 1, invertY: false, subtitles: true, fontScale: 1, resScale: 1, shadows: true, quality: 'normal',
+  brightness: 1, comfort: false, fxIntensity: 1, damageNumbers: false, trueHpAssist: false, lenientBill: false, streamer: false, streamerDelay: 20,
+  slowRipen: false, hitstop: true,
+};
+const QUALITY = { low: { shadows: false, resScale: 0.75 }, normal: { shadows: true, resScale: 1 }, high: { shadows: true, resScale: 1.25 } };
+const BOOK_TABS = [['status', '상태'], ['gear', '장비'], ['skills', '기술'], ['contracts', '계약'], ['echo', '잔향첩'], ['rank', '작황표'], ['achieve', '수확 실적'], ['map', '지도']];
+export const DEMO_LINKS = { wishlist: '' };
+
+function head(title, sub, ref) {
+  return h('div.tw-head', {},
+    h('div.tw-title', {}, h('h2', {}, title), sub ? h('div.tw-sub', {}, sub) : null),
+    h('button.tw-x', { title: '닫기 (Esc)', onclick: () => ref.close && ref.close() }, '×'));
+}
+function rgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function mix3(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+
+export const screensSystem = {
+  name: 'screens',
+  _pauseDepth: 0,
+  _pauseOpen: false,
+  _book: null,
+  _mapBake: null,
+
+  init(game) {
+    this.game = game;
+    this._defaultBindings = structuredClone(game.input.bindings);
+    // 예전 키(lenientBilling) → regression이 읽는 lenientBill
+    if (game.settings.lenientBill === undefined && game.settings.lenientBilling !== undefined) game.settings.lenientBill = !!game.settings.lenientBilling;
+    for (const [k, v] of Object.entries(SETTINGS_DEFAULTS)) if (game.settings[k] === undefined) game.settings[k] = v;
+    this._baseExposure = null;
+    this.applyExtraSettings();
+    game.sys.settings = { name: 'settings', open: (opts) => this.openSettings(opts) };
+
+    game.events.on('ui:pause', (p) => { if (p?.handled) return; if (game.sys.regression?.isRewinding?.()) return; if (game.mode === 'play' && game.cutsceneDepth === 0 && !this._pauseOpen) this.openPause(); });
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement) { this._hadLock = true; return; }
+      if (!this._hadLock) return;
+      this._hadLock = false;
+      if (game.sys.quests?.wantsEsc?.()) { game.sys.quests.skip(); return; }
+      // 되감김 도중에는 멈추지 않는다(저장·타이틀로 가면 죽은 채로 남는다). 깨어난 뒤 다시 클릭하면 잡힌다.
+      if (game.sys.regression?.isRewinding?.()) return;
+      if (game.mode === 'play' && !game.ui.modalOpen && !game._suppressClickPrompt && game.cutsceneDepth === 0 && !this._pauseOpen) this.openPause();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (this._book && this._isTop(this._book.el) && (e.code === 'KeyQ' || e.code === 'KeyE')) {
+        const i = BOOK_TABS.findIndex(([k]) => k === this._book.tab);
+        const n = (i + (e.code === 'KeyE' ? 1 : BOOK_TABS.length - 1)) % BOOK_TABS.length;
+        this._setBookTab(BOOK_TABS[n][0]);
+        return;
+      }
+      if (e.key === '?' || (e.code === 'F1' && !game.dev)) {
+        if (e.code === 'F1') e.preventDefault();
+        if (this._sheetClose) { this._sheetClose(); return; }
+        if (game.mode === 'play' || game.mode === 'paused' || game.mode === 'title') this.openControls();
+      }
+    });
+    game.events.on('restore:changed', () => { if (this._book?.tab === 'map') this._renderBookTab(); });
+    // 대장간·원주민 상점 진입점(염막 상점 / 쇠울음 상점 / 쇠말의 모루). 위치는 villages가 지은 뒤 늦게 읽는다.
+    game.events.on('game:ready', () => this._registerShops());
+  },
+
+  onNewGame() { this.applyExtraSettings(); game_flushCodes(this.game); this._registerShops(); },
+  onLoad() { this.applyExtraSettings(); game_flushCodes(this.game); this._registerShops(); },
+
+  // ------------------------------------------------------------------ shop / smith entry points
+  _registerShops() {
+    const game = this.game;
+    if (this._shopIts || typeof game.addInteractable !== 'function') return;
+    const FAR = { x: 1e9, y: -1e9, z: 1e9, distanceTo: () => Infinity };
+    const V = () => game.sys.villages;
+    const pick = (fn) => { let cache = null; return () => { if (cache) return cache; let p = null; try { p = fn(); } catch (_) { p = null; } if (p && typeof p.distanceTo === 'function') cache = p; return cache || FAR; }; };
+    const free = () => game.mode === 'play' && !game.interior && game.cutsceneDepth === 0 && !game.ui.modalOpen;
+    const fl = (k) => game.state?.flags?.[k];
+    // 염막: 4화(소금값) 진입 뒤, 쇠울음: 5화(쇠울음) 진입 뒤. 쇠말이 수확되면 대장간은 닫힌다.
+    const yeommakOpen = () => !!fl('q.M07') || (game.state?.chapter || 1) >= 4;
+    const soeulOpen = () => !!fl('q.M10') || (game.state?.chapter || 1) >= 5;
+    const smithOpen = () => soeulOpen() && !fl('taken.soemal');
+    this._shopIts = [
+      game.addInteractable({
+        pos: pick(() => V()?.villages?.yeommak?.shop),
+        radius: 2.8, priority: 0.4, label: '상점 · 염막 (소금)',
+        enabled: () => free() && yeommakOpen(),
+        onInteract: () => this.openShop('native', { village: 'yeommak' }),
+      }),
+      game.addInteractable({
+        pos: pick(() => V()?.villages?.soeul?.shop),
+        radius: 2.6, priority: 0.4, label: '상점 · 쇠울음 (소금)',
+        enabled: () => free() && soeulOpen(),
+        onInteract: () => this.openShop('native', { village: 'soeul' }),
+      }),
+      game.addInteractable({
+        pos: pick(() => { const s = V()?.special?.smithy || V()?.villages?.soeul?.smithy; return s?.anvil || s?.forge || s?.pos; }),
+        radius: 2.6, priority: 0.5, label: '대장간 · 쇠말에게 맡기기',
+        enabled: () => free() && smithOpen(),
+        onInteract: () => this.openSmith(),
+      }),
+    ];
+  },
+
+  /**
+   * 플레이 → 타이틀 단일 경로. 보류 중인 결정(청구서, 기술 하사)은 해결하지 않고 버린다:
+   * 소유 시스템이 저장된 상태(L.due, skills.offered)에서 불러오기 때 다시 묻는다.
+   */
+  returnToTitle() {
+    const game = this.game;
+    if (this._quittingNow) return;
+    this._quittingNow = true;
+    game._quitting = true;
+    const R = game.sys.regression;
+    const MS = game.sys.maleumSkills;
+    const saved = MS ? { refuse: MS.refuse, offer: MS.offer } : null;
+    try {
+      // 청구서: bill을 비우면 _showBillLetter가 '!this.bill'에서 그냥 돌아간다(자동 징수 없음).
+      if (R) R.bill = null;
+      // 기술 하사: 닫힘을 '거절'로 기록하지 않고, 닫히는 스탯 창이 새 하사를 열지도 않게 한다.
+      if (MS) { MS.refuse = () => false; MS.offer = () => false; }
+      game.mode = 'title';
+      // 진행 중 스크립트·도전 컨트롤러·대기를 끊고 연출 루트(튜토리얼 상자, 타이머, 미터, 바, 암전)를 지운다.
+      try { game.sys.quests?._reset?.(); } catch (e) { console.error('[title] quests reset', e); }
+      try { game.sys.quests?.cine?.resetAll?.(); } catch (_) { /* ignore */ }
+      this._closeAll();
+      this._pauseDepth = 0;
+      this._pauseOpen = false;
+      if (game.sky) game.sky.paused = this._prevSkyPaused || false;
+      if (game.interior) { try { game.exitInterior(); } catch (e) { console.error('[title] exitInterior', e); } }
+      if (R) {
+        try { R.pulseEl?.classList?.remove('on'); } catch (_) { /* ignore */ }
+        try { R._noise?.(false); } catch (_) { /* ignore */ }
+        try { R._desat?.(0); } catch (_) { /* ignore */ }
+      }
+      try { game.ui.prompt(null); game.ui.showClickToPlay(false); } catch (_) { /* ignore */ }
+      game.mode = 'title';
+      try { game.events.emit('title:enter', {}); } catch (e) { console.error('[title:enter]', e); }
+    } finally {
+      if (MS && saved) { MS.refuse = saved.refuse; MS.offer = saved.offer; }
+      game._quitting = false;
+      this._quittingNow = false;
+    }
+    game.mode = 'title';
+    game.sys.title?.show?.();
+    // 끊긴 스크립트의 finally(end())가 다음 틱에 hudVisible을 되켜므로 타이틀에 머무는 동안 다시 끈다.
+    const hideHud = () => { if (game.mode === 'title') { game.hudVisible = false; try { game.sys.quests?.cine?.resetAll?.(); } catch (_) { /* ignore */ } } };
+    setTimeout(hideHud, 0);
+    setTimeout(hideHud, 300);
+  },
+
+  update(dt, game) {
+    const inp = game.input;
+    const want = inp.pressed('inventory') ? 'status' : inp.pressed('map') ? 'map' : null;
+    if (want) {
+      if (this._book && this._isTop(this._book.el)) {
+        if (this._book.tab === want) this._book.close(); else this._setBookTab(want);
+      } else if (game.mode === 'play' && !game.ui.modalOpen && game.cutsceneDepth === 0 && game.hudVisible) this.openBook(want);
+    } else if (inp.pressed('journal')) {
+      if (this._journal && this._isTop(this._journal.el)) this._journal.close();
+      else if (game.mode === 'play' && !game.ui.modalOpen && game.cutsceneDepth === 0) this.openJournal();
+    }
+    if (this._book && this._book.tab === 'map' && this._mapView) this._updateMapLive();
+  },
+
+  // ------------------------------------------------------------------ modal plumbing
+  _isTop(el) { const m = this.game.ui.modals; return m.length && m[m.length - 1].el === el; },
+  _open(el, opts = {}) {
+    const game = this.game;
+    const pausing = opts.pause !== false && game.mode === 'play';
+    if (pausing) this._pauseWorld();
+    el.addEventListener('mousedown', (e) => { if (e.target.closest && e.target.closest('button')) e.preventDefault(); });
+    el.addEventListener('keydown', (e) => { if (e.code === 'Tab') e.preventDefault(); });
+    let closed = false;
+    return game.ui.openModal(el, {
+      escClose: opts.escClose, silent: opts.silent,
+      onClose: () => { if (closed) return; closed = true; if (pausing) this._resumeWorld(); if (opts.onClose) opts.onClose(); },
+    });
+  },
+  _pauseWorld() {
+    const game = this.game;
+    if (this._pauseDepth++ === 0) {
+      this._prevSkyPaused = !!game.sky?.paused;
+      game.mode = 'paused';
+      if (game.sky) game.sky.paused = true;
+      game.ui.prompt(null);
+      game.ui.showClickToPlay(false);
+    }
+  },
+  _resumeWorld() {
+    const game = this.game;
+    this._pauseDepth = Math.max(0, this._pauseDepth - 1);
+    if (this._pauseDepth === 0) {
+      if (game.sky) game.sky.paused = this._prevSkyPaused || false;
+      if (game.mode === 'paused') game.mode = 'play';
+    }
+  },
+  _closeAll() {
+    const ui = this.game.ui;
+    let guard = 0;
+    while (ui.modals.length && guard++ < 30) { const top = ui.modals[ui.modals.length - 1]; top.close ? top.close() : ui.closeModal(top); }
+  },
+
+  /** 확인 대화 → Promise<boolean>. fine: 작은 글씨 한 줄(예: '반품 불가.'). */
+  confirm({ text, yes = '확인', no = '취소', danger = false, fine = '', sys = false }) {
+    return new Promise((resolve) => {
+      let done = false;
+      const ref = {};
+      const finish = (v) => { if (done) return; done = true; resolve(v); ref.close && ref.close(); };
+      const el = h('div.panel.tw.tw-dialog' + (sys ? '.sys' : ''), {},
+        h('div.tw-dlg-text', {}, text),
+        fine ? h('div.tw-fine', {}, fine) : null,
+        h('div.tw-dlg-btns', {},
+          h('button.btn.ghost', { onclick: () => { sfx(this.game, 'ui'); finish(false); } }, no),
+          h('button.btn' + (danger ? '.danger' : sys ? '.sys' : '.accent'), { onclick: () => { sfx(this.game, 'ui'); finish(true); } }, yes)));
+      ref.close = this._open(el, { pause: false, onClose: () => { if (!done) { done = true; resolve(false); } } });
+    });
+  },
+  notice({ title = '', text = '', button = '닫기' }) {
+    return new Promise((resolve) => {
+      const ref = {};
+      const el = h('div.panel.tw.tw-dialog', {}, title ? h('h2', {}, title) : null, h('div.tw-dlg-text', {}, text),
+        h('div.tw-dlg-btns', {}, h('button.btn', { onclick: () => ref.close() }, button)));
+      ref.close = this._open(el, { pause: false, onClose: resolve });
+    });
+  },
+  _msg(text) { this.game.ui.toast(text, '', 2600); },
+
+  // ------------------------------------------------------------------ pause
+  openPause() {
+    const game = this.game;
+    if (this._pauseOpen) return;
+    if (game.sys.regression?.isRewinding?.()) return;
+    this._pauseOpen = true;
+    try { game.save(); } catch (_) { /* save errors are toasted by game */ }
+    const st = game.state;
+    let region = '';
+    try { region = REGIONS[game.regionAtPlayer()]?.name || ''; } catch (_) { region = ''; }
+    const ref = {};
+    const go = (fn) => () => { sfx(game, 'ui'); fn(); };
+    const ch = st.chapter || 1;
+    const el = h('div.panel.tw.tw-pause', {},
+      h('div.tw-pause-top', {},
+        h('div.tw-pause-ch', {}, `제${ch}화 ${chapterTitle(ch)}`),
+        h('div.tw-pause-meta', {}, [region, `${st.day || 1}일째`, fmtPlayTime(st.playTime), `작황 시계 ${st.ledger?.clock ?? 0}/10`].filter(Boolean).join(' · '))),
+      h('div.tw-pause-menu', {},
+        h('button.btn', { onclick: go(() => ref.close()) }, '계속'),
+        h('button.btn', { onclick: go(() => { ref.close(); this.openBook('status'); }) }, '탭 책'),
+        h('button.btn', { onclick: go(() => { ref.close(); this.openBook('map'); }) }, '지도'),
+        h('button.btn', { onclick: go(() => { ref.close(); this.openJournal(); }) }, '의뢰서'),
+        h('button.btn', { onclick: go(() => this.openSettings()) }, '설정'),
+        h('button.btn', { onclick: go(() => this.openControls()) }, '조작 안내'),
+        h('button.btn.ghost', { onclick: go(() => this._saveCode()) }, '세이브 코드 발급'),
+        h('button.btn.ghost', { onclick: go(async () => {
+          const ok = await this.confirm({ text: '타이틀로 돌아간다. 마지막 불씨터 기록은 남는다.', yes: '타이틀로', no: '계속' });
+          if (!ok) return;
+          try { game.save(); } catch (_) { /* ignore */ }
+          this.returnToTitle();
+        }) }, '타이틀로')),
+      h('div.tw-fine', {}, '저장됨. 되감김 장부는 불러오기로 되돌릴 수 없다.'));
+    ref.close = this._open(el, { onClose: () => { this._pauseOpen = false; } });
+  },
+  async _saveCode() {
+    const game = this.game;
+    try {
+      game.save();
+      const code = await exportSaveCode(game.state);
+      const ok = await copyText(code);
+      this._msg(ok ? '세이브 코드를 복사했다.' : '복사가 막혔다. 코드 창에서 직접 복사할 것.');
+      if (!ok) game.sys.codes?.showCode?.(code, '세이브 코드');
+    } catch (e) { this._msg('코드를 만들지 못했다.'); }
+  },
+
+  // ------------------------------------------------------------------ journal (J)
+  openJournal() {
+    const game = this.game;
+    const ref = {};
+    const st = game.state;
+    const q = game.sys.quests;
+    let list = [];
+    try { list = q?.active?.() || []; } catch (_) { list = []; }
+    if (!Array.isArray(list)) list = Object.values(list);
+    const rows = list.map((it) => {
+      if (typeof it === 'string') { let info = null; try { info = q?.get?.(it) || null; } catch (_) { info = null; } return { title: info?.title || it, text: info?.text || info?.goal || '' }; }
+      return { title: it.title || it.name || it.id || '', text: it.text || it.goal || it.stepText || it.step?.text || '' };
+    });
+    const daily = game.sys.daily;
+    let cur = null, line = null;
+    try { cur = daily?.current?.() || null; } catch (_) { cur = null; }
+    try { line = daily?.hudLine?.() || null; } catch (_) { line = null; }
+    const quota = st.quota || {};
+    const task = quota.task;
+    const reopen = () => { ref.close(); this.openJournal(); };
+    let quotaCard;
+    if (cur) {
+      // daily.current(): {title, kind, progress, goal, done, refused, missStreak, canPay, canRefuse, text}
+      const prog = cur.kind === 'pay' ? '' : ` (${cur.progress} / ${cur.goal})`;
+      quotaCard = h('div.tw-card.sys', {}, h('div.nm', {}, (cur.title || line || '') + prog),
+        h('div.tw-sub', {}, cur.text || (cur.done ? '달성.' : cur.refused ? '거부 기록.' : `미달 누적 ${cur.missStreak || 0}일`)),
+        h('div.tw-row', {},
+          cur.kind === 'pay' && !cur.done && !cur.refused && typeof daily.pay === 'function' ? h('button.btn.sys.sm', { disabled: !cur.canPay, onclick: () => {
+            if (!daily.pay()) { this._msg('진액이 모자라다.'); return; }
+            reopen();
+          } }, cur.canPay ? `납부 (진액 ${cur.goal})` : `진액 부족 (${cur.goal})`) : null,
+          cur.canRefuse !== false && !cur.done && !cur.refused ? h('button.btn.ghost.sm', { onclick: async () => {
+            const ok = await this.confirm({ text: '이 할당을 거부한다.', fine: '거부 누적이 기록된다.', yes: '거부', no: '그만두기', danger: true });
+            if (!ok) return;
+            daily.refuse?.(); reopen();
+          } }, '거부') : null));
+    } else {
+      const taskText = line || (task ? (typeof task === 'string' ? task : task.title || task.text || task.name || '') : '');
+      const prog = !line && task && task.goal ? ` (${Math.min(task.progress || 0, task.goal)} / ${task.goal})` : '';
+      quotaCard = taskText ? h('div.tw-card.sys', {}, h('div.nm', {}, taskText + prog), h('div.tw-sub', {}, quota.done ? '달성.' : quota.refused ? '거부 기록.' : `미달 누적 ${quota.missStreak || 0}일`),
+        !quota.done && !quota.refused ? h('button.btn.ghost.sm', { onclick: async () => {
+          const ok = await this.confirm({ text: '이 할당을 거부한다.', fine: '거부 누적이 기록된다.', yes: '거부', no: '그만두기', danger: true });
+          if (!ok) return;
+          if (daily?.refuse) daily.refuse(); else { quota.refused = true; game.events.emit('quota:refuse', {}); game.maleum?.say?.('quota.refuse'); }
+          reopen();
+        } }, '거부') : null)
+        : h('div.tw-empty', {}, (st.chapter || 1) >= 4 ? '금일 할당 없음.' : '할당은 아직 발급되지 않았다.');
+    }
+    // 유품 전달(delivery.jobs): S01~S06
+    let jobs = null;
+    try { jobs = game.sys.delivery?.jobs?.() || null; } catch (_) { jobs = null; }
+    const jobRows = (jobs || []).filter((j) => j.status !== 'unknown');
+    const jobSec = jobs ? h('div.tw-sec.ember', {}, h('h3', {}, '돌려줄 것', h('span.tw-count', {}, `${(jobs || []).filter((j) => j.status === 'done').length} / ${jobs.length}`)),
+      jobRows.length ? jobRows.map((j) => h('div.tw-card.ember' + (j.status === 'done' ? '.dim' : ''), {},
+        h('div.nm', {}, j.title || j.sid, j.status === 'done' ? h('span.tw-chip', {}, '전함') : j.village ? h('span.tw-chip', {}, j.village) : null),
+        j.keepsake ? h('div.tw-sub', {}, `유품: ${j.keepsake}`) : null,
+        j.clue && j.status !== 'done' ? h('div.tw-desc', {}, j.clue) : null,
+        ...(j.status !== 'done' ? (j.extra || []).map((c) => h('div.tw-sub', {}, `— ${c}`)) : [])))
+        : h('div.tw-empty', {}, '주인이 있는 유품을 아직 줍지 않았다.')) : null;
+    // 주운 유품(collect.keepsakes)
+    let ks = null;
+    try { ks = game.sys.collect?.keepsakes?.() || null; } catch (_) { ks = null; }
+    let ksTotal = null;
+    try { ksTotal = game.sys.collect?.keepsakeTotal?.() ?? null; } catch (_) { ksTotal = null; }
+    const ksSec = ks ? h('div.tw-sec', {}, h('h3', {}, '유품', h('span.tw-count', {}, ksTotal ? `${ks.length} / ${ksTotal}` : String(ks.length))),
+      ks.length ? h('div.tw-grid2', {}, ...ks.map((k) => h('div.tw-card' + (k.delivery ? '.ember' : '.dim'), {}, h('div.nm', {}, k.name), h('div.tw-sub', {}, k.desc || ''))))
+        : h('div.tw-empty', {}, '아직 주운 것이 없다.')) : null;
+    // 생물(creatures.dexList): 3종
+    let dex = null;
+    try { dex = game.sys.creatures?.dexList?.() || null; } catch (_) { dex = null; }
+    const dexSec = dex && dex.length ? h('div.tw-sec', {}, h('h3', {}, '본 것', h('span.tw-count', {}, `${dex.filter((d) => d.seen).length} / ${dex.length}`)),
+      h('div.tw-grid2', {}, ...dex.map((d) => h('div.tw-card' + (d.seen ? '' : '.locked'), {},
+        h('div.nm', {}, d.seen ? d.name : '[ ? ]', d.rare ? h('span.tw-chip', {}, '드문 모습') : null),
+        h('div.tw-sub', {}, d.seen ? (d.region || '') : (d.region ? `${d.region}에서 볼 수 있다` : '')),
+        d.seen && d.rare && d.rareText ? h('div.tw-desc', {}, d.rareText) : null)))) : null;
+    const body = h('div.tw-body', {},
+      h('div.tw-sec', {}, h('h3', {}, '이야기'), rows.length ? rows.map((r) => h('div.tw-card.tw-quest', {}, h('div.nm', {}, r.title), r.text ? h('div.tw-sub', {}, r.text) : null)) : h('div.tw-empty', {}, '진행 중인 일이 없다.')),
+      h('div.tw-sec.sys', {}, h('h3', {}, '[안내] 필수 할당'), quotaCard),
+      jobSec, ksSec, dexSec);
+    const el = h('div.panel.tw.tw-journal', {}, head('의뢰서', '', ref), body, h('div.tw-foot', {}, h('span', {}, h('span.key', {}, 'J'), ' 닫기')));
+    this._journal = { el };
+    ref.close = this._open(el, { onClose: () => { this._journal = null; } });
+    this._journal.close = ref.close;
+  },
+
+  // ------------------------------------------------------------------ book
+  openBook(tab = 'status') {
+    const game = this.game;
+    if (this._book) { this._setBookTab(tab); return; }
+    const ref = {};
+    const tabs = h('div.tw-tabs');
+    for (const [k, label] of BOOK_TABS) tabs.appendChild(h('button.tw-tab', { 'data-k': k, onclick: () => { sfx(game, 'ui'); this._setBookTab(k); } }, label));
+    const body = h('div.tw-body');
+    const el = h('div.panel.tw.tw-book', {}, head('탭 책', '', ref), tabs, body,
+      h('div.tw-foot', {}, h('span', {}, h('span.key', {}, 'Q'), h('span.key', {}, 'E'), ' 넘기기'), h('span', {}, h('span.key', {}, 'Tab'), ' 상태'), h('span', {}, h('span.key', {}, 'M'), ' 지도'), h('span', {}, h('span.key', {}, 'Esc'), ' 닫기')));
+    this._book = { el, tabs, body, tab, close: null };
+    ref.close = this._open(el, { onClose: () => { this._book = null; this._mapView = null; } });
+    this._book.close = ref.close;
+    this._setBookTab(tab, true);
+  },
+  _setBookTab(tab, first = false) {
+    const b = this._book;
+    if (!b) return;
+    if (b.tab === tab && !first) return;
+    b.tab = tab;
+    for (const t of b.tabs.children) t.classList.toggle('on', t.getAttribute('data-k') === tab);
+    this._renderBookTab();
+  },
+  _renderBookTab() {
+    const b = this._book; if (!b) return;
+    const body = b.body;
+    body.innerHTML = '';
+    this._mapView = null;
+    body.className = 'tw-body tab-' + b.tab;
+    const r = {
+      status: () => this._renderStatus(body), gear: () => this._renderGear(body), skills: () => this._renderSkills(body),
+      contracts: () => this._renderContracts(body), echo: () => this._renderEcho(body), rank: () => this._renderRank(body),
+      achieve: () => this._renderAchieve(body), map: () => this._renderMap(body),
+    }[b.tab];
+    try { r?.(); } catch (e) { console.error('[screens tab]', b.tab, e); body.appendChild(h('div.tw-empty', {}, '[열람 권한 없음]')); }
+  },
+
+  // ---- 상태
+  _renderStatus(body) {
+    const game = this.game;
+    const sui = game.sys.systemUI;
+    const wrap = h('div.tw-status');
+    if (sui?.buildStatusWindow) wrap.appendChild(sui.buildStatusWindow().el);
+    else wrap.appendChild(h('div.mr-status', {}, '[안내] 상태 정보를 불러오는 중입니다.'));
+    const st = game.state, pts = st.stats?.pts || 0;
+    const stats = game.sys.stats;
+    if (pts > 0 && stats?.allocate) {
+      const names = [['str', '근력'], ['dex', '민첩'], ['vit', '지구'], ['sen', '감응'], ['wil', '의지']];
+      wrap.appendChild(h('div.tw-alloc', {}, h('span.tw-sub', {}, `잔여 포인트 ${pts}`),
+        ...names.map(([k, n]) => h('button.btn.sys.sm', { onclick: () => { stats.allocate(k); this._renderBookTab(); } }, `${n} +1`))));
+    }
+    body.appendChild(wrap);
+    // 특성(§10.6): stats.traits() → [{id, name, text, cond, owned, equipped}], 장착 3칸
+    let traits = null;
+    try { traits = stats?.traits?.() || null; } catch (_) { traits = null; }
+    const owned = (traits || []).filter((t) => t.owned);
+    if (owned.length) {
+      const eqN = owned.filter((t) => t.equipped).length;
+      body.appendChild(h('div.tw-sec', {}, h('h3', {}, '특성', h('span.tw-count', {}, `장착 ${eqN} / 3`)),
+        h('div.tw-grid2', {}, ...owned.map((t) => h('div.tw-card' + (t.equipped ? '.on' : '.dim'), {},
+          h('div.nm', {}, t.name || t.id, t.equipped ? h('span.tw-chip', {}, '장착') : null),
+          h('div.tw-sub', {}, t.text || t.desc || ''),
+          t.equipped
+            ? (stats.unequipTrait ? h('button.btn.sm.ghost', { onclick: () => { stats.unequipTrait(t.id); this._renderBookTab(); } }, '빼기') : null)
+            : (stats.equipTrait ? h('button.btn.sm', { disabled: eqN >= 3, onclick: () => { if (!stats.equipTrait(t.id)) this._msg('특성 칸이 가득 찼다.'); this._renderBookTab(); } }, '장착') : null))))));
+    }
+  },
+
+  // ---- 장비
+  _renderGear(body) {
+    const game = this.game, st = game.state;
+    const items = game.sys.items;
+    const gear = st.gear || { weapons: [], main: 0, armor: {}, charms: [] };
+    const A5 = { ARMOR: ITEMDATA.ARMOR || {}, LAMPS: ITEMDATA.LAMPS || {}, CHARMS: ITEMDATA.CHARMS || {} };
+    const nameOf = (id, table, key) => { if (!id) return ''; const d = A5[key]?.[id]; return d?.name || table[id]?.name || (typeof table[id] === 'string' ? table[id] : '') || id; };
+    const wsec = h('div.tw-sec', {}, h('h3', {}, '무기', h('span.tw-count', {}, h('span.key', {}, 'X'), ' 교체')));
+    const wgrid = h('div.tw-grid2');
+    let wl = null;
+    try { wl = items?.weapons?.() || null; } catch (_) { wl = null; }
+    gear.weapons.forEach((w, i) => {
+      const W = WEAPONS[w.id] || {};
+      const info = wl?.[i];
+      const ap = info?.ap ?? weaponAPFallback(w.id, w.lv || 0, !!w.settled);
+      const req = Object.entries(W.req || {}).map(([k, v]) => `${{ str: '근', dex: '민', vit: '지', sen: '감', wil: '의' }[k]} ${v}`).join(', ');
+      wgrid.appendChild(h('div.tw-card.tw-weapon' + (i === gear.main ? '.on' : ''), {},
+        h('div.nm', {}, info?.name || ((w.settled ? '정산된 ' : '') + (W.name || w.id) + (w.lv ? ` +${w.lv}` : '')), info && info.reqMet === false ? h('span.tw-chip.bad', {}, '요구 미달') : null, info?.alt ? h('span.tw-chip', {}, 'X 교체 대상') : null),
+        h('div.tw-sub', {}, `AP ${Math.round(ap)} · 무게 ${W.weight ?? '—'}${req ? ` · 요구 ${req}` : ''}`),
+        W.desc ? h('div.tw-desc', {}, W.desc + (w.settled ? ' 반품 불가.' : '')) : null,
+        i === gear.main ? h('span.tw-chip', {}, '손에 쥠') : h('button.btn.sm', { onclick: () => {
+          if (items?.setMain) items.setMain(i); else { gear.main = i; game.events.emit('gear:change', { main: i }); }
+          this._renderBookTab();
+        } }, '쥐기')));
+    });
+    if (!gear.weapons.length) wgrid.appendChild(h('div.tw-empty', {}, '빈손.'));
+    wsec.appendChild(wgrid);
+    // 방어구
+    const owned = gear.owned?.armor || [gear.armor?.head, gear.armor?.body].filter(Boolean);
+    const asec = h('div.tw-sec', {}, h('h3', {}, '방어구'));
+    let def = null;
+    try { def = items?.defense?.(); } catch (_) { def = null; }
+    for (const [slot, label] of [['head', '머리'], ['body', '몸']]) {
+      const cur = gear.armor?.[slot];
+      const row = h('div.tw-row', {}, h('span.lbl', {}, label), h('span.val', {}, nameOf(cur, ARMOR, 'ARMOR') || '없음'));
+      const opts = [...new Set(owned)].filter((id) => id !== cur);
+      for (const id of opts) row.appendChild(h('button.btn.sm.ghost', { onclick: () => { this._equipArmor(slot, id); this._renderBookTab(); } }, nameOf(id, ARMOR, 'ARMOR')));
+      asec.appendChild(row);
+    }
+    asec.appendChild(h('div.tw-row', {}, h('span.lbl', {}, '등불'), h('span.val', {}, nameOf(gear.armor?.lamp, LAMPS, 'LAMPS') || '없음')));
+    if (def != null) asec.appendChild(h('div.tw-sub', {}, `방어 ${Math.round(def)}`));
+    // 부적
+    const csec = h('div.tw-sec', {}, h('h3', {}, '부적', h('span.tw-count', {}, `${(gear.charms || []).filter(Boolean).length} / ${(gear.charms || []).length}`)));
+    const ownedCharms = gear.owned?.charms || [];
+    const cgrid = h('div.tw-charms');
+    (gear.charms || []).forEach((cid, i) => {
+      const c = A5.CHARMS[cid] || CHARMS[cid];
+      const mal = c?.maleum || c?.origin === 'maleum';
+      cgrid.appendChild(h('div.tw-card.tw-charm' + (mal ? '.maleum' : '') + (cid ? '' : '.empty'), {},
+        h('div.nm', {}, cid ? nameOf(cid, CHARMS, 'CHARMS') : '빈 칸'), c ? h('div.tw-sub', {}, c.text || c.desc || '') : null,
+        cid ? h('button.btn.sm.ghost', { onclick: () => { this._equipCharm(i, null); this._renderBookTab(); } }, '빼기') : null));
+    });
+    const free = ownedCharms.filter((id) => !(gear.charms || []).includes(id));
+    if (free.length) {
+      const fr = h('div.tw-row', {}, h('span.lbl', {}, '소지'));
+      for (const id of free) fr.appendChild(h('button.btn.sm' + ((A5.CHARMS[id]?.origin === 'maleum' || CHARMS[id]?.maleum) ? '.sys' : '.ghost'), { onclick: () => {
+        const slot = (gear.charms || []).indexOf(null);
+        if (slot < 0) { this._msg('빈 부적 칸이 없다.'); return; }
+        this._equipCharm(slot, id); this._renderBookTab();
+      } }, nameOf(id, CHARMS, 'CHARMS')));
+      csec.append(cgrid, fr);
+    } else csec.appendChild(cgrid);
+    // 소지품
+    const it = st.items || {};
+    const isec = h('div.tw-sec', {}, h('h3', {}, '소지품'),
+      h('div.tw-wallet', {},
+        ...[['소금물 병', `${it.flask ?? 0} / ${it.flaskMax ?? 3}`], ['병 조각', it.flaskShards || 0], ['회복 앰플', it.ampoule || 0], ['등불 기름', Math.round(it.oil ?? 0)],
+          ['소금 한 줌', it.saltPinch || 0], ['불씨 단지', it.emberPot || 0], ['진액', Math.round(st.essence || 0)], ['소금', Math.round(st.salt || 0)],
+          ['고철', it.scrap || 0], ['재얼음', it.iceShard || 0], ['약초', it.herb || 0], ['과심석', it.coreStone || 0], ['진액 덩이', it.essenceLump || 0], ['잔향 조각', it.echoShard || 0]]
+          .map(([k, v]) => h('div.tw-stat', {}, h('span', {}, k), h('b', {}, String(v))))));
+    body.append(wsec, asec, csec, isec);
+  },
+  _equipArmor(slot, id) {
+    const game = this.game;
+    if (game.sys.items?.equipArmor) { game.sys.items.equipArmor(slot, id); return; }
+    game.state.gear.armor[slot] = id;
+    game.events.emit('gear:change', { slot, id });
+  },
+  _equipCharm(i, id) {
+    const game = this.game;
+    if (game.sys.items?.equipCharm) { game.sys.items.equipCharm(i, id); return; }
+    game.state.gear.charms[i] = id;
+    game.events.emit('gear:change', { charm: i, id });
+  },
+
+  // ---- 기술
+  _renderSkills(body) {
+    const game = this.game, st = game.state;
+    const mastery = st.skills?.mastery || {};
+    const lvOf = (id) => { let v = null; try { v = game.sys.stats?.masteryLevel?.(id); } catch (_) { v = null; } if (v != null) return v; const m = mastery[id]; return typeof m === 'number' ? m : m?.lv || 0; };
+    const col = (title, cls, rows) => h('div.tw-sec.tw-lineage' + cls, {}, h('h3', {}, title), ...rows);
+    let ml = null;
+    try { ml = game.sys.maleumSkills?.list?.() || null; } catch (_) { ml = null; }
+    if (!ml) ml = Object.entries(MALEUM_SKILLS).map(([id, d]) => ({ id, name: d.name, text: `${d.desc} ${d.cost}.`, cd: d.cd, owned: (st.skills?.maleum || []).includes(id), mastery: lvOf('m:' + id) }));
+    const malRows = ml.map((d) => h('div.tw-card.sys' + (d.owned ? '' : '.locked'), {},
+      h('div.nm', {}, d.owned ? d.name : '[미하사]', d.owned ? h('span.tw-chip.sys', {}, `숙련 ${d.mastery || 0}`) : null, d.equipped ? h('span.tw-chip.sys', {}, 'G') : null),
+      h('div.tw-sub', {}, d.owned ? `${d.text || d.desc || ''}${d.sugar ? ` 당도 +${d.sugar}.` : ''} 재사용 ${d.cd}초.` : `흰 등에서 숙성 ${d.level || '3·6·10·14'}에 하사.`),
+      d.owned && !d.equipped && game.sys.maleumSkills?.equip ? h('button.btn.sys.sm', { onclick: () => { game.sys.maleumSkills.equip(d.id); this._renderBookTab(); } }, 'G에 두기') : null));
+    const cl = this._contractList();
+    const slots = st.contracts?.slots || [null, null];
+    const conRows = [0, 1].map((i) => {
+      const g = cl.find((c) => c.id === slots[i]);
+      return h('div.tw-card' + (g ? '' : '.locked'), {}, h('div.nm', {}, g ? `${['Q', 'R'][i]} · ${g.skill}` : `${['Q', 'R'][i]} · 빈 슬롯`, g ? h('span.tw-chip', {}, `숙련 ${lvOf('c:' + g.id)}`) : null),
+        h('div.tw-sub', {}, g ? g.skillText : '죽은 신의 잔해와 계약하면 채워진다.'));
+    });
+    const nat = st.skills?.native || [];
+    const natRows = Object.entries(NATIVE_SKILLS).map(([id, d]) => {
+      let trustHas = false;
+      try { trustHas = !!(d.flag && game.sys.trust?.has?.(d.flag)); } catch (_) { trustHas = false; }
+      const comp = game.sys.companions;
+      let compHas = false;
+      try { compHas = !!(d.companion && (comp?.has?.(d.companion) || comp?.isWith?.(d.companion))); } catch (_) { compHas = false; }
+      const has = nat.includes(id) || trustHas || (d.flag && !!st.flags['trust.' + d.flag]) || compHas || (d.companion && Array.isArray(st.companions) && st.companions.some((c) => (c?.id || c) === d.companion));
+      return h('div.tw-card.ember' + (has ? '' : '.locked'), {}, h('div.nm', {}, d.name), h('div.tw-sub', {}, has ? d.desc : `조건: ${d.need}`));
+    });
+    body.appendChild(h('div.tw-cols3', {},
+      col('마름 스킬 · G', '.sys', malRows),
+      col('계약 스킬 · Q / R', '', conRows),
+      col('원주민 기술', '.ember', natRows)));
+    body.appendChild(h('div.tw-fine', {}, '숙련은 사용 15 / 40 / 80 / 130 / 200회마다 오른다. 숙련 1당 위력 +5%, 후딜 +3%, 흉터 1개.'));
+  },
+
+  /** contracts.list()가 있으면 그것을, 없으면 GODS 표로 같은 모양을 만든다. */
+  _contractList() {
+    const game = this.game, C = game.state.contracts || { slots: [], broken: {}, curses: [] };
+    let list = null;
+    try { list = game.sys.contracts?.list?.() || null; } catch (_) { list = null; }
+    if (list) return list;
+    return Object.entries(GODS).map(([id, g]) => ({ id, name: g.name, title: g.title, skill: g.skill, skillText: g.desc, taboo: g.taboo, curse: g.curse, slot: (C.slots || []).indexOf(id), signed: (C.slots || []).includes(id), broken: !!C.broken?.[id], cursed: (C.curses || []).includes(id), cd: 0, second: id === 'jamgim' || id === 'beongeori' }));
+  },
+
+  // ---- 계약
+  _renderContracts(body) {
+    const game = this.game, st = game.state;
+    const C = st.contracts || { slots: [], open: 1 };
+    const list = this._contractList();
+    const open = C.open ?? 1;
+    const sec = h('div.tw-sec', {}, h('h3', {}, '현재 계약', h('span.tw-count', {}, `${(C.slots || []).filter(Boolean).length} / ${open}`)));
+    for (let i = 0; i < 2; i++) {
+      const g = list.find((c) => c.id === (C.slots || [])[i]);
+      sec.appendChild(g ? h('div.tw-card.tw-contract', {},
+        h('div.nm', {}, `${g.title} '${g.name}'`, h('span.tw-chip', {}, ['Q', 'R'][i])),
+        h('div.tw-row', {}, h('span.lbl', {}, '스킬'), h('span.val', {}, `${g.skill}. ${g.skillText || ''}`)),
+        h('div.tw-row.taboo', {}, h('span.lbl', {}, '금기'), h('span.val', {}, g.taboo)),
+        h('div.tw-row', {}, h('span.lbl', {}, '파기 시'), h('span.val', {}, g.curse)),
+        g.cd > 0.05 ? h('div.tw-sub', {}, `재사용 대기 ${Math.ceil(g.cd)}초`) : null,
+        g.graceUsed ? h('div.tw-sub', {}, '의지 유예: 사용함') : null)
+        : h('div.tw-card.locked', {}, h('div.nm', {}, `${['Q', 'R'][i]} · ${i < open ? '빈 슬롯' : '닫힌 슬롯'}`), h('div.tw-sub', {}, i === 0 ? '3화에 첫 계약.' : '5화에 두 번째 슬롯이 열린다.')));
+    }
+    const broken = list.filter((c) => c.broken || c.cursed);
+    const sec2 = h('div.tw-sec', {}, h('h3', {}, '파기와 저주'),
+      broken.length ? broken.map((c) => h('div.tw-row.bad', {}, h('span.lbl', {}, c.name), h('span.val', {}, c.cursed ? `저주: ${c.curse}` : '파기'))) : h('div.tw-empty', {}, '파기한 계약 없음.'),
+      h('div.tw-fine', {}, '계약 교체는 흰 등에서 진액 200. 저주는 불지기 재희의 의식으로만 풀린다.'));
+    const known = list.filter((c) => !c.signed && !c.second);
+    const sec3 = h('div.tw-sec', {}, h('h3', {}, '알려진 잔해'),
+      h('div.tw-grid2', {}, ...known.map((g) => h('div.tw-card.dim', {}, h('div.nm', {}, `${g.title} '${g.name}'`), h('div.tw-sub', {}, `${g.skill} · 금기: ${g.taboo}`)))));
+    body.append(sec, sec2, sec3);
+  },
+
+  // ---- 잔향첩
+  _memories() {
+    const game = this.game, st = game.state;
+    let list = null;
+    try { list = game.sys.stats?.memories?.() || null; } catch (_) { list = null; }
+    if (!list) {
+      list = Object.entries(st.memories || {}).map(([id, status]) => ({ id, label: id, kind: id.startsWith('name') ? 'name' : 'person', status }));
+      if (!list.length) {
+        const o = ORIGINS.find((x) => x.id === st.origin?.job) || ORIGINS[0];
+        list = [...(st.origin?.nameLetters || []).map((ch, i) => ({ id: `name.${i}`, label: `이름 '${ch}'`, kind: 'name', status: 'kept' })), ...o.memories.map((m, i) => ({ id: `origin.${i}`, label: m, kind: 'origin', status: 'kept' }))];
+      }
+    }
+    return list.map((m) => ({ id: m.id, name: m.label || m.name || m.id, kind: m.kind || 'person', kindLabel: m.kindLabel || MEM_KIND[m.kind] || m.kind, status: m.status || st.memories?.[m.id] || 'kept', fav: m.fav ?? st.memFav === m.id, desc: m.flavor || m.desc || '' }));
+  },
+  _renderEcho(body) {
+    const game = this.game, st = game.state;
+    const list = this._memories();
+    const burned = list.filter((m) => m.status === 'burned').length;
+    const grid = h('div.tw-echo');
+    for (let i = 0; i < 24; i++) {
+      const m = list[i];
+      if (!m) { grid.appendChild(h('div.tw-mem.void', {}, '')); continue; }
+      const fav = m.fav;
+      const cell = h('button.tw-mem.' + m.status + (fav ? '.fav' : ''), {
+        title: m.status === 'burned' ? '' : (m.desc ? `${m.desc} — ` : '') + '즐겨찾기 지정(고지서 자동 징수 대상)',
+        onclick: () => {
+          if (m.status === 'burned') return;
+          if (!fav && game.sys.stats?.setFavorite) game.sys.stats.setFavorite(m.id); else st.memFav = fav ? null : m.id;
+          this._renderBookTab();
+        },
+      }, h('div.k', {}, m.kindLabel), h('div.nm', {}, m.status === 'burned' ? '' : m.name), m.status === 'burned' ? h('div.ink') : null, fav ? h('div.star', {}, '◆') : null);
+      grid.appendChild(cell);
+    }
+    body.append(
+      h('div.tw-sec', {}, h('h3', {}, '잔향첩', h('span.tw-count', {}, `남은 기억 ${list.length - burned} / ${list.length}`)), grid),
+      h('div.tw-fine', {}, '태운 칸은 먹칠된다. ◆ 표시는 즐겨찾기 지정이다. 이름 글자는 되찾을 수 없다.'));
+  },
+
+  // ---- 작황표
+  _renderRank(body) {
+    const game = this.game;
+    const R = game.sys.ranking;
+    if (!R?.table || !R.revealed?.()) {
+      body.appendChild(h('div.tw-sys-empty', {}, '[열람 권한 없음]', h('div.tw-sub', {}, '작황표는 선별 통과 후 공개됩니다.')));
+      return;
+    }
+    const rows = R.table();
+    const tbl = h('div.tw-rank');
+    tbl.appendChild(h('div.tw-rank-row.head', {}, h('span', {}, '순위'), h('span', {}, '낙과'), h('span', {}, '점수'), h('span', {}, '비고')));
+    for (const r of rows) {
+      tbl.appendChild(h('div.tw-rank-row' + (r.self ? '.self' : '') + (r.ghost ? '.ghost' : '') + (r.harvested ? '.harvested' : ''), {},
+        h('span', {}, r.harvested ? '—' : String(r.rank)), h('span', {}, r.name), h('span', {}, r.harvested ? '—' : String(r.score)), h('span', {}, r.note || '')));
+    }
+    body.append(h('div.tw-sec.sys', {}, h('h3', {}, R.title?.() || '작황표'), tbl,
+      h('div.tw-fine', {}, '점수 = 당도 × 10 + 숙성 × 25 + 대형 개체 처리 × 100.'),
+      h('div.tw-row', {},
+        h('button.btn.sm.ghost', { onclick: async () => { const code = await game.sys.codes?.makeGhostCode?.(); if (!code) return; const ok = await copyText(code); this._msg(ok ? '유령 순위 코드를 복사했다.' : '복사가 막혔다.'); if (!ok) game.sys.codes?.showCode?.(code, '유령 순위 코드'); } }, '내 기록 코드 발급'),
+        h('button.btn.sm.ghost', { onclick: () => game.sys.codes?.open?.() }, '코드 넣기'))));
+  },
+
+  // ---- 수확 실적
+  _renderAchieve(body) {
+    const game = this.game;
+    const sui = game.sys.systemUI;
+    const col = game.sys.collect;
+    // 실적의 주인은 collect다(조건·수령·거부). collect가 없으면 systemUI 흐름으로 대신한다.
+    let list = null;
+    try { list = (typeof col?.achievements === 'function' ? col.achievements() : null) || sui?.achievements?.() || []; } catch (_) { list = sui?.achievements?.() || []; }
+    const claim = (id) => { if (typeof col?.claim === 'function') col.claim(id); else sui?.claimAchieve?.(id); };
+    const refuse = (id) => { if (typeof col?.refuse === 'function') col.refuse(id); else sui?.refuseAchieve?.(id); };
+    const st = game.state.sys || {};
+    const done = list.filter((a) => a.status === 'claimed').length;
+    const grid = h('div.tw-achieve');
+    for (const a of list) {
+      const known = !!a.status;
+      grid.appendChild(h('div.tw-card.tw-ach.' + (a.status || 'none'), {},
+        h('div.nm', {}, known ? `[${a.label}]` : '[ ? ]'),
+        h('div.tw-sub', {}, known ? a.desc : '미달성'),
+        a.status === 'claimed' ? h('span.tw-chip', {}, `칭호 '${a.title}'`) : null,
+        a.status === 'refused' ? h('span.tw-chip.gray', {}, '수령 거부') : null,
+        a.status === 'pending' ? h('div.tw-row', {},
+          h('button.btn.sys.sm', { onclick: () => { claim(a.id); this._renderBookTab(); } }, '수령(당도 +5)'),
+          h('button.btn.ghost.sm', { onclick: () => { refuse(a.id); this._renderBookTab(); } }, '거부')) : null));
+    }
+    // 칭호(collect.titles / equipTitle)
+    let titles = null;
+    try { titles = col?.titles?.() || null; } catch (_) { titles = null; }
+    const tsec = titles && titles.length && typeof col?.equipTitle === 'function'
+      ? h('div.tw-row', {}, h('span.lbl', {}, '칭호'),
+        ...titles.map((t) => h('button.btn.sm' + (t.equipped ? '.sys' : '.ghost'), { title: t.desc || '', onclick: () => { col.equipTitle(t.equipped ? null : t.id); this._renderBookTab(); } }, t.name)))
+      : null;
+    const shown = list.filter((a) => !a.hidden).length;
+    body.append(h('div.tw-sec.sys', {}, h('h3', {}, '수확 실적', h('span.tw-count', {}, `수령 ${done} · 거부 ${st.achieveRefusals || 0} / ${shown}`)), grid,
+      h('div.tw-fine', {}, `현재 칭호: ${st.title || '(없음)'}`), tsec));
+  },
+
+  // ---- 지도
+  _bakeMap() {
+    if (this._mapBake) return this._mapBake;
+    const { data, N } = macroData();
+    const S = 512;
+    const base = new Uint8ClampedArray(S * S * 3), reg = new Uint8Array(S * S);
+    const LAND_LO = [52, 48, 41], LAND_HI = [96, 90, 78], ROCK = [70, 66, 62], INK = [12, 11, 10], SHALLOW = [30, 34, 38], DEEP = [14, 16, 19];
+    const Hh = (i, j) => data[clamp(j, 0, N - 1) * N + clamp(i, 0, N - 1)];
+    const rmap = restoreMask.regionMap;
+    let seed = 77;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const hh = Hh(i, j), hl = Hh(i - 1, j), hr = Hh(i + 1, j), hu = Hh(i, j - 1), hd = Hh(i, j + 1);
+      const idx = j * S + i;
+      reg[idx] = rmap ? rmap[(j >> 1) * 256 + (i >> 1)] : 0;
+      let c;
+      if (hh < 0) c = mix3(SHALLOW, DEEP, clamp(-hh / 30, 0, 1));
+      else {
+        const slope = (Math.abs(hr - hl) + Math.abs(hd - hu)) / 8;
+        c = mix3(LAND_LO, LAND_HI, clamp(hh / 300, 0, 1));
+        if (slope > 0.8) c = mix3(c, ROCK, clamp((slope - 0.8) * 1.2, 0, 0.7));
+        const shade = clamp(1 + ((hl - hr) + (hu - hd)) * 0.025, 0.55, 1.35);
+        c = [c[0] * shade, c[1] * shade, c[2] * shade];
+        const b = Math.floor(hh / 40);
+        if (b > 0 && (b !== Math.floor(hr / 40) || b !== Math.floor(hd / 40))) c = mix3(c, INK, 0.35);
+      }
+      if ((hh >= 0) !== (hr >= 0) || (hh >= 0) !== (hd >= 0)) c = mix3(c, [150, 140, 122], 0.6);
+      const n = (rnd() - 0.5) * 7, o = idx * 3;
+      base[o] = c[0] + n; base[o + 1] = c[1] + n; base[o + 2] = c[2] + n;
+    }
+    this._mapBake = { S, base, reg, key: '', canvas: null };
+    return this._mapBake;
+  },
+  _maskKey() {
+    const d = restoreMask.data;
+    let a = 0;
+    for (let k = 0; k < d.length; k += 97) a = (a * 31 + d[k]) >>> 0;
+    const u = restoreMask.uniforms;
+    return `${a}:${u.uHarvestGlobal?.value ?? 0}:${u.uEmberGlobal?.value ?? 0}:${u.uBlightGlobal?.value ?? 0}`;
+  },
+  _mapCanvas() {
+    const bk = this._bakeMap();
+    const key = this._maskKey();
+    if (bk.canvas && bk.key === key) return bk.canvas;
+    const S = bk.S;
+    const cv = bk.canvas || document.createElement('canvas');
+    cv.width = S; cv.height = S;
+    const ctx = cv.getContext('2d');
+    const img = ctx.createImageData(S, S);
+    const d = img.data, m = restoreMask.data;
+    const u = restoreMask.uniforms;
+    // 채널: R = 수확된 땅(파스텔), G = 잿불(희망), B = 시듦. uRestoreGlobal은 이제 G의 옛 이름이다.
+    const gR = u.uHarvestGlobal?.value || 0, gG = u.uEmberGlobal?.value ?? u.uRestoreGlobal?.value ?? 0, gB = u.uBlightGlobal?.value || 0;
+    const pal = REGIONS.map((R) => rgb((R.harvestPalette || R.palette).high || '#e6d4dc'));
+    const EMBER = [255, 122, 42], BLIGHT = [96, 78, 120];
+    for (let p = 0; p < S * S; p++) {
+      const i = p % S, j = (p / S) | 0;
+      const q = (((j >> 1) * 256) + (i >> 1)) * 4;
+      const R = Math.max(m[q] / 255, gR), G = Math.max(m[q + 1] / 255, gG), B = Math.max(m[q + 2] / 255, gB);
+      const o = p * 3, w = p * 4;
+      let c = [bk.base[o], bk.base[o + 1], bk.base[o + 2]];
+      if (R > 0.02) { const pc = mix3(pal[bk.reg[p]] || [230, 212, 220], [240, 232, 236], 0.35); c = mix3(c, pc, R * 0.75); }
+      if (B > 0.02) { const lum = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; c = mix3(c, mix3([lum, lum, lum], BLIGHT, 0.45), B * 0.7); }
+      if (G > 0.02) c = mix3(c, mix3(c, EMBER, 0.55), G * 0.8);
+      d[w] = c[0]; d[w + 1] = c[1]; d[w + 2] = c[2]; d[w + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    const g = ctx.createRadialGradient(S / 2, S / 2, S * 0.3, S / 2, S / 2, S * 0.74);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.55)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = 'rgba(160,150,135,.28)'; ctx.lineWidth = 1; ctx.strokeRect(6.5, 6.5, S - 13, S - 13);
+    bk.canvas = cv; bk.key = key;
+    return cv;
+  },
+  _restSites() {
+    const game = this.game;
+    let src = null;
+    try { src = game.sys.restSites?.mapPoints?.() || null; } catch (_) { src = null; }
+    if (!src) src = game.sys.restSites?.sites;
+    if (src && !Array.isArray(src)) src = Object.entries(src).map(([id, s]) => ({ id, ...s }));
+    const list = (src && src.length ? src : REST_FALLBACK).map((s) => ({
+      id: s.id, name: s.name || s.label || s.id, kind: s.kind || s.type || 'lamp',
+      x: s.x ?? s.pos?.x ?? s.pos?.[0], z: s.z ?? s.pos?.z ?? s.pos?.[2] ?? s.pos?.[1], interior: s.interior != null && s.interior !== false, visitedFlag: typeof s.visited === 'boolean' ? s.visited : undefined,
+    })).filter((s) => Number.isFinite(s.x) && Number.isFinite(s.z) && !s.interior);
+    const visited = new Set(game.state.rest?.visited || []);
+    for (const s of list) s.visited = s.visitedFlag ?? visited.has(s.id);
+    return list;
+  },
+  _renderMap(body) {
+    const game = this.game, st = game.state;
+    const wrap = h('div.tw-map');
+    const view = h('div.tw-map-view');
+    const cv = this._mapCanvas();
+    const img = h('img', { src: cv.toDataURL(), alt: '', draggable: 'false' });
+    view.appendChild(img);
+    const pct = (x, z) => [((x + 1024) / 2048) * 100, ((z + 1024) / 2048) * 100];
+    const place = (el, x, z) => { const [l, t] = pct(x, z); el.style.left = `${l}%`; el.style.top = `${t}%`; return el; };
+    for (const R of REGIONS) if (R.center) view.appendChild(place(h('div.tw-map-label', {}, R.name), R.center[0], R.center[1]));
+    const tip = h('div.tw-map-tip');
+    const sites = this._restSites();
+    const canTravel = !!game.sys.restSites?.fastTravel;
+    for (const s of sites) {
+      const el = place(h('button.tw-map-site.' + (s.kind === 'hearth' ? 'hearth' : 'lamp') + (s.visited ? '.visited' : ''), {
+        title: s.name,
+        onmouseenter: () => { tip.textContent = `${s.name}${s.kind === 'hearth' ? ' · 화덕' : ' · 흰 등'}${s.visited ? (canTravel ? ' · 클릭해 이동' : '') : ' · 미방문'}`; },
+        onmouseleave: () => { tip.textContent = ''; },
+        onclick: async () => {
+          if (!s.visited || !canTravel) return;
+          const ok = await this.confirm({ text: `'${s.name}'${toRo(s.name)} 이동한다.`, yes: '이동', no: '취소' });
+          if (!ok) return;
+          this._closeAll();
+          game.sys.restSites.fastTravel(s.id);
+        },
+      }), s.x, s.z);
+      view.appendChild(el);
+    }
+    for (const [n, x, z] of BEACONS) {
+      const lit = !!(game.flag('beacon.' + n) || game.flag('bell.' + n));
+      view.appendChild(place(h('div.tw-map-beacon' + (lit ? '.lit' : ''), { title: `봉화탑 ${n}` }), x, z));
+    }
+    if (st.mark && Number.isFinite(st.mark.x)) view.appendChild(place(h('div.tw-map-mark', { title: '낙과 자국' }), st.mark.x, st.mark.z));
+    for (const [, m] of game.sys.hud?.markers || []) if (Number.isFinite(m.x)) view.appendChild(place(h('div.tw-map-q', { title: m.label || '' }, m.icon || '◆'), m.x, m.z));
+    const me = h('div.tw-map-me');
+    view.appendChild(me);
+    this._mapView = { me, place };
+    this._updateMapLive();
+    const legend = h('div.tw-map-legend', {},
+      h('div', {}, h('i.sw.pastel'), '수확된 땅'), h('div', {}, h('i.sw.blight'), '시듦'), h('div', {}, h('i.sw.ember'), '잿불'),
+      h('div', {}, h('i.dot.lamp'), '흰 등'), h('div', {}, h('i.dot.hearth'), '화덕'), h('div', {}, h('i.dot.beacon'), '봉화탑'), h('div', {}, h('i.dot.mark'), '낙과 자국'),
+      tip);
+    wrap.append(view, legend);
+    body.appendChild(wrap);
+  },
+  _updateMapLive() {
+    const v = this._mapView; if (!v) return;
+    const p = this.game.player;
+    v.place(v.me, p.pos.x, p.pos.z);
+    v.me.style.transform = `translate(-50%, -50%) rotate(${(Math.PI - p.yaw) * 180 / Math.PI}deg)`;
+  },
+
+  // ------------------------------------------------------------------ settings
+  applyExtraSettings() {
+    const game = this.game;
+    if (!game) return;
+    const s = game.settings;
+    if (s.bindings && typeof s.bindings === 'object') {
+      for (const [a, codes] of Object.entries(s.bindings)) if (Array.isArray(codes) && game.input.bindings[a]) game.input.bindings[a] = codes.slice();
+    }
+    const r = game.renderer;
+    if (r) {
+      if (this._baseExposure == null) this._baseExposure = r.toneMappingExposure;
+      const pr = Math.min(window.devicePixelRatio || 1, 2) * clamp(s.resScale ?? 1, 0.4, 1.5);
+      if (Math.abs(r.getPixelRatio() - pr) > 1e-3) { r.setPixelRatio(pr); game._resize?.(); }
+      r.toneMappingExposure = this._baseExposure * clamp(s.brightness ?? 1, 0.6, 1.5);
+      const sh = s.shadows !== false;
+      if (this._lastShadows !== undefined && this._lastShadows !== sh) {
+        r.shadowMap.enabled = sh;
+        game.scene?.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
+      }
+      this._lastShadows = sh;
+    }
+    if (game.rig) game.rig.motionComfort = !!s.comfort || (s.fxIntensity ?? 1) < 0.35;
+    s.lenientBilling = !!s.lenientBill; // 구버전 이름을 읽는 쪽을 위해 같이 둔다
+    document.documentElement.classList.toggle('wf-streamer', !!s.streamer);
+  },
+  _setSetting(k, v) {
+    const game = this.game;
+    game.settings[k] = v;
+    game.saveSettings();
+    this.applyExtraSettings();
+    game.events.emit('settings', { key: k, value: v });
+  },
+  openSettings(opts = {}) {
+    const game = this.game;
+    return new Promise((resolve) => {
+      const ref = {};
+      const st = { tab: opts.tab || this._setTab || 'gfx' };
+      const tabsEl = h('div.tw-tabs');
+      const body = h('div.tw-body');
+      const render = () => {
+        for (const t of tabsEl.children) t.classList.toggle('on', t.getAttribute('data-k') === st.tab);
+        body.innerHTML = '';
+        if (st.tab === 'gfx') this._setGfx(body, render);
+        else if (st.tab === 'sound') this._setSound(body);
+        else if (st.tab === 'ctrl') this._setCtrl(body, render);
+        else this._setA11y(body, render);
+      };
+      for (const [k, label] of [['gfx', '화면'], ['sound', '소리'], ['ctrl', '조작'], ['a11y', '접근성 · 난이도']]) {
+        tabsEl.appendChild(h('button.tw-tab', { 'data-k': k, onclick: () => { sfx(game, 'ui'); this._cancelCapture(); st.tab = k; render(); } }, label));
+      }
+      const el = h('div.panel.tw.tw-settings', {},
+        head('설정', '바꾸는 즉시 적용되고 저장된다.', ref), tabsEl, body,
+        h('div.tw-foot', { style: { justifyContent: 'space-between', alignItems: 'center' } },
+          h('span', {}, '언어: 한국어'),
+          h('button.btn.sm.ghost', { onclick: async () => {
+            const ok = await this.confirm({ text: '모든 설정과 키 배치를 처음 값으로 되돌린다.', yes: '되돌리기', no: '취소' });
+            if (!ok) return;
+            Object.assign(game.settings, SETTINGS_DEFAULTS);
+            delete game.settings.bindings;
+            game.input.bindings = structuredClone(this._defaultBindings);
+            game.saveSettings(); this.applyExtraSettings();
+            render();
+          } }, '처음 값으로')));
+      ref.close = this._open(el, { onClose: () => { this._cancelCapture(); this._setTab = st.tab; game.saveSettings(); resolve(); } });
+      render();
+    });
+  },
+  _rowRange(label, desc, key, min, max, step, fmt) {
+    const game = this.game;
+    const cur = game.settings[key] ?? SETTINGS_DEFAULTS[key];
+    const val = h('span.val', {}, fmt(cur));
+    const inp = h('input.tw-range', { type: 'range', min, max, step, value: cur });
+    inp.addEventListener('input', () => { const v = parseFloat(inp.value); val.textContent = fmt(v); this._setSetting(key, v); });
+    return h('div.tw-set', {}, h('div.tw-set-l', {}, h('div.nm', {}, label), desc ? h('div.tw-sub', {}, desc) : null), h('div.tw-set-r', {}, inp, val));
+  },
+  _rowToggle(label, desc, key, onChange) {
+    const game = this.game;
+    const on = !!(game.settings[key] ?? SETTINGS_DEFAULTS[key]);
+    const btn = h('button.tw-toggle' + (on ? '.on' : ''), { onclick: () => {
+      const v = !(game.settings[key] ?? SETTINGS_DEFAULTS[key]);
+      this._setSetting(key, v);
+      btn.classList.toggle('on', v); btn.textContent = v ? '켬' : '끔';
+      onChange?.(v);
+    } }, on ? '켬' : '끔');
+    return h('div.tw-set', {}, h('div.tw-set-l', {}, h('div.nm', {}, label), desc ? h('div.tw-sub', {}, desc) : null), h('div.tw-set-r', {}, btn));
+  },
+  _rowSeg(label, desc, key, options, onChange) {
+    const game = this.game;
+    const cur = game.settings[key] ?? SETTINGS_DEFAULTS[key];
+    const seg = h('div.tw-seg');
+    for (const [v, t] of options) {
+      seg.appendChild(h('button' + (v === cur ? '.on' : ''), { onclick: () => {
+        this._setSetting(key, v);
+        for (const b of seg.children) b.classList.remove('on');
+        seg.children[options.findIndex((o) => o[0] === v)].classList.add('on');
+        onChange?.(v);
+      } }, t));
+    }
+    return h('div.tw-set', {}, h('div.tw-set-l', {}, h('div.nm', {}, label), desc ? h('div.tw-sub', {}, desc) : null), h('div.tw-set-r', {}, seg));
+  },
+  _setGfx(body, render) {
+    const game = this.game;
+    body.append(
+      this._rowSeg('그래픽 품질', '낮음: 그림자 끔, 해상도 0.75', 'quality', [['low', '낮음'], ['normal', '보통'], ['high', '높음']], (v) => { Object.assign(game.settings, QUALITY[v]); game.saveSettings(); this.applyExtraSettings(); render(); }),
+      this._rowToggle('그림자', '', 'shadows'),
+      this._rowRange('해상도', '', 'resScale', 0.5, 1.5, 0.05, (v) => `${Math.round(v * 100)}%`),
+      this._rowRange('밝기', '', 'brightness', 0.6, 1.5, 0.05, (v) => `${Math.round(v * 100)}%`),
+      this._rowRange('연출 강도', '수액 파티클, 화면 흔들림, 스캔라인', 'fxIntensity', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
+      this._rowToggle('화면 흔들림 줄이기', '카메라 흔들림과 펀치 줌을 줄인다', 'comfort'),
+      this._rowToggle('히트스톱', '타격 순간 짧은 정지', 'hitstop'),
+      this._rowToggle('피해 숫자', '기본 끔', 'damageNumbers'),
+      this._rowRange('글자 크기', '', 'fontScale', 0.8, 1.4, 0.05, (v) => `${Math.round(v * 100)}%`));
+  },
+  _setSound(body) {
+    body.append(
+      this._rowRange('전체', '', 'master', 0, 1, 0.01, (v) => `${Math.round(v * 100)}`),
+      this._rowRange('음악', '', 'music', 0, 1, 0.01, (v) => `${Math.round(v * 100)}`),
+      this._rowRange('효과음', '', 'sfx', 0, 1, 0.01, (v) => `${Math.round(v * 100)}`),
+      this._rowToggle('자막', '대사와 하솔의 속삭임', 'subtitles'));
+  },
+  _setA11y(body) {
+    body.append(
+      this._rowToggle('진짜 체력 보조 표시', '체력바 위에 실제 값을 붉은 실선으로 상시 표시', 'trueHpAssist'),
+      this._rowToggle('관대한 징수', '고지서 30초 타이머 없음', 'lenientBill'),
+      this._rowToggle('스트리머 모드', '선택 지연 타이머, 알림 대형 표시', 'streamer'),
+      this._rowSeg('선택 지연 타이머', '스트리머 모드에서 선택지가 열리기까지', 'streamerDelay', [[10, '10초'], [20, '20초'], [30, '30초']]),
+      this._rowToggle("난이도 '느린 숙성'", '작황 시계 증가 절반', 'slowRipen'),
+      this._rowRange('마우스 감도', '', 'sensitivity', 0.3, 2.5, 0.05, (v) => v.toFixed(2)),
+      this._rowToggle('세로 시점 반전', '', 'invertY'));
+  },
+  _setCtrl(body, render) {
+    const game = this.game;
+    const list = h('div.tw-keys');
+    for (const [action, label] of ACTIONS) {
+      const codes = game.input.bindings[action] || [];
+      const btn = h('button.btn.sm.ghost', { onclick: () => this._startCapture(action, btn, render) }, codes.map(keyLabel).join(' / ') || '없음');
+      list.appendChild(h('div.tw-key-row', {}, h('span.nm', {}, label), btn));
+    }
+    body.append(h('div.tw-sub', {}, '항목을 누르고 새 키를 누른다. Esc로 취소.'), list,
+      h('div.tw-fine', {}, '게임패드: RB 약공격, RT 강공격, LB 막기, B 구르기·달리기, A 점프·상호작용, X 병, Y 퀵아이템, LT+X/Y 계약, LT+B 마름 스킬.'));
+  },
+  _cancelCapture() {
+    if (this._capture) { window.removeEventListener('keydown', this._capture, true); window.removeEventListener('mousedown', this._captureM, true); this._capture = null; }
+  },
+  _startCapture(action, btn, render) {
+    this._cancelCapture();
+    btn.textContent = '키를 누른다…';
+    btn.classList.add('capture');
+    const done = (code) => { this._cancelCapture(); if (code) this._bindKey(action, code); render(); };
+    this._capture = (e) => { e.preventDefault(); e.stopPropagation(); done(e.code === 'Escape' ? null : e.code); };
+    this._captureM = (e) => { if (e.target === btn) return; e.preventDefault(); e.stopPropagation(); done('Mouse' + e.button); };
+    window.addEventListener('keydown', this._capture, true);
+    setTimeout(() => window.addEventListener('mousedown', this._captureM, true), 50);
+  },
+  _bindKey(action, code) {
+    const game = this.game;
+    const b = game.input.bindings;
+    for (const [a, codes] of Object.entries(b)) if (a !== action && codes.includes(code) && a !== 'pause') b[a] = codes.filter((c) => c !== code);
+    // 새 키를 주 키로 두고, 이동 방향키 같은 화살표 보조 키만 남긴다
+    b[action] = [code, ...(b[action] || []).filter((c) => c !== code && c.startsWith('Arrow'))];
+    game.settings.bindings = structuredClone(b);
+    game.saveSettings();
+  },
+  openControls() {
+    const game = this.game;
+    const ref = {};
+    const kb = (a) => (game.input.bindings[a] || []).map(keyLabel).join(' / ') || '없음';
+    const rows = [
+      ['이동 / 시점', 'WASD / 마우스'], ['달리기', kb('sprint')], ['구르기', kb('dodge')], ['점프 / 펼치기', kb('jump')], ['약공격', kb('attackL')], ['강공격(길게: 차지)', kb('attackH')],
+      ['막기 / 튕겨내기', `${kb('guard')} (누르는 순간 0.14초)`], ['락온 / 대상 전환', `${kb('lock')} / 휠`], ['계약 스킬', `${kb('skill1')} · ${kb('skill2')}`], ['마름 스킬', kb('skillM')],
+      ['소금물 병', kb('flask')], ['퀵아이템 / 순환', `${kb('useItem')} / 1~4`], ['등불', kb('lantern')], ['무기 교체', kb('swap')], ['상호작용 · 꺾기', kb('interact')],
+      ['상태창 / 지도 / 의뢰서', `${kb('inventory')} / ${kb('map')} / ${kb('journal')}`], ['일시정지 / 사진', `Esc / ${kb('photo')}`],
+    ];
+    const el = h('div.panel.tw.tw-controls', {}, head('조작', '공격과 구르기 입력은 0.25초 동안 기억된다.', ref),
+      h('div.tw-body', {}, h('div.tw-keys', {}, ...rows.map(([a, k]) => h('div.tw-key-row', {}, h('span.nm', {}, a), h('span.k', {}, k))))));
+    ref.close = this._open(el, { onClose: () => { this._sheetClose = null; } });
+    this._sheetClose = ref.close;
+  },
+
+  // ------------------------------------------------------------------ smith (쇠말)
+  openSmith() {
+    const game = this.game;
+    const ref = {};
+    const body = h('div.tw-body');
+    const render = () => {
+      body.innerHTML = '';
+      const st = game.state, it = st.items || {}, gear = st.gear || { weapons: [] };
+      const have = (k) => (k === 'essence' ? st.essence || 0 : k === 'salt' ? st.salt || 0 : it[k] || 0);
+      body.appendChild(h('div.tw-wallet', {}, ...['scrap', 'iceShard', 'salt', 'coreStone', 'essence'].map((k) => h('div.tw-stat', {}, h('span', {}, MAT_NAMES[k]), h('b', {}, String(Math.round(have(k))))))));
+      const trust = st.trust?.soeul || 0;
+      gear.weapons.forEach((w, i) => {
+        const W = WEAPONS[w.id] || { name: w.id };
+        const lv = w.lv || 0;
+        const next = lv + 1;
+        let info = null;
+        try { info = game.sys.items?.upgradeInfo?.(i) || null; } catch (_) { info = null; }
+        let cost = upgradeCost(next);
+        if (info?.cost) { const c = info.cost; cost = { ...(c.mats || {}), ...(c.salt ? { salt: c.salt } : {}), essence: c.essence || 0, trust: c.trust || 0 }; }
+        const apNow = Math.round(info?.apNow ?? weaponAPFallback(w.id, lv, w.settled)), apNext = Math.round(info?.apNext ?? weaponAPFallback(w.id, next, w.settled));
+        const card = h('div.tw-card.tw-smith', {}, h('div.nm', {}, `${w.settled ? '정산된 ' : ''}${W.name}${lv ? ` +${lv}` : ''}`),
+          h('div.tw-sub', {}, `AP ${apNow}${lv < 5 ? ` → ${apNext}` : ''}`));
+        if (!cost || lv >= 5) { card.appendChild(h('div.tw-sub', {}, '더 손볼 데가 없다.')); body.appendChild(card); return; }
+        const lacks = Object.entries(cost).filter(([k]) => k !== 'trust').filter(([k, n]) => have(k) < n);
+        const trustLack = info ? info.reason === 'trust' : (cost.trust || 0) > trust;
+        card.appendChild(h('div.tw-costs', {}, ...Object.entries(cost).filter(([k]) => k !== 'trust').map(([k, n]) => h('span.tw-chip' + (have(k) < n ? '.bad' : ''), {}, `${MAT_NAMES[k] || k} ${n}`)),
+          cost.trust ? h('span.tw-chip' + (trustLack ? '.bad' : ''), {}, `쇠울음 신뢰 ${cost.trust}`) : null));
+        card.appendChild(h('button.btn.accent.sm', { disabled: lacks.length || trustLack ? true : false, onclick: () => { if (this._upgrade(i, cost)) { sfx(game, 'build'); render(); } } }, `+${next} 강화`));
+        body.appendChild(card);
+      });
+      body.appendChild(h('div.tw-fine', {}, '강화마다 AP +10%. +3부터는 쇠울음의 신뢰가 필요하다.'));
+    };
+    const el = h('div.panel.tw.tw-shop.ember', {}, head('쇠말의 대장간', '“…두고 가. 해 지기 전에 와.”', ref), body);
+    ref.close = this._open(el);
+    render();
+    game.events.emit('smith:open', {});
+  },
+  _upgrade(i, cost) {
+    const game = this.game, st = game.state;
+    const items = game.sys.items;
+    if (items?.upgrade) {
+      const r = items.upgrade(i);
+      if (r === false || r?.ok === false) { this._msg(r?.msg || { trust: '쇠말이 아직 손대지 않겠다고 한다.', max: '더 손볼 데가 없다.', essence: '진액이 모자라다.', salt: '소금이 모자라다.' }[r?.reason] || '재료가 모자라다.'); return false; }
+      return true;
+    }
+    const it = st.items;
+    for (const [k, n] of Object.entries(cost)) {
+      if (k === 'trust') continue;
+      const have = k === 'essence' ? st.essence : k === 'salt' ? st.salt : it[k] || 0;
+      if (have < n) { this._msg('재료가 모자라다.'); return false; }
+    }
+    for (const [k, n] of Object.entries(cost)) {
+      if (k === 'trust') continue;
+      if (k === 'essence') { if (game.sys.stats?.spendEssence) game.sys.stats.spendEssence(n); else st.essence -= n; }
+      else if (k === 'salt') { if (game.sys.stats?.spendSalt) game.sys.stats.spendSalt(n); else st.salt -= n; }
+      else it[k] -= n;
+    }
+    st.gear.weapons[i].lv = (st.gear.weapons[i].lv || 0) + 1;
+    game.events.emit('gear:upgrade', { index: i, lv: st.gear.weapons[i].lv });
+    return true;
+  },
+
+  // ------------------------------------------------------------------ shops
+  // items.shopList(kind, village) / items.buy(kind, key, opts)가 있으면 가격·재고·결제를 전부 A5에 맡긴다.
+  openShop(kind = 'native', opts = {}) {
+    return kind === 'maleum' ? this._maleumShop(opts) : this._nativeShop(opts);
+  },
+  _shopList(kind, village) {
+    let list = null;
+    try { list = this.game.sys.items?.shopList?.(kind, village) || null; } catch (_) { list = null; }
+    return list;
+  },
+  _reasonText(r) { return { salt: '소금 부족', owned: '가짐', full: '가득', broke: '결제 수단 부족', trust: '아직 내주지 않는다', none: '없음' }[r] || ''; },
+  _nativeShop(opts = {}) {
+    const game = this.game;
+    const ref = {};
+    const village = opts.village || 'yeommak';
+    const body = h('div.tw-body');
+    const render = () => {
+      body.innerHTML = '';
+      const st = game.state;
+      const trust = st.trust?.[village] || 0;
+      body.appendChild(h('div.tw-wallet', {}, h('div.tw-stat', {}, h('span', {}, '소금'), h('b', {}, String(Math.round(st.salt || 0)))),
+        (st.sugar || 0) >= 50 ? h('div.tw-stat.bad', {}, h('span', {}, '단내'), h('b', {}, '+40%')) : null,
+        trust >= 4 ? h('div.tw-stat.good', {}, h('span', {}, '신뢰'), h('b', {}, '−20%')) : null));
+      const list = this._shopList('native', village);
+      if (list) {
+        if (!list.length) body.appendChild(h('div.tw-empty', {}, '내줄 것이 없다고 한다.'));
+        for (const e of list) {
+          body.appendChild(h('div.tw-card.tw-good', {}, h('div.nm', {}, e.name), h('div.tw-sub', {}, e.desc || ''),
+            h('div.tw-row', {}, h('span.tw-chip', {}, `소금 ${e.price?.salt ?? '—'}`), !e.can && e.reason ? h('span.tw-chip.gray', {}, this._reasonText(e.reason)) : null,
+              h('button.btn.sm.accent', { disabled: !e.can, onclick: () => {
+                const r = game.sys.items.buy('native', e.key, { village });
+                if (!r?.ok) { this._msg(this._reasonText(r?.reason) || '거래가 되지 않았다.'); return; }
+                sfx(game, 'pickup'); render();
+              } }, '사기'))));
+        }
+        return;
+      }
+      for (const g of NATIVE_GOODS) {
+        const price = nativePrice(g.price, st.sugar || 0, trust);
+        const tr = g.trust ? (st.trust?.[g.trust[0]] || 0) >= g.trust[1] : true;
+        const owned = g.armor && (st.gear?.owned?.armor || []).includes(g.armor);
+        const capped = g.cap && Object.entries(g.cap).some(([k, n]) => (st.items?.[k] || 0) >= n);
+        body.appendChild(h('div.tw-card.tw-good', {}, h('div.nm', {}, g.name), h('div.tw-sub', {}, g.desc),
+          h('div.tw-row', {}, h('span.tw-chip', {}, `소금 ${price}`),
+            !tr ? h('span.tw-chip.gray', {}, '아직 내주지 않는다') : null,
+            h('button.btn.sm.accent', { disabled: !tr || owned || capped || (st.salt || 0) < price ? true : false, onclick: () => { if (this._buyNative(g, price)) render(); } }, owned ? '가짐' : capped ? '가득' : '사기'))));
+      }
+    };
+    const el = h('div.panel.tw.tw-shop.ember', {}, head(opts.title || (village === 'soeul' ? '쇠울음 광산촌 상점' : '염막 잡화'), '소금으로 거래한다.', ref), body);
+    ref.close = this._open(el);
+    render();
+    game.events.emit('shop:open', { shop: 'native', village });
+  },
+  _buyNative(g, price) {
+    const game = this.game, st = game.state;
+    const ok = game.sys.stats?.spendSalt ? game.sys.stats.spendSalt(price) : (st.salt >= price ? ((st.salt -= price), true) : false);
+    if (!ok) { this._msg('소금이 모자라다.'); return false; }
+    this._give(g);
+    sfx(game, 'pickup');
+    game.events.emit('shop:buy', { shop: 'native', id: g.id, price });
+    return true;
+  },
+  _give(g) {
+    const game = this.game, st = game.state;
+    const it = st.items;
+    for (const [k, n] of Object.entries(g.give || {})) it[k] = Math.min(k === 'oil' ? 100 : 999, (it[k] || 0) + n);
+    if (g.id === 'flaskShard' && it.flaskShards >= 2 && (it.flaskMax || 3) < 6) { it.flaskShards -= 2; it.flaskMax = (it.flaskMax || 3) + 1; this._msg('소금물 병이 하나 늘었다.'); }
+    const owned = st.gear.owned || (st.gear.owned = { armor: [], charms: [] });
+    if (g.armor && !owned.armor.includes(g.armor)) owned.armor.push(g.armor);
+    if (g.charm && !owned.charms.includes(g.charm)) owned.charms.push(g.charm);
+  },
+  _maleumBase() {
+    const game = this.game, st = game.state;
+    try { const g = game.sys.stats?.grossHpMax?.(); if (g) return g; } catch (_) { /* ignore */ }
+    const d = game.sys.stats?.derived;
+    return (d?.hpMax || game.player?.hpMax || st.hp?.max || 100) + (st.hp?.maxPenalty || 0);
+  },
+  _maleumShop() {
+    const game = this.game;
+    const ref = {};
+    const body = h('div.tw-body');
+    game.maleum?.say?.('shop.greet');
+    const render = () => {
+      body.innerHTML = '';
+      const st = game.state;
+      const spent = st.hp?.shopPenalty ?? st.hp?.shopSpent ?? 0, base = this._maleumBase();
+      const cap = Math.floor(base * 0.5);
+      body.appendChild(h('div.tw-wallet.sys', {}, h('div.tw-stat', {}, h('span', {}, '결제 수단'), h('b', {}, '최대 체력')),
+        h('div.tw-stat', {}, h('span', {}, '누적 결제'), h('b', {}, `${spent} / ${cap}`))));
+      const list = this._shopList('maleum');
+      const rows = list || MALEUM_GOODS.map((g) => {
+        const wid = st.gear?.weapons?.[st.gear.main || 0];
+        let reason = null;
+        if (!maleumCanPay(spent, g.price, base)) reason = 'broke';
+        if (g.kind === 'settle' && wid?.settled) reason = 'owned';
+        if ((g.armor && (st.gear?.owned?.armor || []).includes(g.armor)) || (g.charm && (st.gear?.owned?.charms || []).includes(g.charm))) reason = 'owned';
+        if (g.cap && Object.entries(g.cap).some(([k, n]) => (st.items?.[k] || 0) >= n)) reason = 'full';
+        const name = g.kind === 'settle' ? `정산된 ${WEAPONS[wid?.id]?.name || '무기'}` : g.name;
+        return { key: g.id, name, desc: `${g.desc} 반품 불가.`, price: { hp: g.price }, can: !reason, reason, _fallback: g };
+      });
+      if (rows.length && rows.every((r) => r.reason === 'broke')) { body.appendChild(h('div.tw-sys-empty', {}, '[안내] 결제 수단 부족.')); return; }
+      for (const e of rows) {
+        body.appendChild(h('div.tw-card.tw-good.sys', {}, h('div.nm', {}, e.name), h('div.tw-sub', {}, e.desc || ''),
+          h('div.tw-row', {}, h('span.tw-chip.sys', {}, `최대 체력 −${e.price?.hp ?? '—'}`), !e.can && e.reason ? h('span.tw-chip.gray', {}, this._reasonText(e.reason)) : null,
+            h('button.btn.sm.sys', { disabled: !e.can, onclick: () => this._buyMaleum(e, render) }, '결제'))));
+      }
+      body.appendChild(h('div.tw-fine', {}, '결제된 최대 체력은 되돌아오지 않는다. 원주민이 보고 있을 수 있다.'));
+    };
+    const el = h('div.panel.tw.tw-shop.sys', {}, head('[안내] 마름 상점', '결제 수단: 최대 체력', ref), body);
+    ref.close = this._open(el);
+    render();
+    game.events.emit('shop:open', { shop: 'maleum' });
+  },
+  async _buyMaleum(e, render) {
+    const game = this.game, st = game.state;
+    const price = e.price?.hp || 0;
+    const ok = await this.confirm({ text: `'${e.name}' 결제. 최대 체력 −${price}.`, fine: '반품 불가.', yes: '결제', no: '취소', sys: true });
+    if (!ok) return;
+    if (!e._fallback && game.sys.items?.buy) {
+      const r = game.sys.items.buy('maleum', e.key);
+      if (!r?.ok) { if (r?.reason !== 'broke') this._msg(this._reasonText(r?.reason) || '결제가 거절되었다.'); render(); return; }
+      game.maleum?.say?.('shop.buy', { n: price });
+      render();
+      return;
+    }
+    const g = e._fallback;
+    if (!maleumCanPay(st.hp.shopSpent || 0, price, this._maleumBase())) { game.maleum?.say?.('shop.closed'); render(); return; }
+    if (game.sys.stats?.penalizeMaxHp) game.sys.stats.penalizeMaxHp(price, 'shop');
+    else st.hp.maxPenalty = (st.hp.maxPenalty || 0) + price;
+    if (g.kind === 'settle') { const w = st.gear.weapons[st.gear.main || 0]; if (w) w.settled = true; game.events.emit('gear:change', { settled: st.gear.main || 0 }); }
+    else this._give(g);
+    if (game.sys.stats?.addSugar) game.sys.stats.addSugar(2, 'shop');
+    else { st.sugar = Math.min(100, (st.sugar || 0) + 2); game.events.emit('sugar', { v: st.sugar, delta: 2 }); }
+    st.hp.shopSpent = (st.hp.shopSpent || 0) + price;
+    game.maleum?.stack?.([{ key: 'shop.buy', vars: { n: price } }, 'shop.noreturn']);
+    game.events.emit('shop:buy', { shop: 'maleum', id: g.id, price: { hp: price } });
+    render();
+  },
+
+  // ------------------------------------------------------------------ demo end
+  /** cutscenes가 3화 끝(?demo=1)에서 부르는 이름. */
+  demoEnd() { return this.showDemoEnd(); },
+  /** 저장 상태에서 M06(첫 숙성)을 끝난 것으로 적는다: 불러오면 firstRipen이 다시 돌지 않고 4화(M07)가 열린다. */
+  _markChapter3Done() {
+    const game = this.game, st = game.state;
+    if (!st || !st.flags) return;
+    const set = (k, v) => { if (typeof game.setFlag === 'function') game.setFlag(k, v); else st.flags[k] = v; };
+    set('ripen.firstDone', true);
+    set('ch3.end.seen', true);
+    set('ch3.done', true);
+    if (st.flags['q.M06'] !== 'done') set('q.M06', 'done');
+    if (st.quests && typeof st.quests === 'object') {
+      const qs = st.quests.M06 || (st.quests.M06 = { s: 0, v: {} });
+      qs.s = Math.max(qs.s | 0, 1);
+      if (st.quests._track === 'M06') st.quests._track = null;
+    }
+    if ((st.chapter || 1) < 3) st.chapter = 3;
+  },
+  showDemoEnd() {
+    const game = this.game, st = game.state;
+    const KEY = 'windfall.demo.stats';
+    let agg = { runs: 0, byeongtae: 0, boreum: 0, yunchae: 0, none: 0 };
+    try { agg = { ...agg, ...(JSON.parse(localStorage.getItem(KEY) || '{}')) }; } catch (_) { /* storage blocked */ }
+    const f = (k) => !!(st.flags[`help.${k}`] || st.flags[`ch2.help.${k}`] || st.flags[`M02.${k}`]);
+    const helped = ['byeongtae', 'boreum', 'yunchae'].filter(f);
+    if (!st.flags['demo.counted']) {
+      st.flags['demo.counted'] = true;
+      agg.runs++;
+      for (const k of helped) agg[k]++;
+      if (!helped.length) agg.none++;
+      try { localStorage.setItem(KEY, JSON.stringify(agg)); } catch (_) { /* ignore */ }
+    }
+    const names = { byeongtae: '노병태를 업었다', boreum: '강보름에게 병을 나눴다', yunchae: '윤채를 끌어냈다', none: '아무도 돕지 않았다' };
+    const pct = (n) => (agg.runs ? Math.round((n / agg.runs) * 100) : 0);
+    const ref = {};
+    const codeBox = h('textarea.tw-codebox', { readonly: true, rows: 3, placeholder: '세이브 코드' });
+    const el = h('div.panel.tw.tw-demo', {},
+      h('div.tw-demo-head', {}, h('div.t', {}, '제3화 끝'), h('div.mr-line.s3', {}, h('span.mr-h', {}, '[수확]'), ' 수확 대상으로 등록되었습니다.')),
+      h('div.tw-body', {},
+        h('div.tw-sec', {}, h('h3', {}, '선별 선택 통계', h('span.tw-count', {}, `이 기기 ${agg.runs}회`)),
+          ...['byeongtae', 'boreum', 'yunchae', 'none'].map((k) => h('div.tw-statbar' + ((k === 'none' ? !helped.length : helped.includes(k)) ? '.me' : ''), {},
+            h('span.nm', {}, names[k]), h('span.bar', {}, h('i', { style: { width: `${pct(agg[k])}%` } })), h('span.v', {}, `${pct(agg[k])}%`)))),
+        h('div.tw-sec', {}, h('h3', {}, '이어서'), h('div.tw-sub', {}, '본편에서 세이브 코드로 이어 할 수 있다. 4화 「소금값」부터.'),
+          codeBox,
+          h('div.tw-row', {},
+            h('button.btn.sm', { onclick: async () => { const c = await exportSaveCode(st); codeBox.value = c; const ok = await copyText(c); this._msg(ok ? '세이브 코드를 복사했다.' : '코드 창에서 직접 복사할 것.'); } }, '세이브 코드 발급'),
+            h('button.btn.sm.accent', { disabled: !DEMO_LINKS.wishlist, onclick: () => { if (DEMO_LINKS.wishlist) window.open(DEMO_LINKS.wishlist, '_blank', 'noopener'); } }, DEMO_LINKS.wishlist ? '위시리스트에 담기' : '위시리스트(출시 준비 중)')))),
+      h('div.tw-foot', {}, h('button.btn.ghost.sm', { onclick: () => { ref.close(); this.returnToTitle(); } }, '타이틀로')));
+    // 데모 끝은 firstRipen(M06 'ripen' 단계) 스크립트 안에서 열린다. 그대로 저장하면 불러올 때 첫 숙성이
+    // 다시 돌아간다(공짜 진액 + 두 번째 강제 숙성). 저장·세이브 코드 전에 3화를 끝난 것으로 적는다.
+    this._markChapter3Done();
+    try { game.save(); } catch (_) { /* ignore */ }
+    ref.close = this._open(el, { escClose: false });
+    game.events.emit('demo:end', { helped });
+  },
+};
+
+function game_flushCodes(game) { try { game?.sys?.codes?.flushPending?.(); } catch (_) { /* codes 없음 */ } }

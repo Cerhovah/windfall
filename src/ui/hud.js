@@ -1,0 +1,355 @@
+// 전투 HUD (GDD §23, §5.1, §5.5). 이름은 'hud' 그대로이고 전작 호환 API를 유지한다:
+//   setQuest(title, text), setMarker(id, {x, z, icon, color, label}) / setMarker(id, null), markers(Map), bottomRight2(DOM)
+// 새 API: setBoss(name, hp, max, extra?) / setBoss(null), setCracked(bool), flash(kind)
+// 좌상단: 이름·체력(마름 표시값, 진짜 값 실선 옵션)·기력·당도(보라). 좌하단: 무기·계약 Q/R·마름 G·병·퀵아이템.
+// 우하단: 등불 기름. 하단 중앙: 보스. 상단: 나침반 띠. 비네트 0.35 상시, 실제 체력 30% 미만 붉은 결.
+import * as THREE from 'three';
+import { h } from './ui.js';
+import { burnedName } from '../data/maleum.js';
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+const RING_R = 21, RING_C = 2 * Math.PI * RING_R;
+const WEAPON_ICON = {
+  pipe: '<path d="M10 40 L38 8" stroke="#b9b3a8" stroke-width="5" stroke-linecap="round"/><path d="M33 7 L40 14" stroke="#7d776d" stroke-width="7" stroke-linecap="round"/>',
+  sickle: '<path d="M14 42 L24 22" stroke="#8a7458" stroke-width="4" stroke-linecap="round"/><path d="M24 22 C 20 8, 34 4, 42 12 C 34 10, 28 14, 26 22 Z" fill="#b9b3a8"/>',
+  harpoon: '<path d="M8 44 L40 8" stroke="#8a7458" stroke-width="3.5" stroke-linecap="round"/><path d="M40 8 L33 10 L38 15 Z M36 12 L44 6" stroke="#c9c3b8" stroke-width="2.5" fill="#c9c3b8"/>',
+  axe: '<path d="M14 44 L32 12" stroke="#8a7458" stroke-width="4.5" stroke-linecap="round"/><path d="M28 8 C 40 6, 46 16, 40 24 L 30 16 Z" fill="#a7a197"/>',
+};
+const WEAPON_NAME = { pipe: '쇠파이프', sickle: '굽은 낫', harpoon: '장대작살', axe: '장작패기 도끼' };
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+function ring(label, key) {
+  const svg = document.createElementNS(SVGNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 50 50');
+  svg.innerHTML = `<circle cx="25" cy="25" r="${RING_R}" class="rg-bg"/><circle cx="25" cy="25" r="${RING_R}" class="rg-fg" stroke-dasharray="${RING_C}" stroke-dashoffset="0" transform="rotate(-90 25 25)"/>`;
+  const el = h('div.hud-skill', {}, svg, h('div.sk-nm', {}, label), h('div.sk-key', {}, key));
+  return { el, fg: svg.querySelector('.rg-fg'), nm: el.querySelector('.sk-nm'), last: -1, lastName: null };
+}
+
+/** 쿨다운 값 하나를 0(사용 가능)..1(막 사용) 비율로 정규화. 여러 모양을 받는다. */
+export function cdFrac(v) {
+  if (v == null) return 0;
+  if (typeof v === 'number') return clamp(v, 0, 1);
+  const left = v.remain ?? v.left ?? v.t ?? v.cd ?? 0;
+  const max = v.max ?? v.total ?? v.duration ?? v.cdMax ?? 0;
+  if (v.frac != null) return clamp(v.frac, 0, 1);
+  return max > 0 ? clamp(left / max, 0, 1) : 0;
+}
+
+export const hudSystem = {
+  name: 'hud',
+  markers: new Map(),
+  _boss: null,
+  _cracked: false,
+  _dmg: [],
+  init(game) {
+    this.game = game;
+    const root = h('div.hud');
+    this.root = root;
+    this.vignette = h('div.hud-vignette');
+    this.hurtEdge = h('div.hud-hurt');
+    this.flashEl = h('div.hud-flash');
+
+    // ---- 좌상단
+    this.nameEl = h('div.hud-name');
+    this.hpTrue = h('i.true');
+    this.hpFill = h('i.fill'); this.hpLag = h('i.lag');
+    this.hpBar = h('div.hud-bar.hp', {}, this.hpLag, this.hpFill, this.hpTrue);
+    this.hpNum = h('span.hud-num');
+    this.stFill = h('i.fill');
+    this.stBar = h('div.hud-bar.st', {}, this.stFill);
+    this.sgFill = h('i.fill');
+    this.sgBar = h('div.hud-bar.sg', {}, this.sgFill, h('i.mk', { style: { left: '30%' } }), h('i.mk', { style: { left: '50%' } }), h('i.mk', { style: { left: '75%' } }), h('i.mk', { style: { left: '90%' } }));
+    this.sgNum = h('span.hud-num.sg');
+    this.tl = h('div.hud-tl', {}, this.nameEl,
+      h('div.hud-row', {}, this.hpBar, this.hpNum),
+      h('div.hud-row', {}, this.stBar),
+      h('div.hud-row.sugar', {}, h('span.lbl', {}, '당도'), this.sgBar, this.sgNum));
+
+    // ---- 좌하단
+    this.weaponIc = h('div.hud-weapon');
+    this.weaponNm = h('div.hud-weapon-nm');
+    this.sk = [ring('', 'Q'), ring('', 'R'), ring('', 'G')];
+    this.sk[2].el.classList.add('maleum');
+    this.flaskEl = h('div.hud-flask', {}, h('span.ic'), h('span.n'));
+    this.quickEl = h('div.hud-quick', {}, h('span.nm'), h('span.n'), h('span.key', {}, 'V'));
+    this.bl = h('div.hud-bl2', {},
+      h('div.hud-wslot', {}, this.weaponIc, this.weaponNm),
+      h('div.hud-skills', {}, this.sk[0].el, this.sk[1].el, this.sk[2].el),
+      h('div.hud-items', {}, this.flaskEl, this.quickEl));
+
+    // ---- 우하단 등불
+    this.oilFill = h('i.fill');
+    this.oilEl = h('div.hud-oil', {}, h('div.lbl', {}, h('span.flame'), '등불', h('span.key', {}, 'L')), h('div.hud-bar.oil', {}, this.oilFill));
+    this.bottomRight2 = h('div.hud-br2');
+
+    // ---- 보스
+    this.bossNameT = h('span.n'); this.bossLabel = h('span.lb');
+    this.bossName = h('div.nm', {}, this.bossNameT, this.bossLabel); this.bossSub = h('div.sub');
+    this.bossFill = h('i.fill'); this.bossLag = h('i.lag');
+    this.bossPoise = h('i.fill');
+    this.bossPoiseBar = h('div.hud-bar.bpoise', {}, this.bossPoise);
+    this.bossSub2Name = h('div.nm2'); this.bossSub2Fill = h('i.fill');
+    this.bossSub2 = h('div.hud-boss-sub', {}, this.bossSub2Name, h('div.hud-bar.boss2', {}, this.bossSub2Fill));
+    this.bossEl = h('div.hud-boss', {}, this.bossName, h('div.hud-bar.boss', {}, this.bossLag, this.bossFill), this.bossPoiseBar, this.bossSub, this.bossSub2);
+
+    // ---- 나침반 / 의뢰 / 락온
+    this.questEl = h('div.hud-quest');
+    this.quotaEl = h('div.hud-quota');
+    this.compass = h('div.hud-compass', {}, h('div.strip'), h('div.center'));
+    this.strip = this.compass.querySelector('.strip');
+    this.reticle = h('div.hud-lock', {}, h('i'), h('i'), h('i'), h('i'));
+    this.dmgLayer = h('div.hud-dmg');
+    for (let i = 0; i < 12; i++) { const el = h('div.dn'); this.dmgLayer.appendChild(el); this._dmg.push({ el, t: 99, pos: new THREE.Vector3(), v: 0 }); }
+
+    root.append(this.vignette, this.hurtEdge, this.flashEl, this.compass, h('div.hud-tr', {}, this.questEl, this.quotaEl), this.tl, this.bl, this.oilEl, this.bottomRight2, this.bossEl, this.reticle, this.dmgLayer);
+    game.ui.hudLayer.appendChild(root);
+
+    const dirs = [['북', 0], ['북동', 45], ['동', 90], ['남동', 135], ['남', 180], ['남서', 225], ['서', 270], ['북서', 315]];
+    this.ticks = dirs.map(([t, deg]) => { const el = h('div.tick' + (deg % 90 ? '.minor' : ''), {}, t); this.strip.appendChild(el); return { el, deg }; });
+    this.markerEls = new Map();
+    this._v = new THREE.Vector3();
+    this._c = {};
+
+    game.events.on('combat:hit', (p) => this._damageNumber(p));
+    game.events.on('player:flaskEmpty', () => this.flash('empty'));
+    game.events.on('boss:dead', () => setTimeout(() => this.setBoss(null), 2400));
+  },
+  onNewGame() { this.setBoss(null); this.setCracked(false); },
+  onLoad() { this.setBoss(null); this.setCracked(false); },
+
+  // ------------------------------------------------------------------ compat API
+  setQuest(title, text) {
+    if (!title && !text) { this.questEl.innerHTML = ''; return; }
+    // 이야기 시스템은 text에 작은 HTML(보조 줄)을 넣는다(전작 호환)
+    this.questEl.innerHTML = '';
+    const tx = h('div'); tx.innerHTML = text || '';
+    this.questEl.append(h('div.qt', {}, title || ''), tx);
+  },
+  /** 필수 할당 한 줄(daily). null이면 숨긴다. */
+  setQuota(line) {
+    if (this._quotaLine === line) return;
+    this._quotaLine = line;
+    this.quotaEl.textContent = line ? `[안내] ${line}` : '';
+  },
+  /** marker: {x, z, icon, color?, label?} ; null로 지운다. 밝은 색은 다크 톤으로 눌러 쓴다. */
+  setMarker(id, m) {
+    if (!m) {
+      this.markers.delete(id);
+      const el = this.markerEls.get(id); if (el) { el.remove(); this.markerEls.delete(id); }
+      return;
+    }
+    this.markers.set(id, m);
+    if (!this.markerEls.has(id)) { const el = h('div.mark'); this.strip.appendChild(el); this.markerEls.set(id, el); }
+    const el = this.markerEls.get(id);
+    el.textContent = m.icon || '◆';
+    el.style.color = m.color ? `color-mix(in srgb, ${m.color} 55%, #8c8578)` : '';
+    el.title = m.label || '';
+  },
+  /**
+   * 보스 체력바. extra: 문자열(부제) 또는
+   * {phase, label, mode:'harvest'(보라 바, hp=진행도 0..max, '수확 진행률'), poise, poiseMax, broken, sub:{name,hp,max} | 문자열}
+   * 구형 {harvest:true}는 남은 체력을 거꾸로(1−비율) 진행률로 보여 준다.
+   */
+  setBoss(name, hp, max, extra) {
+    if (!name) { this._boss = null; this.bossEl.classList.remove('on', 'harvest', 'broken'); return; }
+    const ex = typeof extra === 'string' ? { sub: extra } : (extra || {});
+    const first = !this._boss || this._boss.name !== name;
+    const progress = ex.mode === 'harvest';
+    const invert = !progress && ex.harvest === true;
+    const purple = progress || invert;
+    this._boss = { name, hp: hp ?? 1, max: max || 1, ...ex, _shown: null, _invert: invert };
+    this.bossEl.classList.add('on');
+    this.bossEl.classList.toggle('harvest', purple);
+    this.bossEl.classList.toggle('broken', !!ex.broken);
+    if (this.bossNameT.textContent !== name) this.bossNameT.textContent = name;
+    const lbl = purple ? (ex.label || '수확 진행률') : (ex.label || '');
+    if (this.bossLabel.textContent !== lbl) this.bossLabel.textContent = lbl;
+    const frac = clamp(this._boss.hp / this._boss.max, 0, 1);
+    const shown = invert ? 1 - frac : frac;
+    this._boss._shown = shown;
+    this.bossFill.style.width = `${shown * 100}%`;
+    if (first) this.bossLag.style.width = `${shown * 100}%`;
+    // 체간(붕괴 게이지)
+    const pm = +ex.poiseMax || 0;
+    if (pm > 0 && !purple) {
+      this.bossPoiseBar.style.display = '';
+      const pf = ex.broken ? 1 : clamp(1 - (+ex.poise || 0) / pm, 0, 1);
+      this.bossPoise.style.width = `${pf * 100}%`;
+    } else this.bossPoiseBar.style.display = 'none';
+    // 부제 한 줄
+    const subText = typeof ex.sub === 'string' ? ex.sub : '';
+    this.bossSub.textContent = purple ? `${lbl} ${Math.round(shown * 100)}%` : (subText || (ex.phase > 1 && !ex.label ? `${ex.phase}단계` : ''));
+    // 두 번째 체력바(함께 싸우는 개체)
+    const sub = ex.sub && typeof ex.sub === 'object' ? ex.sub : null;
+    this.bossSub2.style.display = sub ? '' : 'none';
+    if (sub) {
+      if (this.bossSub2Name.textContent !== (sub.name || '')) this.bossSub2Name.textContent = sub.name || '';
+      this.bossSub2Fill.style.width = `${clamp((sub.hp ?? 0) / Math.max(1, sub.max || 1), 0, 1) * 100}%`;
+    }
+  },
+  setCracked(on) { this._cracked = !!on; this.root.classList.toggle('cracked', this._cracked); },
+  flash(kind = 'hit') { const el = this.flashEl; el.className = 'hud-flash ' + kind; void el.offsetWidth; el.classList.add('on'); },
+
+  // ------------------------------------------------------------------ damage numbers (옵션, 기본 끔)
+  _damageNumber(p) {
+    if (!this.game.settings.damageNumbers || !p || !p.dmg) return;
+    const dst = p.dst;
+    const pos = dst?.pos || dst?.position;
+    if (!pos || dst === this.game.player) return;
+    let slot = this._dmg[0];
+    for (const d of this._dmg) if (d.t > slot.t) slot = d;
+    slot.t = 0; slot.pos.copy(pos); slot.pos.y += (dst.height || 1.7) * 0.9 + Math.random() * 0.3;
+    slot.el.textContent = String(Math.round(p.dmg));
+    slot.el.className = 'dn on' + (p.kind === 'execute' ? ' ex' : '');
+  },
+
+  _set(key, v, fn) { if (this._c[key] !== v) { this._c[key] = v; fn(v); } },
+
+  update(dt, game) {
+    const st = game.state;
+    const show = game.mode === 'play' && game.hudVisible && !this._cracked;
+    const hudOff = !!st.sys?.hudOff; // 쭉정이 '창 닫기': 몸의 신호만 남는다
+    this.root.classList.toggle('hidden', !show);
+    this.root.classList.toggle('closed', hudOff);
+    const p = game.player;
+    // 몸의 신호(§5.5): 실제 체력 기준. 모드와 무관하게 플레이 중이면 갱신
+    const realFrac = p.hpMax > 0 ? p.hp / p.hpMax : 1;
+    const low = game.mode === 'play' && realFrac < 0.3 && p.state !== 'dead';
+    this._set('low', low ? Math.round((0.3 - realFrac) * 40) : -1, (v) => { this.hurtEdge.style.opacity = v < 0 ? '0' : String(0.35 + v / 24); });
+    this._set('desat', game.mode === 'play' && realFrac < 0.15 && p.state !== 'dead', (v) => document.body.classList.toggle('hud-desat', v));
+    if (!show) { this.reticle.classList.remove('on'); return; }
+
+    const sui = game.sys.systemUI;
+    // ---- 이름
+    let name = null;
+    try { name = game.sys.stats?.displayName?.(); } catch (_) { name = null; }
+    if (!name) { const o = st.origin || {}; name = burnedName(o.nameLetters || Array.from(st.name || ''), o.burnedLetters || []); }
+    this._set('name', name, (v) => { this.nameEl.textContent = v; });
+    // ---- 체력 (마름 표시값)
+    const dh = sui?.displayHp ? sui.displayHp() : { cur: p.hp, max: p.hpMax, real: p.hp, realMax: p.hpMax, lie: false };
+    const fr = dh.max > 0 ? clamp(dh.cur / dh.max, 0, 1) : 0;
+    this._set('hpw', Math.round(fr * 1000), (v) => { this.hpFill.style.width = `${v / 10}%`; });
+    this._lagHp = this._lagHp == null ? fr : (this._lagHp > fr ? Math.max(fr, this._lagHp - dt * 0.35) : fr);
+    this._set('hplag', Math.round(this._lagHp * 500), (v) => { this.hpLag.style.width = `${v / 5}%`; });
+    this._set('hpn', `${Math.round(dh.cur)} / ${Math.round(dh.max)}`, (v) => { this.hpNum.textContent = v; });
+    this._set('hpmaxw', Math.round(clamp(dh.max / 200, 0.45, 1.25) * 100), (v) => { this.hpBar.style.width = `${v * 2.2}px`; });
+    const showTrue = !!game.settings.trueHpAssist || !!st.flags?.['trust.yeommak.pulse'] || (st.skills?.native || []).some((x) => /pulse/.test(x));
+    const trueFr = dh.realMax > 0 ? clamp(dh.real / dh.max, 0, 1) : 0;
+    this._set('true', showTrue ? Math.round(trueFr * 1000) : -1, (v) => { this.hpTrue.style.display = v < 0 ? 'none' : ''; if (v >= 0) this.hpTrue.style.left = `${v / 10}%`; });
+    // ---- 기력
+    const sf = p.staminaMax > 0 ? clamp(p.stamina / p.staminaMax, 0, 1) : 0;
+    this._set('stw', Math.round(sf * 500), (v) => { this.stFill.style.width = `${v / 5}%`; });
+    this._set('stx', p.exhaustT > 0, (v) => this.stBar.classList.toggle('ex', v));
+    this._set('stmaxw', Math.round(clamp(p.staminaMax / 150, 0.5, 1.2) * 100), (v) => { this.stBar.style.width = `${v * 2}px`; });
+    // ---- 당도
+    const sugar = Math.round(st.sugar || 0);
+    this._set('sg', sugar, (v) => { this.sgFill.style.width = `${v}%`; this.sgNum.textContent = String(v); this.sgBar.classList.toggle('hi', v >= 75); });
+
+    // ---- 무기 (items.hudData 우선)
+    let ih = null;
+    try { ih = game.sys.items?.hudData?.() || null; } catch (_) { ih = null; }
+    const we = ih?.weapon || st.gear?.weapons?.[st.gear?.main || 0] || { id: p.weaponId || 'pipe', lv: 0 };
+    const wid = we.id || 'pipe', lv = we.lv || 0;
+    this._set('wid', `${wid}:${lv}:${we.settled ? 1 : 0}:${ih?.altName || ''}`, () => {
+      this.weaponIc.innerHTML = `<svg viewBox="0 0 48 48">${WEAPON_ICON[wid] || WEAPON_ICON.pipe}</svg>`;
+      this.weaponNm.textContent = ih?.weaponName || ((we.settled ? '정산된 ' : '') + (WEAPON_NAME[wid] || wid) + (lv ? ` +${lv}` : ''));
+      this.weaponIc.title = ih?.altName ? `X: ${ih.altName}` : '';
+    });
+    // ---- 계약 Q/R (contracts.hudData), 마름 G (maleumSkills.hudData)
+    let ch = null, mh = null;
+    try { ch = game.sys.contracts?.hudData?.() || null; } catch (_) { ch = null; }
+    try { mh = game.sys.maleumSkills?.hudData?.() || null; } catch (_) { mh = null; }
+    const slots = st.contracts?.slots || [];
+    const gods = { hime: '희미', dolabom: '돌아봄', dorabom: '돌아봄', ippalmun: '이빨문', kkoribaram: '꼬리바람', jamgim: '잠김', beongeori: '벙어리종' };
+    for (let i = 0; i < 2; i++) {
+      const r = this.sk[i];
+      const H = Array.isArray(ch) ? ch[i] : null;
+      const god = H ? H.god : slots[i];
+      const name = god ? (H?.name || gods[god] || god) : '';
+      const frac = !god ? 1 : H ? (H.passive ? 0 : (H.cdMax > 0 ? clamp(H.cd / H.cdMax, 0, 1) : 0)) : 0;
+      this._ringSet(r, name.slice(0, 3), frac, !god, H ? !H.open : false);
+    }
+    const mid = mh ? mh.id : (st.skills?.maleumEquip || (st.skills?.maleum || [])[0] || null);
+    const mfrac = !mid ? 1 : mh ? (mh.locked ? 1 : mh.cdMax > 0 ? clamp(mh.cd / mh.cdMax, 0, 1) : 0) : 0;
+    this._ringSet(this.sk[2], mid ? (mh?.name || '').replace(/^강제 |의 눈$| 베기$/g, '').slice(0, 2) || '마름' : '', mfrac, !mid, !!mh?.locked);
+    // ---- 병, 퀵아이템
+    const it = st.items || {};
+    const fl = ih ? ih.flask : it.flask ?? 0, flm = ih ? ih.flaskMax : it.flaskMax ?? 3;
+    this._set('flask', `${fl}/${flm}`, (v) => { this.flaskEl.querySelector('.n').textContent = v; this.flaskEl.classList.toggle('empty', fl <= 0); });
+    let q = null;
+    if (ih?.quickId) q = { name: ih.quickName || ih.quickId, count: ih.quickCount };
+    else if ((it.ampoule || 0) > 0) q = { name: '회복 앰플', count: it.ampoule };
+    else if ((it.emberPot || 0) > 0) q = { name: '불씨 단지', count: it.emberPot };
+    this._set('quick', q ? `${q.name}|${q.count ?? ''}` : '', () => {
+      this.quickEl.classList.toggle('none', !q);
+      this.quickEl.classList.toggle('zero', !!q && !q.count);
+      this.quickEl.querySelector('.nm').textContent = q ? q.name : '';
+      this.quickEl.querySelector('.n').textContent = q && q.count != null ? `×${q.count}` : '';
+    });
+    // ---- 등불
+    const oil = clamp(it.oil ?? 100, 0, 100);
+    this._set('oil', Math.round(oil), (v) => { this.oilFill.style.width = `${v}%`; this.oilEl.classList.toggle('low', v < 20); });
+    this._set('lamp', !!p.lantern, (v) => this.oilEl.classList.toggle('lit', v));
+    // ---- 보스 지연 바
+    if (this._boss) {
+      const shown = this._boss._shown ?? clamp(this._boss.hp / this._boss.max, 0, 1);
+      const cur = parseFloat(this.bossLag.style.width) / 100 || 0;
+      if (cur > shown) this.bossLag.style.width = `${Math.max(shown, cur - dt * 0.25) * 100}%`;
+      else if (cur < shown) this.bossLag.style.width = `${shown * 100}%`;
+    }
+
+    // ---- 나침반
+    const dir = game.camera.getWorldDirection(this._v);
+    const camYaw = Math.atan2(dir.x, -dir.z) * 180 / Math.PI;
+    const W = 420, pxPerDeg = W / 180;
+    for (const t of this.ticks) {
+      const d = ((t.deg - camYaw + 540) % 360) - 180;
+      t.el.style.transform = `translateX(calc(${(d * pxPerDeg).toFixed(1)}px - 50%))`;
+      t.el.style.display = Math.abs(d) > 95 ? 'none' : '';
+    }
+    for (const [id, m] of this.markers) {
+      const el = this.markerEls.get(id);
+      if (!el) continue;
+      const deg = Math.atan2(m.x - p.pos.x, -(m.z - p.pos.z)) * 180 / Math.PI;
+      const d = ((deg - camYaw + 540) % 360) - 180;
+      const c = clamp(d, -88, 88);
+      el.style.transform = `translateX(calc(${(c * pxPerDeg).toFixed(1)}px - 50%))`;
+      el.style.opacity = Math.abs(d) > 88 ? '0.4' : '0.9';
+    }
+
+    // ---- 락온 표식
+    const tgt = p.lockTarget;
+    if (tgt && tgt.alive !== false && tgt.pos) {
+      const s = this._v.copy(tgt.pos); s.y += (tgt.height || 1.7) * 0.62;
+      s.project(game.camera);
+      if (s.z < 1 && Math.abs(s.x) < 1.2 && Math.abs(s.y) < 1.2) {
+        this.reticle.style.transform = `translate(${((s.x * 0.5 + 0.5) * window.innerWidth).toFixed(1)}px, ${((-s.y * 0.5 + 0.5) * window.innerHeight).toFixed(1)}px)`;
+        this.reticle.classList.add('on');
+        this.reticle.classList.toggle('broken', !!tgt.broken);
+      } else this.reticle.classList.remove('on');
+    } else this.reticle.classList.remove('on');
+
+    // ---- 피해 숫자
+    if (game.settings.damageNumbers) {
+      for (const d of this._dmg) {
+        if (d.t > 1) continue;
+        d.t += dt > 0 ? dt : 1 / 60;
+        const s = this._v.copy(d.pos); s.y += d.t * 0.8; s.project(game.camera);
+        if (s.z >= 1 || d.t > 0.9) { d.el.classList.remove('on'); if (d.t > 0.9) d.t = 99; continue; }
+        d.el.style.transform = `translate(${((s.x * 0.5 + 0.5) * window.innerWidth).toFixed(0)}px, ${((-s.y * 0.5 + 0.5) * window.innerHeight).toFixed(0)}px)`;
+        d.el.style.opacity = String(clamp(1.4 - d.t * 1.6, 0, 1));
+      }
+    }
+  },
+  _ringSet(r, name, frac, empty, closed = false) {
+    const nk = `${name}|${empty ? 1 : 0}|${closed ? 1 : 0}`;
+    if (r.lastName !== nk) { r.lastName = nk; r.nm.textContent = closed ? '×' : name || '—'; r.el.classList.toggle('empty', !!empty); r.el.classList.toggle('closed', !!closed); }
+    const q = Math.round(frac * 200);
+    if (r.last !== q) {
+      r.last = q;
+      r.fg.setAttribute('stroke-dashoffset', String((RING_C * (1 - q / 200)).toFixed(2)));
+      r.el.classList.toggle('ready', q === 0 && !empty);
+    }
+  },
+};

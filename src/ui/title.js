@@ -1,0 +1,151 @@
+// 타이틀(GDD §23): 잿빛 섬 원경 + 하늘을 도는 늘봄 사체 실루엣 + 흰 창 하나.
+// 메뉴: 이어하기 / 새 낙과 등록 / 코드 / 설정. 슬롯 요약 {name, chapter, ripen, deaths}.
+// 늘봄은 whale 시스템이 하늘에 띄워 두면 그쪽을 바라보고, 보이지 않으면 타이틀 전용 실루엣(드로콜 1)을 띄운다.
+import * as THREE from 'three';
+import { h } from './ui.js';
+import { slotSummaries } from '../core/save.js';
+import { height } from '../world/heightfield.js';
+import { chapterTitle } from '../data/maleum.js';
+
+const LOOK_SKY = new THREE.Vector3(-120, 260, -60);
+
+function whaleSilhouette() {
+  const parts = [];
+  const body = new THREE.IcosahedronGeometry(1, 1);
+  body.scale(46, 15, 13);
+  parts.push(body);
+  const tail = new THREE.ConeGeometry(9, 40, 5, 1);
+  tail.rotateZ(Math.PI / 2); tail.translate(-62, 2, 0);
+  parts.push(tail);
+  const fluke = new THREE.BoxGeometry(8, 2, 34);
+  fluke.translate(-82, 4, 0); fluke.rotateZ(0.12);
+  parts.push(fluke);
+  for (const s of [-1, 1]) { const fin = new THREE.BoxGeometry(18, 1.5, 7); fin.rotateY(s * 0.5); fin.rotateX(s * 0.4); fin.translate(10, -8, s * 15); parts.push(fin); }
+  // 갈비뼈처럼 드러난 등 줄기
+  for (let i = 0; i < 6; i++) { const rib = new THREE.BoxGeometry(1.4, 9, 1.4); rib.translate(-24 + i * 9, 13, 0); parts.push(rib); }
+  let pos = [];
+  for (const g of parts) {
+    const ng = g.index ? g.toNonIndexed() : g;
+    pos = pos.concat(Array.from(ng.attributes.position.array));
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  // 안개에 묻히지 않는 어두운 실루엣(하늘 앞의 검은 형체)
+  const mat = new THREE.MeshBasicMaterial({ color: 0x1f2023, fog: false, transparent: true, opacity: 0.86, depthWrite: false });
+  const m = new THREE.Mesh(geo, mat);
+  m.frustumCulled = false;
+  return m;
+}
+
+export const titleSystem = {
+  name: 'title',
+  t: 0,
+  init(game) {
+    this.game = game;
+    this._look = new THREE.Vector3();
+    this._wp = new THREE.Vector3();
+    game.events.on('game:ready', () => this.show());
+    game.events.on('game:play', () => this._leave());
+  },
+  _whale() {
+    const W = this.game.sys.whale;
+    try { if (W?.isVisible?.() && W.pos && W.pos.y > 40) return W.pos; } catch (_) { /* whale 없음 */ }
+    return null;
+  },
+  updateCamera(dt, game) {
+    this.t += dt * 0.03;
+    const cx = -300, cz = 330;
+    const r = 340;
+    const x = cx + Math.cos(this.t) * r, z = cz + Math.sin(this.t) * r;
+    const y = Math.max(height(x, z), 0) + 70;
+    game.camera.position.set(x, y, z);
+    const wp = this._whale();
+    if (this.sil) {
+      const show = !wp;
+      this.sil.visible = show;
+      if (show) {
+        const a = this.t * 1.8;
+        this.sil.position.set(-120 + Math.cos(a) * 260, 300 + Math.sin(a * 0.7) * 14, -60 + Math.sin(a) * 260);
+        this.sil.rotation.set(0.05, -a - Math.PI / 2, Math.sin(a * 0.5) * 0.08);
+      }
+    }
+    const tgt = wp || (this.sil?.visible ? this.sil.position : LOOK_SKY);
+    // 섬 원경을 대부분 담도록 시선을 섬 쪽으로 기울인다
+    this._look.set(cx, 40, cz).lerp(tgt, 0.42);
+    game.camera.lookAt(this._look);
+    game.camera.fov = 52; game.camera.updateProjectionMatrix();
+  },
+  show() {
+    const game = this.game;
+    game.mode = 'title';
+    game.input.releaseLock();
+    game.hudVisible = false;
+    if (!this.sil) { this.sil = whaleSilhouette(); game.scene.add(this.sil); }
+    this.sil.visible = true;
+    const slots = slotSummaries();
+    const used = slots.filter((s) => !s.empty).sort((a, b) => b.saved - a.saved);
+    const latest = used[0];
+    const menu = h('div.menu');
+    const meta = (s) => `제${s.chapter}화 ${chapterTitle(s.chapter)} · 숙성 ${s.ripen} · 되감김 ${s.deaths}회`;
+    if (latest) menu.appendChild(h('button.btn.accent', { onclick: () => this.continueSlot(latest.slot) }, '이어하기', h('span.meta', {}, `${latest.name} — ${meta(latest)}`)));
+    if (used.length > 1) menu.appendChild(h('button.btn', { onclick: () => this.loadPicker() }, '기록 고르기'));
+    menu.appendChild(h('button.btn', { onclick: () => this.slotPicker() }, '새 낙과 등록'));
+    menu.appendChild(h('button.btn.ghost', { onclick: () => game.sys.codes?.open?.() }, '코드'));
+    menu.appendChild(h('button.btn.ghost', { onclick: () => game.sys.settings?.open?.() }, '설정'));
+    const el = h('div.title-screen', {},
+      h('div.title-window', {}, '[안내] 환영합니다,', h('br'), '낙과 님.', h('br'), h('br'), '[안내] 이 정보는', h('br'), '정확합니다.'),
+      h('div.t1', {}, '낙과', h('small', {}, '落果')),
+      h('div.t2', {}, '수확되지 않을 것'),
+      h('div.t3', {}, 'WINDFALL · THE UNHARVESTED'),
+      menu,
+      h('div.foot', {}, '화면을 누르면 소리가 켜진다 · 키보드와 마우스 / 게임패드'),
+    );
+    game.ui.setScreen(el);
+  },
+  _leave() { if (this.sil) this.sil.visible = false; },
+  continueSlot(slot) {
+    const game = this.game;
+    game.audio.start();
+    if (game.loadSlot(slot)) { this._leave(); game.startPlay(); }
+  },
+  _confirm(text, yes) {
+    const S = this.game.sys.screens;
+    if (S?.confirm) return S.confirm({ text, yes, no: '취소', danger: true });
+    return Promise.resolve(window.confirm(text));
+  },
+  loadPicker() {
+    const game = this.game;
+    const panel = h('div.panel.tw.wf-slots', {}, h('h2', { style: { margin: '0 0 .9em', fontFamily: 'var(--serif)', letterSpacing: '.18em' } }, '기록'));
+    let close;
+    for (const s of slotSummaries()) {
+      if (s.empty) continue;
+      panel.appendChild(h('button.btn.wf-slot', { onclick: () => { close(); this.continueSlot(s.slot); } },
+        h('span', {}, `${s.slot}번 · ${s.name}`), h('span.meta', {}, `제${s.chapter}화 · 숙성 ${s.ripen} · 되감김 ${s.deaths}회`)));
+    }
+    panel.appendChild(h('button.btn.ghost', { onclick: () => close() }, '뒤로'));
+    close = game.ui.openModal(panel);
+  },
+  slotPicker() {
+    const game = this.game;
+    game.audio.start();
+    const panel = h('div.panel.tw.wf-slots', {}, h('h2', { style: { margin: '0 0 .3em', fontFamily: 'var(--serif)', letterSpacing: '.18em' } }, '새 낙과 등록'),
+      h('div.tw-sub', { style: { marginBottom: '.9em' } }, '등록할 칸을 고른다.'));
+    let close;
+    for (const s of slotSummaries()) {
+      panel.appendChild(h('button.btn.wf-slot' + (s.empty ? '' : '.ghost'), { onclick: async () => {
+        if (!s.empty) { const ok = await this._confirm(`${s.slot}번 칸의 '${s.name}' 기록을 지우고 새로 등록한다.`, '지우고 등록'); if (!ok) return; }
+        close(); this.charSetup(s.slot);
+      } }, h('span', {}, `${s.slot}번 칸`), h('span.meta', {}, s.empty ? '비어 있음' : `${s.name} · 제${s.chapter}화 · 숙성 ${s.ripen}`)));
+    }
+    panel.appendChild(h('button.btn.ghost', { onclick: () => close() }, '뒤로'));
+    close = game.ui.openModal(panel);
+  },
+  charSetup(slot) {
+    const game = this.game;
+    this._leave();
+    if (game.sys.charSetup?.open) { game.sys.charSetup.open(slot); return; }
+    game.newGame(slot, '정다온');
+    game.startPlay();
+  },
+};

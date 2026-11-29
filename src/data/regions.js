@@ -1,0 +1,105 @@
+// Region table (GDD 3.2, 14.2). Coordinates in meters, +x east, -z north. Index = region id used everywhere.
+// Ids, keys and centers keep the old order (region blending code is unchanged); names, palettes and fog are new.
+// palette        = the dark world (채도 15–30%) the terrain normally shows.
+// harvestPalette = Tailwind Post's original pastel colors, kept verbatim: only harvested land (restore R) uses it.
+export const REGIONS = [
+  {
+    id: 0, key: 'dandelion', name: '낙과 들판', oldName: '민들레 언덕', center: [-480, 480], radius: 380,
+    palette: { low: '#5d5a4c', high: '#77735f', accent: '#d8d2c0', rock: '#4a4641', sand: '#8a8473' },
+    harvestPalette: { low: '#6cc24a', high: '#a6e06a', accent: '#ffe066', rock: '#a89f8c', sand: '#efe0a8' },
+    fog: '#9a978d', harvestFog: '#cfe8f5', fogMul: 1.0, weather: { type: 'ashRain', chance: 0.3 }, levelMul: 1.0,
+    music: 'C', bellKey: 'bell.1',
+  },
+  {
+    id: 1, key: 'coast', name: '소금무덤 해안', oldName: '소금빛 해안', center: [560, 560], radius: 380,
+    palette: { low: '#8e8c84', high: '#6f7468', accent: '#c9c6bb', rock: '#575551', sand: '#a8a49a' },
+    harvestPalette: { low: '#efe9da', high: '#d9e6c4', accent: '#5fd0c8', rock: '#b8ada0', sand: '#f4f1ea' },
+    fog: '#8f9696', harvestFog: '#d6f0f2', fogMul: 1.15, weather: { type: 'seaFog', chance: 0.5 }, levelMul: 1.25,
+    music: 'D', bellKey: 'bell.2',
+  },
+  {
+    id: 2, key: 'canyon', name: '쇠울음골', oldName: '붉은바위 협곡', center: [600, -300], radius: 360,
+    palette: { low: '#5e4a3e', high: '#6e4a36', accent: '#8a5a3a', rock: '#3f302a', sand: '#7a5f4b' },
+    harvestPalette: { low: '#e0884e', high: '#d9643a', accent: '#f2a65a', rock: '#a9502f', sand: '#efb47a' },
+    fog: '#8c7d72', harvestFog: '#f5dcc4', fogMul: 0.95, weather: { type: 'gust', chance: 0.4 }, levelMul: 1.6,
+    music: 'Am', bellKey: 'bell.3',
+  },
+  {
+    id: 3, key: 'forest', name: '젖은 성소 숲', oldName: '안개버섯 숲', center: [-600, -300], radius: 360,
+    palette: { low: '#2f3c33', high: '#34443a', accent: '#5d7a63', rock: '#3a3842', sand: '#454a3a' },
+    harvestPalette: { low: '#4f8a5a', high: '#3f7a56', accent: '#9be3c2', rock: '#6a6478', sand: '#7a8a5a' },
+    fog: '#5f6a6c', harvestFog: '#c9d8e8', fogMul: 1.6, weather: { type: 'thickFog', chance: 0.7 }, levelMul: 1.9,
+    music: 'F', bellKey: 'bell.4',
+  },
+  {
+    id: 4, key: 'snow', name: '재눈 고원', oldName: '서리등 설원', center: [0, -720], radius: 300,
+    palette: { low: '#8d8f93', high: '#a3a5a8', accent: '#6f7c8c', rock: '#5c6068', sand: '#9a9b9e' },
+    harvestPalette: { low: '#eef5ff', high: '#ffffff', accent: '#8ec9ff', rock: '#8f98a8', sand: '#dfe8f2' },
+    fog: '#a6a8ad', harvestFog: '#e4eefa', fogMul: 1.2, weather: { type: 'ashSnow', chance: 1.0 }, levelMul: 2.2,
+    music: 'Em', bellKey: 'bell.5',
+  },
+  {
+    id: 5, key: 'peak', name: '깊은목', oldName: '솔바람 봉우리', center: [0, 0], radius: 180,
+    palette: { low: '#2a2826', high: '#3b3633', accent: '#8a5cff', rock: '#1f1d1c', sand: '#4a4440' },
+    harvestPalette: { low: '#8cbf6a', high: '#b9b0c9', accent: '#c9b8ff', rock: '#a59cb4', sand: '#d8d0c0' },
+    fog: '#3a3640', harvestFog: '#e6e0f5', fogMul: 1.3, weather: { type: 'still', chance: 1.0 }, levelMul: 2.6,
+    music: 'C', bellKey: 'bell.final',
+  },
+];
+
+export const REGION_COUNT = REGIONS.length;
+
+// Key places (GDD 14.2). y values are approximate ground heights after stamps. Old keys stay so older
+// systems keep resolving; comments give the 낙과 meaning of each spot.
+export const PLACES = {
+  start: { x: -300, z: 330, y: 135 }, // 착지점 · 선별장 (B1 arena r28)
+  sortingField: { x: -300, z: 330, y: 135, r: 28 },
+  subwayWreck: { x: -260, z: 360 }, // 객차 잔해 · 자판기 · 승강장 표지판
+  postOffice: { x: -524, z: 562 }, // 빈울의 옛 바람우체국 (moved off rest site 3)
+  binul: { x: -560, z: 600, y: 22, r: 90 }, // 빈울 (이미 수확된 파스텔 마을)
+  sallangri: { x: -560, z: 600, y: 22, r: 90 }, // = binul
+  windmills: [[-620, 560], [-600, 640], [-500, 660]], // 조문 풍차 3기 (멈춤)
+  windmillCliff: { x: -430, z: 500 },
+  bakery: { x: -575, z: 615 },
+  sallangTower: { x: -760, z: 380, y: 95, h: 45 }, // 봉화탑 1
+  beacon1: { x: -760, z: 380, y: 95 },
+  mulbiQuay: { x: 640, z: 700, y: 4, r: 80 }, // 염막
+  yeommak: { x: 640, z: 700, y: 4, r: 80 },
+  lighthouse: { x: 820, z: 760, y: 18, h: 25 }, // 불지기 등대
+  saltHut: { x: 420, z: 640 }, // 소금 갯벌 서쪽 끝 (옛 염전 오두막 자리, 이제 아레나 안)
+  saltFlat: { x: 430, z: 660, y: 2, r: 45 }, // 늘봄 좌초 아레나
+  drownedShrine: { x: 700, z: 760 }, // 수몰 사당 (해안 동굴)
+  pier: { x: 700, z: 720 },
+  masts: [[870, 800], [900, 840], [915, 865]], // 뼈 돛대
+  needleRock: { x: 930, z: 880, y: 35, h: 20 }, // 봉화탑 2 바늘바위
+  guriul: { x: 520, z: -220, y: 35, r: 80 }, // 쇠울음 광산촌
+  soeul: { x: 520, z: -220, y: 35, r: 80 },
+  soeulPlaza: { x: 520, z: -220, y: 35, r: 24 }, // B4 arena
+  bigArch: { x: 760, z: -380 }, // 장부의 문
+  ledgerGate: { x: 760, z: -380 },
+  archCourse: [[560, -260], [620, -330], [680, -300], [730, -350], [760, -380]],
+  highMine: { x: 700, z: -160, y: 120 }, // 과심석 갱도
+  oreShaft: { x: 700, z: -160, y: 120 },
+  canyonMesa: { x: 800, z: -420, y: 175 }, // 무쇠마름 메사 · 봉화탑 3
+  mossnest: { x: -520, z: -200, y: 50, r: 80 }, // 이끼사원
+  iki: { x: -520, z: -200, y: 50, r: 80 },
+  kingMushroom: { x: -760, z: -460, y: 60, h: 85 }, // 수몰 왕버섯 · 봉화탑 4
+  foxSpot: { x: -600, z: -330 },
+  forestEdge: { x: -400, z: -250 }, // 순례자 길
+  pilgrimPath: { x: -400, z: -250 },
+  gimseorim: { x: -120, z: -640, y: 240, r: 70 }, // 빙막
+  bingmak: { x: -120, z: -640, y: 240, r: 70 },
+  iceCave: { x: 40, z: -760 }, // 무명의 굴
+  namelessCave: { x: 40, z: -760 },
+  lowerCabin: { x: -60, z: -480 }, // 얼어붙은 낙과의 숲
+  frozenForest: { x: -60, z: -480 },
+  frostRidge: { x: 120, z: -830, y: 360 }, // 봉화탑 5
+  beacon5: { x: 120, z: -830, y: 360 },
+  summit: { x: 0, z: 0, y: 120 }, // 깊은목 목구멍 바닥 (정상은 더 이상 없다)
+  abyss: { x: 0, z: 0, y: 120, rimR: 180, rimY: 330 },
+  endfireHut: { x: 0, z: 200, y: 318 }, // 끝불 오두막
+  keeperHut: { x: 0, z: 200 }, // legacy alias → 끝불 오두막
+  larkIsle: { x: 60, z: -440, y: 560, r: 40 }, // 추락 잔해섬 (2차)
+  floatIsles: [[-80, -380, 540, 20], [-40, -500, 600, 18], [110, -360, 585, 22], [150, -500, 550, 16], [-140, -460, 620, 25]],
+  whaleColumn: { x: 0, z: -500 },
+};

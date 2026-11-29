@@ -1,0 +1,272 @@
+// World state mask (GDD 28.2): one 256×256 RGBA texture over the island (8 m texels).
+//   R = 수확 파스텔 0→1  (harvested land turns back into Tailwind Post's bright palette — the horror sign)
+//   G = 잿불 복원 0→1    (beacons and native hearths warm the world: amber lift)
+//   B = 시듦 0→1         (작황 시계: extra desaturation with a sick violet cast)
+//   A = unused (255)
+// Each channel = per-region value, overridden locally by paint layers and animated by waves.
+// patchRestore(material) applies, per fragment (GDD 28.2):
+//   c = mix(c, harvestColor, R)            terrain: colorHarvest attribute, others: pastelize(c)
+//   c = mix(c, c*vec3(1.25,.95,.75)+.03, G)
+//   c = mix(c, gray(c)*vec3(.95,.92,1.0), B*.6)
+// Legacy (Tailwind Post) callers keep working: wave()/setRegion()/setAll() without a channel act on R,
+// while `regionValue`, sample() and uRestoreGlobal — which old code used as "restored" — mean the ember G channel.
+import * as THREE from 'three';
+import { regionAt, HALF, WORLD_SIZE } from './heightfield.js';
+import { REGION_COUNT } from '../data/regions.js';
+
+const N = 256;
+const PX = WORLD_SIZE / N; // 8 m
+const CH = { R: 0, G: 1, B: 2 };
+const chIndex = (c) => (typeof c === 'number' ? Math.max(0, Math.min(2, c | 0)) : CH[String(c || 'R').toUpperCase()] ?? 0);
+
+export class RestoreMask {
+  constructor() {
+    this.data = new Uint8Array(N * N * 4);
+    this.regionMap = new Uint8Array(N * N);
+    // per-channel stable per-region values 0..1 (index REGION_COUNT = spare slot, kept for old code)
+    this.region = [0, 1, 2].map(() => new Float32Array(REGION_COUNT + 1));
+    // local paint layers: value + coverage per texel and channel
+    this.paintV = [0, 1, 2].map(() => new Float32Array(N * N));
+    this.paintM = [0, 1, 2].map(() => new Float32Array(N * N));
+    this.waves = [];
+    this.texture = new THREE.DataTexture(this.data, N, N, THREE.RGBAFormat);
+    this.texture.magFilter = THREE.LinearFilter;
+    this.texture.minFilter = THREE.LinearFilter;
+    this.texture.wrapS = this.texture.wrapT = THREE.ClampToEdgeWrapping;
+    const ember = { value: 0 };
+    this.uniforms = {
+      uRestoreMask: { value: this.texture },
+      uHarvestGlobal: { value: 0 }, // R floor everywhere (harvest ending)
+      uEmberGlobal: ember, // G floor everywhere (title screen, 불씨 ending)
+      uRestoreGlobal: ember, // legacy alias of uEmberGlobal (same object)
+      uBlightGlobal: { value: 0 }, // B floor everywhere (crop clock, driven by the nature system)
+      uWorldHalf: { value: HALF },
+    };
+    this._dirty = false;
+  }
+
+  /** Legacy per-region array = the ember (G) channel. */
+  get regionValue() { return this.region[1]; }
+
+  build() {
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const x = -HALF + (i + 0.5) * PX, z = -HALF + (j + 0.5) * PX;
+      this.regionMap[j * N + i] = regionAt(x, z);
+    }
+    this.refresh();
+  }
+
+  /** Instantly set a region's channel value (channel 'R'|'G'|'B', default 'R'). */
+  setRegion(id, v, channel = 'R') {
+    this.region[chIndex(channel)][id] = v;
+    this.refresh();
+  }
+
+  /** Every region of a channel at once (default 'R'). */
+  setAll(v, channel = 'R') { this.region[chIndex(channel)].fill(v); this.refresh(); }
+
+  /** Current per-region value of a channel. */
+  regionOf(id, channel = 'R') { return this.region[chIndex(channel)][id] ?? 0; }
+
+  /**
+   * Animate a channel expanding from (x,z) over `dur` seconds (default channel 'R').
+   * regionId: a region id (only its texels, value persists for the region), -1 (every region),
+   * or null (local: the disc is painted when the wave finishes).
+   */
+  wave(regionId, x, z, r, dur = 6, channel = 'R', value = 1) {
+    this.waves.push({ id: regionId, x, z, maxRadius: r, duration: Math.max(0.01, dur), t: 0, ch: chIndex(channel), value });
+  }
+
+  /** Paint a soft disc of channel value v (boss arenas, harvested villages, cleansed spots). */
+  paint(x, z, r, channel = 'R', v = 1, edge = 16) {
+    const c = chIndex(channel);
+    const PV = this.paintV[c], PM = this.paintM[c];
+    const R = r + edge;
+    const i0 = Math.max(0, Math.floor((x - R + HALF) / PX)), i1 = Math.min(N - 1, Math.floor((x + R + HALF) / PX));
+    const j0 = Math.max(0, Math.floor((z - R + HALF) / PX)), j1 = Math.min(N - 1, Math.floor((z + R + HALF) / PX));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const tx = -HALF + (i + 0.5) * PX, tz = -HALF + (j + 0.5) * PX;
+      const d = Math.hypot(tx - x, tz - z);
+      if (d > R) continue;
+      const f = d <= r ? 1 : 1 - (d - r) / edge;
+      const k = j * N + i;
+      const m = PM[k];
+      // new paint dominates where it is stronger than what is there
+      PV[k] = m <= 0 ? v : PV[k] + (v - PV[k]) * f;
+      PM[k] = Math.max(m, f);
+    }
+    this.refresh();
+  }
+
+  /** Remove local paint (one channel, or all when channel is omitted). */
+  clearPaint(channel) {
+    const list = channel === undefined ? [0, 1, 2] : [chIndex(channel)];
+    for (const c of list) { this.paintV[c].fill(0); this.paintM[c].fill(0); }
+    this.refresh();
+  }
+
+  /** Sample at a world position (CPU side). Default channel 'G' (legacy meaning: "restored"). */
+  sample(x, z, channel = 'G') {
+    const i = Math.max(0, Math.min(N - 1, Math.floor((x + HALF) / PX)));
+    const j = Math.max(0, Math.min(N - 1, Math.floor((z + HALF) / PX)));
+    const c = chIndex(channel);
+    const g = c === 0 ? this.uniforms.uHarvestGlobal.value : c === 1 ? this.uniforms.uEmberGlobal.value : this.uniforms.uBlightGlobal.value;
+    return Math.max(this.data[(j * N + i) * 4 + c] / 255, g);
+  }
+
+  /** All three channels at once: out = {r,g,b} (0..1, globals included). */
+  sampleRGB(x, z, out = { r: 0, g: 0, b: 0 }) {
+    out.r = this.sample(x, z, 0); out.g = this.sample(x, z, 1); out.b = this.sample(x, z, 2);
+    return out;
+  }
+
+  _base(c, idx) {
+    const rv = this.region[c][this.regionMap[idx]];
+    const m = this.paintM[c][idx];
+    return m > 0 ? rv + (this.paintV[c][idx] - rv) * m : rv;
+  }
+
+  /** Advance running waves (game.js calls this every frame). */
+  update(dt = 0) {
+    if (!this.waves.length) return;
+    this._step(dt);
+  }
+
+  /** True while any wave of the channel (or any channel) is still expanding. */
+  busy(channel) { return channel === undefined ? this.waves.length > 0 : this.waves.some((w) => w.ch === chIndex(channel)); }
+
+  _step(dt) {
+    for (const w of this.waves) w.t += dt;
+    const d = this.data;
+    const active = [[], [], []];
+    for (const w of this.waves) active[w.ch].push(w);
+    for (let c = 0; c < 3; c++) {
+      const list = active[c];
+      if (!list.length) continue;
+      for (const w of list) {
+        const p = Math.min(1, w.t / w.duration);
+        w.edge = w.maxRadius * (1 - Math.pow(1 - p, 3));
+      }
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const idx = j * N + i;
+        const rid = this.regionMap[idx];
+        let v = this._base(c, idx);
+        const x = -HALF + (i + 0.5) * PX, z = -HALF + (j + 0.5) * PX;
+        for (const w of list) {
+          if (w.id !== null && w.id !== -1 && w.id !== rid) continue;
+          const dist = Math.hypot(x - w.x, z - w.z);
+          if (dist > w.edge + 20) continue;
+          const f = Math.max(0, Math.min(1, (w.edge + 20 - dist) / 40));
+          v = w.value >= v ? Math.max(v, f * w.value) : v + (w.value - v) * f; // waves can also lower a channel
+        }
+        d[idx * 4 + c] = Math.round(Math.max(0, Math.min(1, v)) * 255);
+      }
+    }
+    this.texture.needsUpdate = true;
+    let finished = false;
+    for (const w of this.waves) if (w.t >= w.duration) {
+      finished = true;
+      if (w.id === -1) this.region[w.ch].fill(w.value);
+      else if (w.id === null || w.id === undefined) this._paintSilent(w.x, w.z, w.maxRadius, w.ch, w.value);
+      else this.region[w.ch][w.id] = w.value;
+    }
+    if (finished) {
+      this.waves = this.waves.filter((w) => w.t < w.duration);
+      this.refresh();
+    }
+  }
+
+  _paintSilent(x, z, r, c, v) {
+    const keep = this.refresh;
+    this.refresh = () => {};
+    try { this.paint(x, z, r, c, v); } finally { this.refresh = keep; }
+  }
+
+  refresh() {
+    const d = this.data;
+    for (let idx = 0; idx < N * N; idx++) {
+      d[idx * 4] = Math.round(this._base(0, idx) * 255);
+      d[idx * 4 + 1] = Math.round(this._base(1, idx) * 255);
+      d[idx * 4 + 2] = Math.round(this._base(2, idx) * 255);
+      d[idx * 4 + 3] = 255;
+    }
+    this.texture.needsUpdate = true;
+  }
+
+  /** Plain snapshot for saves/photos: {R:[..],G:[..],B:[..]} per region. */
+  serialize() { return { R: Array.from(this.region[0]), G: Array.from(this.region[1]), B: Array.from(this.region[2]) }; }
+  deserialize(o) {
+    if (!o) return;
+    ['R', 'G', 'B'].forEach((k, c) => { if (Array.isArray(o[k])) o[k].forEach((v, i) => { if (i < this.region[c].length) this.region[c][i] = +v || 0; }); });
+    this.refresh();
+  }
+}
+
+export const restoreMask = new RestoreMask();
+
+// GLSL helpers shared by every patched material (and the water shader).
+export const RESTORE_GLSL = `
+uniform sampler2D uRestoreMask;
+uniform float uHarvestGlobal;
+uniform float uEmberGlobal;
+uniform float uBlightGlobal;
+uniform float uWorldHalf;
+vec3 rsSat(vec3 c, float k) { float l = dot(c, vec3(0.299, 0.587, 0.114)); return clamp(mix(vec3(l), c, k), 0.0, 1.0); }
+vec3 rsPastel(vec3 c) { return mix(rsSat(c * 1.5, 2.2), vec3(1.0), 0.3); }
+vec3 rsMask(vec2 xz) {
+  vec4 m = texture2D(uRestoreMask, (xz + uWorldHalf) / (2.0 * uWorldHalf));
+  return vec3(max(m.r, uHarvestGlobal), max(m.g, uEmberGlobal), max(m.b, uBlightGlobal));
+}
+vec3 rsApply(vec3 c, vec3 harvestC, vec3 m, float strength) {
+  c = mix(c, harvestC, m.r * strength);
+  c = mix(c, c * vec3(1.25, 0.95, 0.75) + 0.03, m.g * strength);
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(c, vec3(l) * vec3(0.95, 0.92, 1.0), m.b * 0.6 * strength);
+  return c;
+}`;
+
+/**
+ * Patch a built-in material (Lambert/Standard/Phong/Basic) with the RGBA world-state formula.
+ * opts.strength (0..1) scales the effect (sky elements, glass use less).
+ * opts.harvestAttr: the geometry carries a `colorHarvest` vertex attribute (terrain) used as the R target
+ * instead of pastelize(c).
+ */
+export function patchRestore(material, opts = {}) {
+  const strength = opts.strength ?? 1;
+  const harvestAttr = !!opts.harvestAttr;
+  const prev = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev(shader, renderer);
+    for (const k of ['uRestoreMask', 'uHarvestGlobal', 'uEmberGlobal', 'uBlightGlobal', 'uWorldHalf']) shader.uniforms[k] = restoreMask.uniforms[k];
+    shader.uniforms.uRestoreStrength = { value: strength };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+      varying vec2 vRestoreXZ;
+      ${harvestAttr ? 'attribute vec3 colorHarvest;\n      varying vec3 vHarvestColor;' : ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+      {
+        vec4 rwp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          rwp = instanceMatrix * rwp;
+        #endif
+        rwp = modelMatrix * rwp;
+        vRestoreXZ = rwp.xz;
+        ${harvestAttr ? 'vHarvestColor = colorHarvest;' : ''}
+      }`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+      varying vec2 vRestoreXZ;
+      ${harvestAttr ? 'varying vec3 vHarvestColor;' : ''}
+      uniform float uRestoreStrength;
+      ${RESTORE_GLSL}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      {
+        vec3 rsM = rsMask(vRestoreXZ);
+        vec3 rsH = ${harvestAttr ? 'vHarvestColor' : 'rsPastel(diffuseColor.rgb)'};
+        diffuseColor.rgb = rsApply(diffuseColor.rgb, rsH, rsM, uRestoreStrength);
+      }`);
+  };
+  material.customProgramCacheKey = () => 'restore2-' + strength + (harvestAttr ? 'H' : '') + (material.type || '');
+  material.needsUpdate = true;
+  return material;
+}

@@ -1,0 +1,489 @@
+// 일반 적 데이터 (GDD §12). 수치는 숙성 1~5 구간 기준, 지역 레벨 배율과 작황 시계로 스케일한다.
+// 공격 데이터 형식(§12.2): {id, windup, active, recovery, dmg, poiseDmg, armor, range, arc, unparryable,
+//   tells:{flash|redGrain}, move:{dist,t}, tags}
+// 추가 필드(엔진용): weight(선택 가중), reach(선택 사거리, 기본 range+move.dist), minRange, cooldown, next(연타 이어짐),
+//   pose(절차 애니메이션 키), knockdown, grab{dur,dps,mash,throw}, blindR, aoeR, mirror, followOnly(연타 전용)
+// 이 파일은 DOM·THREE 없이 Node에서 그대로 import 된다(tools/enemies.check.mjs).
+import { WEAPONS } from './weapons.js';
+
+/** 지역 레벨 배율 (§12.2): 들판, 해안, 협곡, 숲, 고원, 깊은목 */
+export const REGION_MUL = [1.0, 1.25, 1.6, 1.9, 2.2, 2.6];
+
+/**
+ * 지역별 진액 보정 (§21 화별 누적 목표 260 / 1,060 / 1,400 / 3,100 / 4,800 / 6,500 / 9,300 / 12,100 / 14,900 / 18,000에 맞춤).
+ * 체력·피해 배율(REGION_MUL)만 곱하면 초반 처치 수입이 목표의 2~3.6배가 되어 숙성이 지나치게 빨랐다.
+ */
+export const ESSENCE_REGION_MUL = [0.25, 0.3, 0.55, 1.0, 1.0, 1.6];
+
+/** 감지 상수 (§12.1) */
+export const SENSE = {
+  coneDeg: 100,          // 시야 원뿔
+  lanternMul: 1.8,       // 등불 켠 대상은 1.8배 멀리서 보인다
+  darkMul: 0.7,          // 밤에 등불을 끄면 시야가 줄어든다
+  touchRange: 2.2,       // 이 안쪽은 시야 없는 적도 몸으로 느낀다(소리만 듣는 적 제외)
+  smellPerSugar: 0.4,    // 냄새 = 당도 × 0.4 m
+  smellHighSugar: 75, smellHighMul: 1.5,
+  vibrationNoise: 11,    // 진동: 달리기(12)·착지·구르기 이상
+  loseTime: 3.0,         // 감각이 끊긴 뒤 마지막 목격 지점으로 가기까지
+  searchTime: 6.0,       // 수색 (§12.1)
+  regenPerSec: 0.05,     // 귀환 중 체력 회복 초당 5%
+  alertShare: 12,        // 같은 무리에게 어그로 전파 반경
+};
+
+export const AI = {
+  maxActive: 8,          // 동시 활성 적
+  maxElites: 2,
+  sleepDist: 40,         // 이 밖은 1/8 갱신
+  inactiveDist: 70,      // 이 밖은 비활성(숨김)
+  realizeDist: 78,       // 스폰 지점 실체화
+  unrealizeDist: 98,
+  tokens: 2,             // 공격권 토큰
+  strafeMin: 3, strafeMax: 5,
+  restClear: 25,         // 불씨터 반경 안에는 스폰하지 않는다
+  corpseHatch: 30,       // 시체를 30초 안에 태우지 않으면 씨앗벌레
+  seedGrow: 600,         // 씨앗벌레는 10분 뒤 쭉정이로 자란다
+  brokenTime: 2.5,
+  staggerTime: 0.35,
+  parriedTime: 0.9,
+  parryPoise: 40,
+  poiseDecayDelay: 2, poiseDecay: 8,
+  minStaggerPoise: 6,
+  bloodMoonEssence: 1.5,
+  executeEssence: 1.5,
+  flaskShardChance: 0.1,
+};
+
+const flash = { flash: true };
+const red = { redGrain: true };
+
+// ---------------------------------------------------------------- 작황표 사냥꾼: 낙과 본인과 같은 쇠파이프 동작 세트
+function hunterMoves() {
+  const P = WEAPONS.pipe;
+  const slow = (m) => ({ windup: +(m.windup * 1.7 + 0.12).toFixed(2), active: m.active, recovery: +(m.recovery * 1.25).toFixed(2) });
+  return [
+    { id: 'h_light1', ...slow(P.light[0]), dmg: 28 * P.light[0].mul, poiseDmg: 12, armor: 10, range: P.light[0].reach + 0.2, arc: P.light[0].arc, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.1 }, tags: ['weapon'], pose: 'sweep', next: 'h_light2', weight: 3 },
+    { id: 'h_light2', ...slow(P.light[1]), dmg: 28 * P.light[1].mul, poiseDmg: 12, armor: 10, range: P.light[1].reach + 0.2, arc: P.light[1].arc, unparryable: false, tells: flash, move: { dist: 0.5, t: 0.1 }, tags: ['weapon'], pose: 'sweep', mirror: true, next: 'h_light3', followOnly: true, nextChance: 0.7 },
+    { id: 'h_light3', ...slow(P.light[2]), dmg: 28 * P.light[2].mul, poiseDmg: 20, armor: 14, range: P.light[2].reach + 0.2, arc: 50, unparryable: false, tells: flash, move: { dist: 0.8, t: 0.12 }, tags: ['weapon'], pose: 'overhead', followOnly: true },
+    { id: 'h_heavy', windup: 0.95, active: P.heavy.active, recovery: 0.75, dmg: 28 * 1.6, poiseDmg: 34, armor: 30, range: P.heavy.reach + 0.2, arc: 50, unparryable: false, tells: flash, move: { dist: 1.0, t: 0.12 }, tags: ['weapon', 'heavy'], pose: 'overhead', weight: 1.2, cooldown: 3, knockdown: true },
+    { id: 'h_run', windup: 0.45, active: P.run.active, recovery: 0.7, dmg: 28 * P.run.mul, poiseDmg: 16, armor: 12, range: 2.0, arc: 70, unparryable: false, tells: flash, move: { dist: 3.0, t: 0.12 }, tags: ['weapon', 'lunge'], pose: 'sweep', minRange: 3.2, reach: 5.6, weight: 1, cooldown: 4 },
+  ];
+}
+
+/**
+ * 일반 적 11종 + 2차 1종. hp/atk/poiseMax/armor/speed/essence는 §12.2 표 그대로.
+ * sense: {sight, sound(청각 배율: 소음 반경 × sound), soundOnly, vibration, smell, ignoreLight, near}
+ */
+export const ENEMIES = {
+  chaff: {
+    id: 'chaff', name: '쭉정이', grade: '하품', model: 'chaff', regions: [0, 1, 2, 3, 4, 5],
+    hp: 40, atk: 10, poiseMax: 30, armor: 0, speed: 3.0, walk: 1.2, essence: 12,
+    sense: { sight: 14, sound: 1 }, radius: 0.42, height: 1.35, group: [3, 6], leash: 40, turn: 6,
+    burrowStart: true, swarm: true, pool: 16,
+    desc: '수확되지 못하고 말라 버린 낙과의 껍질. 땅속에서 긁으며 기어 나온다.',
+    attacks: [
+      { id: 'claw1', windup: 0.5, active: 0.12, recovery: 0.22, dmg: 10, poiseDmg: 8, armor: 0, range: 1.5, arc: 100, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.12 }, tags: ['claw'], pose: 'clawR', next: 'claw2', weight: 3 },
+      { id: 'claw2', windup: 0.3, active: 0.12, recovery: 0.7, dmg: 10, poiseDmg: 8, armor: 0, range: 1.5, arc: 100, unparryable: false, tells: flash, move: { dist: 0.5, t: 0.12 }, tags: ['claw'], pose: 'clawL', followOnly: true },
+      { id: 'pounce', windup: 0.65, active: 0.3, recovery: 0.85, dmg: 12, poiseDmg: 12, armor: 0, range: 1.3, arc: 90, unparryable: false, tells: flash, move: { dist: 3.0, t: 0.3 }, tags: ['leap'], pose: 'pounce', minRange: 2.6, reach: 4.4, weight: 1, cooldown: 5 },
+    ],
+  },
+  unripe: {
+    id: 'unripe', name: '덜 익은 것', grade: '미숙', model: 'unripe', regions: [0, 1],
+    hp: 70, atk: 14, poiseMax: 40, armor: 5, speed: 1.4, walk: 0.8, essence: 20,
+    sense: { sound: 1, soundOnly: true }, radius: 0.6, height: 1.0, group: [1, 2], leash: 30, turn: 2.2, pool: 6,
+    desc: '익기 전에 떨어진 것. 눈이 없어 소리로 더듬고, 닿는 것을 놓지 않는다.',
+    attacks: [
+      { id: 'slap', windup: 0.6, active: 0.14, recovery: 0.6, dmg: 14, poiseDmg: 12, armor: 5, range: 1.8, arc: 120, unparryable: false, tells: flash, move: { dist: 0.3, t: 0.14 }, tags: ['claw'], pose: 'sweep', weight: 2 },
+      { id: 'grab', windup: 0.7, active: 0.2, recovery: 1.2, dmg: 6, poiseDmg: 0, armor: 15, range: 1.6, arc: 70, unparryable: true, tells: red, move: { dist: 0.6, t: 0.2 }, tags: ['grab'], pose: 'grab', weight: 1.4, cooldown: 6, grab: { dur: 3, dps: 6, mash: 9 } },
+    ],
+  },
+  shell: {
+    id: 'shell', name: '껍데기 병사', grade: '관리 소속', model: 'shell', regions: [0, 1, 2, 3, 4, 5],
+    hp: 110, atk: 18, poiseMax: 60, armor: 10, speed: 3.4, walk: 1.5, essence: 35,
+    sense: { sight: 18, sound: 1 }, radius: 0.48, height: 1.9, group: [1, 2], leash: 45, turn: 4.5,
+    shield: { front: 0.4, poise: 0.5, raise: 1.4 }, nameTag: true, maleum: true, pool: 6,
+    desc: '흰 판을 겹쳐 만든 외피. 가슴에 먼저 떨어진 낙과의 이름표가 붙어 있다.',
+    attacks: [
+      { id: 'slam', windup: 0.75, active: 0.14, recovery: 0.8, dmg: 22, poiseDmg: 22, armor: 20, range: 2.2, arc: 50, unparryable: false, tells: flash, move: { dist: 0.5, t: 0.14 }, tags: ['weapon'], pose: 'overhead', weight: 1.4 },
+      { id: 'slash1', windup: 0.55, active: 0.14, recovery: 0.25, dmg: 18, poiseDmg: 14, armor: 14, range: 2.3, arc: 140, unparryable: false, tells: flash, move: { dist: 0.4, t: 0.14 }, tags: ['weapon'], pose: 'sweep', next: 'slash2', weight: 2 },
+      { id: 'slash2', windup: 0.36, active: 0.14, recovery: 0.75, dmg: 18, poiseDmg: 14, armor: 14, range: 2.3, arc: 140, unparryable: false, tells: flash, move: { dist: 0.4, t: 0.14 }, tags: ['weapon'], pose: 'sweep', mirror: true, followOnly: true },
+    ],
+  },
+  crab: {
+    id: 'crab', name: '소금 게딱지', grade: '중품', model: 'crab', regions: [1],
+    hp: 90, atk: 16, poiseMax: 80, armor: 20, speed: 2.2, walk: 1.0, essence: 30,
+    sense: { sight: 10, sound: 1 }, radius: 0.75, height: 0.8, group: [1, 3], leash: 30, turn: 3,
+    frontShield: { dmg: 0.5, poise: 0.6, axePoise: 1.5 }, flips: true, sidestep: true, pool: 6,
+    desc: '소금 딱지를 방패처럼 앞세운 게. 옆으로만 걷는다. 뒤집으면 버티지 못한다.',
+    attacks: [
+      { id: 'pinch', windup: 0.55, active: 0.12, recovery: 0.55, dmg: 16, poiseDmg: 14, armor: 20, range: 2.0, arc: 40, unparryable: false, tells: flash, move: { dist: 0.4, t: 0.1 }, tags: ['thrust'], pose: 'thrust', weight: 2 },
+      { id: 'scissor', windup: 0.75, active: 0.16, recovery: 0.7, dmg: 14, poiseDmg: 16, armor: 24, range: 2.2, arc: 150, unparryable: false, tells: flash, move: { dist: 0.2, t: 0.16 }, tags: ['claw'], pose: 'sweep', weight: 1, cooldown: 3 },
+    ],
+  },
+  deer: {
+    id: 'deer', name: '짓무른 사슴', grade: '중품', model: 'deer', regions: [3],
+    hp: 130, atk: 22, poiseMax: 50, armor: 15, speed: 2.8, walk: 1.3, charge: 7.5, essence: 45,
+    sense: { sound: 20 / 12, sight: 8 }, radius: 0.7, height: 1.8, group: [1, 1], leash: 55, turn: 3.2, pool: 4,
+    desc: '가죽이 짓물러 뼈가 비치는 사슴. 소리 나는 곳으로 곧장 들이받는다.',
+    attacks: [
+      { id: 'charge', windup: 0.9, active: 1.6, recovery: 0.9, dmg: 26, poiseDmg: 30, armor: 30, range: 1.6, arc: 120, unparryable: false, tells: flash, move: { dist: 12, t: 1.6 }, tags: ['charge'], pose: 'charge', minRange: 4.5, reach: 14, weight: 2, cooldown: 4.5, knockdown: true },
+      { id: 'kick', windup: 0.45, active: 0.14, recovery: 0.7, dmg: 22, poiseDmg: 20, armor: 15, range: 2.4, arc: 120, unparryable: false, tells: flash, move: { dist: 0, t: 0.1 }, tags: ['behind'], pose: 'kick', weight: 3 },
+      { id: 'gore', windup: 0.6, active: 0.16, recovery: 0.7, dmg: 20, poiseDmg: 18, armor: 15, range: 2.2, arc: 80, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.16 }, tags: ['front'], pose: 'gore', weight: 1.5 },
+    ],
+  },
+  mole: {
+    id: 'mole', name: '녹물 두더지', grade: '중품', model: 'mole', regions: [2],
+    hp: 80, atk: 20, poiseMax: 40, armor: 0, speed: 2.0, walk: 1.0, under: 5.0, essence: 30,
+    sense: { vibration: 18, sight: 6 }, radius: 0.6, height: 0.9, group: [1, 2], leash: 35, turn: 4,
+    burrows: true, surfaceTime: 3.5, pool: 4,
+    desc: '녹물이 밴 흙을 헤엄친다. 달리는 발소리를 땅으로 듣는다.',
+    attacks: [
+      { id: 'erupt', windup: 0.8, active: 0.2, recovery: 1.0, dmg: 24, poiseDmg: 40, armor: 40, range: 1.8, arc: 360, unparryable: true, tells: red, move: { dist: 0, t: 0.2 }, tags: ['emerge', 'aoe'], pose: 'erupt', followOnly: true, knockdown: true },
+      { id: 'claw', windup: 0.5, active: 0.12, recovery: 0.6, dmg: 20, poiseDmg: 12, armor: 0, range: 1.6, arc: 110, unparryable: false, tells: flash, move: { dist: 0.4, t: 0.12 }, tags: ['claw'], pose: 'clawR', weight: 1 },
+    ],
+  },
+  pilgrim: {
+    id: 'pilgrim', name: '눈 없는 순례자', grade: '중품', model: 'pilgrim', regions: [3],
+    hp: 100, atk: 24, poiseMax: 50, armor: 10, speed: 6.0, walk: 2.0, essence: 40,
+    sense: { sound: 26 / 12, soundOnly: true, ignoreLight: true }, radius: 0.45, height: 2.05, group: [1, 1], leash: 50, turn: 4,
+    blind: true, pool: 4,
+    desc: '눈을 천으로 감은 순례자. 등불은 보지 못하고, 발소리만 쫓는다. 걸어서 지나가라.',
+    attacks: [
+      { id: 'rush', windup: 0.5, active: 0.5, recovery: 0.9, dmg: 24, poiseDmg: 22, armor: 20, range: 1.6, arc: 90, unparryable: false, tells: flash, move: { dist: 3.2, t: 0.5 }, tags: ['charge'], pose: 'thrust', minRange: 2.5, reach: 5, weight: 1.4, cooldown: 3 },
+      { id: 'staff', windup: 0.65, active: 0.16, recovery: 0.7, dmg: 22, poiseDmg: 18, armor: 12, range: 2.4, arc: 160, unparryable: false, tells: flash, move: { dist: 0.3, t: 0.16 }, tags: ['weapon'], pose: 'sweep', weight: 2 },
+    ],
+  },
+  wolf: {
+    id: 'wolf', name: '재눈 늑대', grade: '중품', model: 'wolf', regions: [4],
+    hp: 70, atk: 16, poiseMax: 30, armor: 0, speed: 8.0, walk: 2.4, essence: 25,
+    sense: { sight: 22, sound: 1, smell: true, smellMin: 6 }, radius: 0.5, height: 0.95, group: [3, 4], leash: 60, turn: 7,
+    pack: true, pool: 8,
+    desc: '재가 눈에 내려앉아 하얗게 굳은 늑대. 하나가 앞을 막는 동안 나머지가 뒤를 문다.',
+    attacks: [
+      { id: 'bite', windup: 0.4, active: 0.12, recovery: 0.5, dmg: 16, poiseDmg: 10, armor: 0, range: 1.6, arc: 70, unparryable: false, tells: flash, move: { dist: 1.2, t: 0.12 }, tags: ['bite'], pose: 'bite', weight: 3 },
+      { id: 'leap', windup: 0.55, active: 0.3, recovery: 0.7, dmg: 18, poiseDmg: 16, armor: 0, range: 1.5, arc: 90, unparryable: false, tells: flash, move: { dist: 4.0, t: 0.3 }, tags: ['leap'], pose: 'pounce', minRange: 3, reach: 5.6, weight: 1.2, cooldown: 4 },
+      { id: 'snap', windup: 0.3, active: 0.08, recovery: 0.45, dmg: 8, poiseDmg: 6, armor: 0, range: 1.4, arc: 70, unparryable: false, tells: flash, move: { dist: 0.8, t: 0.08 }, tags: ['bite', 'feint'], pose: 'bite', weight: 0, followOnly: true },
+    ],
+  },
+  seedbug: {
+    id: 'seedbug', name: '씨앗벌레', grade: '하품', model: 'seedbug', regions: [0, 1, 2, 3, 4, 5],
+    hp: 15, atk: 6, poiseMax: 10, armor: 0, speed: 4.0, walk: 1.6, essence: 3,
+    sense: { sight: 7, near: true, cone: 360, sound: 0.8 }, radius: 0.25, height: 0.3, group: [1, 3], leash: 25, turn: 9,
+    noCorpse: true, grows: 'chaff', pool: 16,
+    desc: '태우지 않은 시체에서 깨어난다. 내버려 두면 자라서 쭉정이가 된다.',
+    attacks: [
+      { id: 'nip', windup: 0.35, active: 0.1, recovery: 0.4, dmg: 6, poiseDmg: 4, armor: 0, range: 0.9, arc: 90, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.1 }, tags: ['bite'], pose: 'bite', weight: 1 },
+    ],
+  },
+  reaper: {
+    id: 'reaper', name: '거둠이', grade: '회수 담당', model: 'reaper', regions: [0, 1, 2, 3, 4, 5],
+    hp: 420, atk: 34, poiseMax: 140, armor: 30, speed: 5.5, walk: 3.0, essence: 220,
+    sense: { sight: 20, sound: 1.2, smell: true }, radius: 0.6, height: 2.8, group: [1, 1], leash: 80, turn: 3.4,
+    elite: true, night: true, maleum: true, pool: 2,
+    desc: '밤마다 등불을 들고 단내를 맡으러 나온다. 마름이 부리는 회수 담당.',
+    attacks: [
+      { id: 'scythe1', windup: 0.8, active: 0.16, recovery: 0.3, dmg: 34, poiseDmg: 26, armor: 40, range: 3.2, arc: 150, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.16 }, tags: ['weapon'], pose: 'sweep', next: 'scythe2', weight: 3 },
+      { id: 'scythe2', windup: 0.45, active: 0.16, recovery: 0.3, dmg: 34, poiseDmg: 26, armor: 40, range: 3.2, arc: 150, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.16 }, tags: ['weapon'], pose: 'sweep', mirror: true, next: 'scythe3', followOnly: true, nextChance: 0.75 },
+      { id: 'scythe3', windup: 0.7, active: 0.2, recovery: 1.1, dmg: 44, poiseDmg: 40, armor: 50, range: 3.4, arc: 60, unparryable: false, tells: flash, move: { dist: 1.0, t: 0.2 }, tags: ['weapon'], pose: 'overhead', followOnly: true, knockdown: true },
+      { id: 'lantern', windup: 0.7, active: 0.2, recovery: 0.8, dmg: 20, poiseDmg: 16, armor: 30, range: 2.6, arc: 120, unparryable: false, tells: flash, move: { dist: 0.3, t: 0.2 }, tags: ['blind'], pose: 'lantern', blindR: 7, weight: 1.2, cooldown: 7 },
+      { id: 'snatch', windup: 0.85, active: 0.25, recovery: 1.3, dmg: 10, poiseDmg: 0, armor: 50, range: 3.0, arc: 60, unparryable: true, tells: red, move: { dist: 1.5, t: 0.25 }, tags: ['grab'], pose: 'grab', weight: 1, cooldown: 9, grab: { dur: 2.5, dps: 12, mash: 12, throw: true } },
+    ],
+  },
+  hunter: {
+    id: 'hunter', name: '작황표 사냥꾼', grade: '경쟁 낙과', model: 'hunter', regions: [1, 2],
+    hp: 260, atk: 28, poiseMax: 100, armor: 15, speed: 4.6, walk: 1.8, essence: 150,
+    sense: { sight: 24, sound: 1.2 }, radius: 0.42, height: 1.75, group: [1, 1], leash: 60, turn: 6,
+    human: true, dodge: { chance: 0.35, cooldown: 2.2, dist: 3.2, dur: 0.45 }, parry: 0.25, flasks: 2, nameTag: true, pool: 4,
+    desc: '단맛패 소속. 작황표 순위를 올리려고 다른 낙과를 사냥한다. 구르고, 튕겨내고, 병을 마신다.',
+    attacks: hunterMoves(),
+  },
+  backwalker: {
+    id: 'backwalker', name: '거꾸로 걷는 것', grade: '중품', model: 'backwalker', regions: [], second: true,
+    hp: 120, atk: 20, poiseMax: 50, armor: 10, speed: 2.4, walk: 1.2, essence: 50,
+    sense: { sound: 1.4, soundOnly: true }, radius: 0.45, height: 1.95, group: [1, 1], leash: 40, turn: 3, backward: true, pool: 3,
+    desc: '등을 앞으로 하고 다가와 몸을 비틀며 친다.',
+    attacks: [
+      { id: 'twist', windup: 0.6, active: 0.16, recovery: 0.7, dmg: 20, poiseDmg: 18, armor: 14, range: 2.0, arc: 160, unparryable: false, tells: flash, move: { dist: 0.4, t: 0.16 }, tags: ['claw'], pose: 'sweep', weight: 1 },
+    ],
+  },
+};
+
+export const ENEMY_IDS = Object.keys(ENEMIES);
+
+/**
+ * 다른 팀이 쓰는 별칭 → 실제 종류 id. bosses(jjukjeongi/jjuk), abyss(husk = 껍데기 병사), 이야기·아이템(worm 등).
+ * spawn(kind)는 이 표를 먼저 거친다.
+ */
+export const KIND_ALIAS = {
+  jjukjeongi: 'chaff', jjuk: 'chaff', jjukjeong: 'chaff',
+  husk: 'shell', shellSoldier: 'shell', soldier: 'shell',
+  deoligeun: 'unripe', unripeOne: 'unripe',
+  saltCrab: 'crab', gedakji: 'crab',
+  rotDeer: 'deer', rustMole: 'mole',
+  blindPilgrim: 'pilgrim', ashWolf: 'wolf', hound: 'wolf',
+  seed: 'seedbug', seedBug: 'seedbug', worm: 'seedbug',
+  geodumi: 'reaper', collector: 'reaper',
+  rankHunter: 'hunter',
+};
+export function resolveKind(kind) {
+  if (!kind) return null;
+  if (ENEMIES[kind]) return kind;
+  const a = KIND_ALIAS[kind];
+  return a && ENEMIES[a] ? a : null;
+}
+
+// index attacks by id and fill derived fields
+for (const def of Object.values(ENEMIES)) {
+  def.attackById = {};
+  for (const a of def.attacks) {
+    a.tells = a.tells || {};
+    a.move = a.move || { dist: 0, t: 0.1 };
+    a.tags = a.tags || [];
+    a.reach = a.reach ?? (a.range + (a.move.dist || 0) * 0.7);
+    a.minRange = a.minRange ?? 0;
+    a.cooldown = a.cooldown ?? 0;
+    a.weight = a.weight ?? 1;
+    def.attackById[a.id] = a;
+  }
+}
+
+/** 껍데기 병사 이름표(먼저 떨어진 낙과들). 마지막 줄은 사냥꾼의 단맛패 표식. */
+export const TAG_NAMES = ['박정우', '이수진', '김도현', '최민서', '정하늘', '윤재석', '한소율', '오세진', '서경아', '남궁혁', '임다래', '조현우'];
+export const HUNTER_TAG = '단맛패';
+
+/** 마름 첫 조우 알림(§5.4 문체). 쭉정이는 첫 전투 연출이 직접 알린다. */
+export const FIRST_SIGHT = (def) => [`[안내] 위협 개체: ${def.name}. 등급: ${def.grade}.`];
+export const ELITE_NIGHT_LINES = ['[안내] 야간 회수 개체가 활동을 개시합니다.', '[안내] 당도가 높은 개체부터 회수합니다. 협조에 감사드립니다.'];
+export const BLOOD_MOON_LINES = ['[안내] 핏빛 달. 회수 인원을 두 배로 증원합니다.'];
+export const UI_TEXT = {
+  grab: '붙잡혔다 — E 또는 공격을 연타해 뿌리친다',
+  grabHint: '뿌리치기',
+  burn: '시체를 태운다',
+  burnNeed: '불씨가 필요하다',
+  blind: '',
+};
+
+// ---------------------------------------------------------------- 스폰 구역 (§14.2)
+// table: [kind, 낮 가중치, 밤 가중치]. ring: 깊은목 테두리 고리. elite: 밤 전용 거둠이. bloodOnly: 핏빛 달 밤에만 추가.
+export const SPAWN_ZONES = [
+  // 0 낙과 들판 — 착지점 주변은 첫 전투 연출이 직접 스폰한다
+  { id: 'f0a', region: 0, x: -370, z: 410, r: 55, n: 3, table: [['chaff', 3, 4], ['unripe', 1, 1.5]] },
+  { id: 'f0b', region: 0, x: -440, z: 530, r: 70, n: 4, table: [['chaff', 3, 4], ['shell', 1, 0.8], ['unripe', 1, 1.5]] },
+  { id: 'f0c', region: 0, x: -630, z: 420, r: 80, n: 4, table: [['chaff', 2, 3], ['shell', 2, 1.5]] },
+  { id: 'f0d', region: 0, x: -470, z: 770, r: 70, n: 3, table: [['unripe', 2, 2.5], ['chaff', 2, 3]] },
+  { id: 'f0e', region: 0, x: -745, z: 395, r: 45, n: 2, table: [['shell', 2, 1.5], ['chaff', 1, 2]] },
+  { id: 'f0f', region: 0, x: -250, z: 530, r: 80, n: 3, table: [['chaff', 2, 3], ['unripe', 1, 1.5]] },
+  { id: 'f0g', region: 0, x: -520, z: 330, r: 70, n: 3, table: [['chaff', 2, 3], ['shell', 1, 0.8]] },
+  // 1 소금무덤 해안
+  { id: 'c1a', region: 1, x: 500, z: 540, r: 70, n: 4, table: [['crab', 3, 2.5], ['unripe', 1, 1.5], ['chaff', 0.6, 1.2]] },
+  { id: 'c1b', region: 1, x: 660, z: 330, r: 60, n: 3, table: [['crab', 2, 2], ['shell', 1, 0.8]] },
+  { id: 'c1c', region: 1, x: 470, z: 300, r: 60, n: 3, table: [['crab', 2, 2], ['chaff', 1, 1.6]] },
+  { id: 'c1d', region: 1, x: 560, z: 430, r: 70, n: 3, table: [['shell', 2, 1.6], ['hunter', 0.5, 0.4], ['chaff', 1, 1.6]] },
+  { id: 'c1e', region: 1, x: 350, z: 760, r: 60, n: 2, table: [['unripe', 1, 1.5], ['crab', 1, 1]] },
+  // 2 쇠울음골
+  { id: 'k2a', region: 2, x: 630, z: -310, r: 70, n: 4, table: [['mole', 2, 2], ['shell', 1, 0.8], ['chaff', 1, 1.6]] },
+  { id: 'k2b', region: 2, x: 690, z: -175, r: 45, n: 3, table: [['mole', 2, 2], ['hunter', 0.6, 0.5]] },
+  { id: 'k2c', region: 2, x: 705, z: -315, r: 45, n: 2, table: [['shell', 2, 1.6], ['mole', 1, 1]] },
+  { id: 'k2d', region: 2, x: 450, z: -350, r: 70, n: 3, table: [['chaff', 2, 3], ['mole', 1, 1], ['hunter', 0.4, 0.3]] },
+  // 3 젖은 성소 숲
+  { id: 's3a', region: 3, x: -470, z: -305, r: 55, n: 3, table: [['pilgrim', 2, 2.5], ['chaff', 1, 1.6]] },
+  { id: 's3b', region: 3, x: -630, z: -330, r: 80, n: 4, table: [['deer', 2, 2], ['pilgrim', 1, 1.4], ['shell', 1, 0.8]] },
+  { id: 's3c', region: 3, x: -700, z: -190, r: 70, n: 3, table: [['deer', 1, 1], ['chaff', 2, 3]] },
+  { id: 's3d', region: 3, x: -610, z: -440, r: 60, n: 3, table: [['pilgrim', 2, 2.5], ['deer', 1, 1]] },
+  // 4 재눈 고원
+  { id: 'g4a', region: 4, x: -60, z: -500, r: 60, n: 2, table: [['wolf', 2, 2.5], ['shell', 1, 0.8]] },
+  { id: 'g4b', region: 4, x: 70, z: -700, r: 80, n: 3, table: [['wolf', 3, 3]] },
+  { id: 'g4c', region: 4, x: -210, z: -760, r: 70, n: 2, table: [['wolf', 2, 2], ['chaff', 1, 1.6]] },
+  { id: 'g4d', region: 4, x: 130, z: -560, r: 60, n: 2, table: [['shell', 2, 1.6], ['wolf', 1, 1.4]] },
+  // 5 깊은목 테두리
+  { id: 'd5a', region: 5, x: 0, z: 0, ring: [150, 215], n: 5, table: [['shell', 3, 2.4], ['chaff', 2, 3]] },
+  // 밤 엘리트: 지역마다 거둠이 1, 핏빛 달 밤에 1 추가
+  { id: 'e0', region: 0, x: -430, z: 470, r: 90, n: 1, elite: true, table: [['reaper', 1, 1]] },
+  { id: 'e1', region: 1, x: 600, z: 590, r: 90, n: 1, elite: true, table: [['reaper', 1, 1]] },
+  { id: 'e2', region: 2, x: 600, z: -290, r: 80, n: 1, elite: true, table: [['reaper', 1, 1]] },
+  { id: 'e3', region: 3, x: -580, z: -320, r: 80, n: 1, elite: true, table: [['reaper', 1, 1]] },
+  { id: 'e4', region: 4, x: 0, z: -650, r: 80, n: 1, elite: true, table: [['reaper', 1, 1]] },
+  { id: 'e0b', region: 0, x: -620, z: 520, r: 90, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
+  { id: 'e1b', region: 1, x: 720, z: 330, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
+  { id: 'e2b', region: 2, x: 520, z: -380, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
+  { id: 'e3b', region: 3, x: -680, z: -420, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
+  { id: 'e4b', region: 4, x: -120, z: -560, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
+];
+
+/** 스폰 금지 원판: 보스 아레나, 목구멍, 마을(villages 시스템이 없을 때의 대체값) */
+export const SPAWN_EXCLUDE = [
+  { x: -300, z: 330, r: 60 },   // 착지점·선별장(B1 아레나 r=28)
+  { x: 430, z: 660, r: 60 },    // 늘봄 좌초 아레나 r=45
+  { x: 800, z: -420, r: 40 },   // 무쇠마름 메사
+  { x: 520, z: -220, r: 100 },  // 쇠울음 광산촌(B4 광장 포함)
+  { x: -760, z: -460, r: 45 },  // 잠긴 어머니 수몰 성소
+  { x: 0, z: 0, r: 70 },        // 목구멍
+  { x: 0, z: 200, r: 35 },      // 끝불 오두막
+];
+export const VILLAGE_FALLBACK = [
+  { x: -560, z: 600, r: 115 }, { x: 640, z: 700, r: 95 }, { x: 520, z: -220, r: 95 }, { x: -520, z: -200, r: 95 }, { x: -120, z: -640, r: 85 },
+];
+/** 불씨터 좌표(§14.3). restSites 시스템이 있으면 그쪽 sites를 우선한다. */
+export const REST_FALLBACK = [
+  [-280, 345], [-300, 300], [-540, 580], [815, 755], [640, 700], [470, 640], [530, -215], [740, -360], [-520, -200], [-420, -260], [-120, -640], [0, 200],
+];
+
+// ---------------------------------------------------------------- 순수 로직 (Node 검사 대상)
+
+export function mulberry(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+export function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+/** 작황 시계 체력 배율: 칸당 +2%, 상한 +20% (§16.1) */
+export function clockHpMul(clock) { return 1 + Math.min(0.2, 0.02 * Math.max(0, clock || 0)); }
+
+/** 지역·시계 스케일 수치 */
+export function scaleStats(def, region = 0, clock = 0, extraMul = 1) {
+  const ri = Math.max(0, Math.min(REGION_MUL.length - 1, region | 0));
+  const rm = REGION_MUL[ri] * extraMul;
+  return {
+    hpMax: Math.round(def.hp * rm * clockHpMul(clock)),
+    dmgMul: rm,
+    poiseMax: Math.round(def.poiseMax * (1 + (rm - 1) * 0.5)),
+    essence: Math.max(1, Math.round(def.essence * rm * ESSENCE_REGION_MUL[ri])),
+    regionMul: rm,
+  };
+}
+
+/**
+ * 감지 판정 (§12.1). ctx: {dist, angleDeg(적 정면 기준 대상 방위), los, lantern, night, noise, sugar, smellMul}
+ * 반환: {seen, heard, smelled, felt, any}
+ */
+export function senseCheck(def, ctx) {
+  const s = def.sense || {};
+  const out = { seen: false, heard: false, smelled: false, felt: false, any: false };
+  const d = ctx.dist;
+  if (!s.soundOnly) {
+    if (s.sight) {
+      let range = s.sight;
+      if (!s.ignoreLight) { if (ctx.lantern) range *= SENSE.lanternMul; else if (ctx.night) range *= SENSE.darkMul; }
+      const cone = s.cone ?? SENSE.coneDeg;
+      if (d <= range && Math.abs(ctx.angleDeg) <= cone / 2 && ctx.los !== false) out.seen = true;
+    }
+    if (d <= SENSE.touchRange) out.seen = true;
+  }
+  if (s.sound && ctx.noise > 0 && d <= ctx.noise * s.sound) out.heard = true;
+  if (s.vibration && ctx.noise >= SENSE.vibrationNoise && d <= s.vibration) out.felt = true;
+  if (s.smell) {
+    const sugar = ctx.sugar || 0;
+    let r = sugar * SENSE.smellPerSugar * (sugar >= SENSE.smellHighSugar ? SENSE.smellHighMul : 1);
+    r = Math.max(r, s.smellMin || 0) * (ctx.smellMul ?? 1);
+    if (d <= r) out.smelled = true;
+  }
+  out.any = out.seen || out.heard || out.smelled || out.felt;
+  return out;
+}
+
+/**
+ * 공격 선택. st: {dist, behind(대상이 등 뒤), cooldowns:{id:t}, role} rng: () => [0,1)
+ * followOnly 공격(연타 뒷단)은 고르지 않는다. 'behind' 태그는 뒤에 있을 때만, 'front' 태그는 앞에 있을 때만.
+ */
+export function pickAttack(def, st, rng = Math.random) {
+  const pool = [];
+  let anyBehind = false;
+  for (const a of def.attacks) {
+    if (a.followOnly || a.weight <= 0) continue;
+    if ((st.cooldowns?.[a.id] || 0) > 0) continue;
+    if (st.dist < a.minRange || st.dist > a.reach) continue;
+    const bt = a.tags.includes('behind');
+    if (bt && !st.behind) continue;
+    if (a.tags.includes('front') && st.behind) continue;
+    if (bt) anyBehind = true;
+    pool.push(a);
+  }
+  let total = 0, n = 0;
+  for (const a of pool) if (!anyBehind || a.tags.includes('behind')) { total += a.weight; n++; }
+  if (!n) return null;
+  let r = rng() * total, last = null;
+  for (const a of pool) {
+    if (anyBehind && !a.tags.includes('behind')) continue;
+    last = a; r -= a.weight; if (r <= 0) return a;
+  }
+  return last;
+}
+
+/** 공격권 토큰 (§12.1): 동시에 공격 상태에 들어가는 적은 최대 max체. 보스는 토큰과 무관. */
+export class AttackTokens {
+  constructor(max = AI.tokens) { this.max = max; this.holders = new Set(); }
+  request(e) { if (e.isBoss) return true; if (this.holders.has(e)) return true; if (this.holders.size >= this.max) return false; this.holders.add(e); return true; }
+  release(e) { this.holders.delete(e); }
+  has(e) { return this.holders.has(e); }
+  clear() { this.holders.clear(); }
+  get count() { return this.holders.size; }
+}
+
+/** 붕괴 게이지 감소(2초 무피격 뒤 초당 8) */
+export function decayPoise(poise, sinceHit, dt) {
+  if (sinceHit < AI.poiseDecayDelay) return poise;
+  return Math.max(0, poise - AI.poiseDecay * dt);
+}
+
+/** 밤: 19:00 ~ 04:36 (§3.3) */
+export function isNightHour(h) { return h >= 19 || h < 4.6; }
+/** 같은 밤을 하나의 번호로(자정을 넘어도 같은 밤) */
+export function nightIndex(day, h) { return h >= 19 ? day : day - 1; }
+/** 핏빛 달(대체 계산): 3일에 1번, 작황 시계 6 이상이면 2일에 1번 */
+export function isBloodMoonNight(nightIdx, clock) { const every = (clock || 0) >= 6 ? 2 : 3; return nightIdx > 0 && nightIdx % every === 0; }
+
+/** 구역 표에서 kind 고르기 */
+export function pickKind(table, night, rng) {
+  let total = 0;
+  for (const t of table) total += night ? t[2] : t[1];
+  let r = rng() * total;
+  for (const t of table) { r -= night ? t[2] : t[1]; if (r <= 0) return t[0]; }
+  return table[table.length - 1][0];
+}
+
+/** 무리 크기 */
+export function groupSize(def, night, rng) {
+  const [a, b] = def.group || [1, 1];
+  let n = a + Math.floor(rng() * (b - a + 1));
+  if (night && def.swarm) n = Math.min(b + 1, n + 1);
+  return n;
+}
+
+/**
+ * 스폰 지점 생성. env: {height(x,z), slopeY(x,z), regionAt(x,z), isBlocked(x,z,pad)?, rests:[[x,z]], exclude:[{x,z,r}]}
+ * 결정적(구역 id 시드). 반환: [{id, zone, region, x, z, elite, bloodOnly, table}]
+ */
+export function buildSpawnSites(zones, env) {
+  const sites = [];
+  const restR = AI.restClear + 6;
+  for (const zn of zones) {
+    const rng = mulberry(hashStr('site:' + zn.id));
+    let made = 0;
+    for (let k = 0; k < zn.n; k++) {
+      for (let tries = 0; tries < 40; tries++) {
+        let x, z;
+        const a = rng() * Math.PI * 2;
+        if (zn.ring) { const r = zn.ring[0] + rng() * (zn.ring[1] - zn.ring[0]); x = zn.x + Math.cos(a) * r; z = zn.z + Math.sin(a) * r; }
+        else { const r = Math.sqrt(rng()) * zn.r; x = zn.x + Math.cos(a) * r; z = zn.z + Math.sin(a) * r; }
+        if (!siteOk(x, z, zn, env, sites, restR)) continue;
+        sites.push({ id: `${zn.id}.${k}`, zone: zn.id, region: zn.region, x, z, elite: !!zn.elite, bloodOnly: !!zn.bloodOnly, table: zn.table });
+        made++;
+        break;
+      }
+    }
+    zn.made = made;
+  }
+  return sites;
+}
+
+function siteOk(x, z, zn, env, sites, restR) {
+  if (Math.hypot(x, z) > 1150) return false;
+  const h = env.height(x, z);
+  if (!(h > 1.5)) return false;
+  if (env.slopeY && env.slopeY(x, z) < 0.82) return false;
+  for (const e of env.exclude || []) if ((x - e.x) ** 2 + (z - e.z) ** 2 < e.r * e.r) return false;
+  for (const r of env.rests || []) if ((x - r[0]) ** 2 + (z - r[1]) ** 2 < restR * restR) return false;
+  if (env.isBlocked && env.isBlocked(x, z, 14)) return false;
+  if (env.regionAt && zn.region !== 5 && !zn.elite && env.regionAt(x, z) !== zn.region) return false;
+  for (const s of sites) if ((x - s.x) ** 2 + (z - s.z) ** 2 < 20 * 20) return false;
+  return true;
+}

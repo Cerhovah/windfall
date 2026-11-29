@@ -1,0 +1,652 @@
+// 불씨터 (rest sites) — GDD 6, 14.3, 16.3, 22, 23 (불씨터 메뉴).
+// Sixteen rest sites: 흰 등 (Maleum shelters, cold blue-white) and 화덕 (native hearths, ember orange); the
+// twelve outdoor ones are GDD 14.3 (same coordinates as data/landmarks.js REST_SITES, which A8 keeps clear),
+// plus the abyss B1/B2/B3 entrance lamps and the B3 track-end lamp next to the B4 shaft (GDD 14.3 B4 entry).
+// Resting refills (event 'rest' {site, kind}: enemies.respawnAll, items.refill, companions … subscribe), sets
+// the revive point, autosaves and, at hearths, keeps a '마지막 화덕' backup for the harvest ending.
+// Menu: 쉬기 / 흰 등: 숙성 (stats.ripen), 계약 교체 (contracts.sign, 200 진액), 마름 상점 (screens.openShop),
+// 이송 요청 / 화덕: 흉터 치유, 밥, 소금 의식, 하솔과 대화 (quests.hasolTalk) / 빠른 이동.
+// Contract taboos are checked before acting (contracts.wouldViolate('restLamp'|'eatNative') -> warn + confirm).
+//
+// API (game.sys.restSites): sites[], site(id) (also accepts story / landmark aliases), lastSite(), rest(id),
+//   fastTravel(id), discover(id) / visit(id), unlock(id), isUnlocked(id), isVisited(id), nearSite(pos, r),
+//   placePlayer(id) (handles interior), enterSpace(site) + spawnFor(site) (used by regression before revive),
+//   mapPoints(), restoreHearthBackup(), hasHearthBackup(), openMenu(id)
+import * as THREE from 'three';
+import { height } from '../world/heightfield.js';
+import { h } from '../ui/ui.js';
+import { ARENAS } from '../data/landmarks.js';
+import { josa } from '../data/npcs.js';
+import { FLOORS, floorBase, infoK } from './abyss.js';
+import {
+  GeoBuilder, GlowField, Motes, Timeline, flatMat, injectStyle, HAS_DOM,
+  maleumStack, byStage, hasolWhisper, sfx, addSugar, addClock, trustOf, saltOf, spendSalt,
+} from './bells.js';
+
+const interiorY = (k) => floorBase(k) + (k === 2 ? 1.1 : 0);
+/** Ground level for an interior site (the B3 track-end lamp stands on the track, not the platform). */
+const siteFloorY = (S) => S.floorY ?? interiorY(S.interior);
+const ch = (g) => g.state.chapter || 1;
+
+/** GDD 14.3. unlock(g) -> bool. food = native meal served at the hearth. */
+export const SITES = [
+  { n: 1, id: 'first', name: '첫 흰 등', kind: 'lamp', x: -280, z: 345, unlock: (g) => ch(g) >= 1 },
+  { n: 2, id: 'gate', name: '선별장 문', kind: 'lamp', x: -300, z: 300, unlock: (g) => ch(g) >= 1 },
+  { n: 3, id: 'binul', name: '빈울 우물', kind: 'lamp', x: -540, z: 580, unlock: (g) => ch(g) >= 3 },
+  { n: 4, id: 'lighthouse', name: '불지기 등대', kind: 'hearth', x: 815, z: 755, unlock: (g) => ch(g) >= 3, food: '말린 생선죽', priest: '재희' },
+  { n: 5, id: 'yeommak', name: '염막 공동 화덕', kind: 'hearth', x: 640, z: 700, unlock: (g) => ch(g) >= 3 && trustOf(g, 'yeommak') >= 1, food: '소금국' },
+  { n: 6, id: 'flats', name: '소금 갯벌 끝', kind: 'lamp', x: 470, z: 640, unlock: (g) => ch(g) >= 4 },
+  { n: 7, id: 'smithy', name: '쇠울음 대장간', kind: 'hearth', x: 530, z: -215, unlock: (g) => ch(g) >= 5 && trustOf(g, 'soeul') >= 1, food: '보리 주먹밥' },
+  { n: 8, id: 'ledger', name: '장부의 문 아래', kind: 'lamp', x: 740, z: -360, unlock: (g) => ch(g) >= 5 },
+  { n: 9, id: 'moss', name: '이끼사원', kind: 'hearth', x: -520, z: -200, unlock: (g) => ch(g) >= 7, food: '버섯죽' },
+  { n: 10, id: 'pilgrim', name: '순례자 길', kind: 'lamp', x: -420, z: -260, unlock: (g) => ch(g) >= 7 },
+  { n: 11, id: 'icecamp', name: '빙막', kind: 'hearth', x: -120, z: -640, unlock: (g) => ch(g) >= 8, food: '라면 한 봉지', fallen: true },
+  { n: 12, id: 'endfire', name: '끝불 오두막', kind: 'hearth', x: 0, z: 200, unlock: (g) => ch(g) >= 9, food: '식은 소금국' },
+  { n: 13, id: 'b1', name: '깊은목 B1 입구', kind: 'lamp', interior: 0, unlock: (g) => ch(g) >= 9 || !!g.flag('abyss.b1') },
+  { n: 14, id: 'b2', name: '깊은목 B2 입구', kind: 'lamp', interior: 1, unlock: (g) => ch(g) >= 9 || !!g.flag('abyss.b2') },
+  { n: 15, id: 'b3', name: '깊은목 B3 입구', kind: 'lamp', interior: 2, unlock: (g) => ch(g) >= 10 || !!g.flag('abyss.b3') },
+  // last lamp before the root (B4 arena): on the B3 track, 16 m short of the shaft, opens once the cover is gone
+  { n: 16, id: 'b3end', name: '깊은목 B3 선로 끝', kind: 'lamp', interior: 2, track: true, unlock: (g) => !!(g.flag('b3.self') || g.flag('abyss.b4')) },
+];
+for (const S of SITES) {
+  if (S.interior == null) continue;
+  if (S.track) { const sh = FLOORS[2].shaft; S.x = sh.x + 2.6; S.z = sh.z + 16; S.floorY = floorBase(2); continue; }
+  const L = FLOORS[S.interior].lamp; S.x = L.x; S.z = L.z;
+}
+/** Story ids (data/quests.js restUnlock) and data/landmarks.js REST_SITES ids -> our ids. */
+export const SITE_ALIAS = {
+  firstLamp: 'first', sortingGate: 'gate', binulWell: 'binul', firekeeperLight: 'lighthouse', yeommakHearth: 'yeommak',
+  saltFlatEnd: 'flats', soeulForge: 'smithy', ledgerGate: 'ledger', ikiTemple: 'moss', iki: 'moss', pilgrimPath: 'pilgrim',
+  bingmak: 'icecamp', endfireHut: 'endfire', emberhut: 'endfire', emberHut: 'endfire', keeperHut: 'endfire',
+  b4: 'b3end', root: 'b3end',
+};
+const resolveId = (id) => (typeof id === 'string' ? (SITE_ALIAS[id] || id) : id);
+/** Outdoor sites close to a boss arena face away from it, so waking up never lands inside the fog wall. */
+function arenaAway(S) {
+  for (const A of Object.values(ARENAS || {})) {
+    const dx = S.x - A.x, dz = S.z - A.z, d = Math.hypot(dx, dz);
+    if (d > 0.5 && d < A.r + 12) return [dx / d, dz / d];
+  }
+  return null;
+}
+
+const MEAL_LINES = {
+  lighthouse: '말린 생선이 풀어진 죽이다. 재희는 아무 말 없이 그릇을 내 쪽으로 밀어 두었다.',
+  yeommak: '짜다. 그래도 끝까지 먹었다. 누군가 말없이 한 국자를 더 떠 주었다.',
+  smithy: '보리 주먹밥에 쇳가루 맛이 조금 섞였다. 쇠말이 자기 몫을 반으로 쪼갰다.',
+  moss: '버섯죽에서 젖은 흙냄새가 난다. 이령이 먹기 전에 짧게 기도했다.',
+  icecamp: '라면 한 봉지를 여섯이 나눴다. 국물은 금방 식었지만 다들 천천히 마셨다.',
+  endfire: '식은 소금국이다. 데울 불은 있는데, 아무도 서두르지 않았다.',
+};
+const HASOL_LINES = [
+  '…내 몸으로 불 쬐지 마. 뜨거운 건 나도 느껴.',
+  '모래는 소금국을 싫어했어. 그래도 다 먹었지.',
+  '엄마한테는 말하지 마. 내가 아직 여기 있다는 거.',
+  '너, 원래 이름이 뭐였어. …아니, 말하지 마. 지켜.',
+  '불 꺼지기 전에 자. 꿈은 내가 꿀게.',
+  '이 불은 거짓말을 안 해. 따뜻하면 따뜻한 거야.',
+  '네가 태운 거, 가끔 나한테도 들려. 남의 엄마 목소리 같은 거.',
+  '…아까 아이들 앞에서 칼 넣은 거. 봤어.',
+  '오늘은 말 안 할래. 그냥 앉아 있어.',
+  '옥분 아줌마가 밥 덜 퍼 줘도 신경 쓰지 마. 원래 그래.',
+  '네 쪽 하늘에도 별이 있었어? …그래.',
+  '…둘 중 하나는 나가야 해. 알지.',
+];
+const HEARTH_KEY = (slot) => `windfall.hearth.v1.slot${slot}`;
+const C = { plate: '#c9ccd0', plate2: '#aeb3ba', post: '#9aa0a8', dark: '#3a3d42', core: '#7d8794', stone: '#55504a', stone2: '#46423d', log: '#3b3029', char: '#1f1b18', iron: '#2f2c2a', cloth: '#5b4a3c' };
+
+function buildLamp(b, e, x, y, z, yaw) {
+  const cs = Math.cos(yaw), sn = Math.sin(yaw);
+  const W = (lx, lz) => [x + lx * cs + lz * sn, z - lx * sn + lz * cs];
+  b.box(1.3, 0.22, 1.3, C.plate2, x, y + 0.11, z, 0, yaw, 0);
+  b.box(0.9, 0.12, 0.9, C.plate, x, y + 0.28, z, 0, yaw + 0.3, 0);
+  for (let i = 0; i < 6; i++) b.box(0.2 - i * 0.012, 0.44, 0.2 - i * 0.012, i % 2 ? C.plate : C.post, x, y + 0.56 + i * 0.44, z, 0, yaw + i * 0.15, 0);
+  const [ax, az] = W(0.55, 0);
+  b.box(1.15, 0.08, 0.1, C.post, (x + ax) / 2 + (ax - x) * 0.05, y + 3.0, (z + az) / 2 + (az - z) * 0.05, 0, yaw, 0);
+  b.box(0.04, 0.4, 0.04, C.dark, ax, y + 2.78, az);
+  b.box(0.46, 0.06, 0.46, C.plate, ax, y + 2.58, az, 0, yaw, 0);
+  b.box(0.46, 0.06, 0.46, C.plate, ax, y + 2.02, az, 0, yaw, 0);
+  for (const [px, pz] of [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]]) { const [qx, qz] = W(0.55 + px, pz); b.box(0.04, 0.56, 0.04, C.dark, qx, y + 2.3, qz); }
+  e.box(0.3, 0.42, 0.3, C.core, ax, y + 2.3, az, 0, yaw, 0);
+  // leaning white panels (Maleum shape language)
+  for (let i = 0; i < 3; i++) {
+    const [px, pz] = W(-0.9 + i * 0.25, -0.6 - i * 0.18);
+    b.box(0.7, 1.1 - i * 0.2, 0.05, i ? C.plate2 : C.plate, px, y + 0.55, pz, -0.18 - i * 0.05, yaw + 0.4 * i, 0);
+  }
+  return { glow: [ax, y + 2.3, az] };
+}
+
+function buildHearth(b, x, y, z, yaw, rnd, fallen) {
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    b.ball(0.32 + rnd() * 0.12, i % 2 ? C.stone : C.stone2, x + Math.sin(a) * 1.05, y + 0.16, z + Math.cos(a) * 1.05, 0, 1.2, 0.7, 1);
+  }
+  b.cyl(0.9, 0.95, 0.06, 9, C.char, x, y + 0.03, z);
+  for (let i = 0; i < 4; i++) {
+    const a = yaw + i * 0.8;
+    b.beam(x - Math.sin(a) * 0.7, y + 0.12, z - Math.cos(a) * 0.7, x + Math.sin(a) * 0.7, y + 0.32, z + Math.cos(a) * 0.7, 0.16, C.log, 5);
+  }
+  const top = y + 2.1;
+  for (let i = 0; i < 3; i++) {
+    const a = yaw + (i / 3) * Math.PI * 2;
+    b.beam(x + Math.sin(a) * 1.25, y, z + Math.cos(a) * 1.25, x, top, z, 0.09, C.log, 4);
+  }
+  b.beam(x, top, z, x, y + 1.25, z, 0.03, C.iron, 3);
+  b.cyl(0.36, 0.28, 0.4, 8, C.iron, x, y + 1.05, z);
+  // a mat to sit on and a low stool (or a fallen-camp crate)
+  const sx = x + Math.sin(yaw) * 2.1, sz = z + Math.cos(yaw) * 2.1;
+  b.box(1.4, 0.05, 0.9, C.cloth, sx, y + 0.025, sz, 0, yaw, 0);
+  const tx = x - Math.cos(yaw) * 1.9, tz = z + Math.sin(yaw) * 1.9;
+  if (fallen) b.box(0.6, 0.42, 0.45, '#5c5f52', tx, y + 0.21, tz, 0, yaw + 0.3, 0);
+  else b.cyl(0.24, 0.28, 0.38, 6, C.log, tx, y + 0.19, tz);
+}
+
+export const restSitesSystem = {
+  name: 'restSites',
+  sites: SITES,
+
+  init(game) {
+    this.game = game;
+    this.timeline = new Timeline();
+    this.menu = null;
+    this.resting = false;
+    const rnd = (() => { let s = 1234; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+
+    const lampB = new GeoBuilder(71), lampE = new GeoBuilder(72), hearthB = new GeoBuilder(73);
+    const glow = [], embers = [];
+    for (const S of SITES) {
+      if (S.interior != null) S.y = siteFloorY(S);
+      else {
+        const hy = Math.max(height(S.x, S.z), 0.2);
+        S.y = game.physics.groundAt(S.x, S.z, hy + 1.5, 0.5).y;
+        if (!Number.isFinite(S.y) || S.y < -1000) S.y = hy;
+      }
+      const toward = S.track ? [0, 1]
+        : S.interior != null ? [FLOORS[S.interior].entry.x - S.x, FLOORS[S.interior].entry.z - S.z]
+          : (arenaAway(S) || [-S.x, -S.z]);
+      const L = Math.hypot(toward[0], toward[1]) || 1;
+      S.face = [toward[0] / L, toward[1] / L];
+      S.yaw = Math.atan2(S.face[0], S.face[1]);
+      S.pos = new THREE.Vector3(S.x, S.y + 0.9, S.z);
+      S.glowIdx = glow.length;
+      if (S.kind === 'lamp') {
+        const r = buildLamp(lampB, lampE, S.x, S.y, S.z, S.yaw);
+        glow.push({ x: r.glow[0], y: r.glow[1], z: r.glow[2], color: '#cfe3ff', size: 1.8, flicker: 0.06 });
+        glow.push({ x: S.x, y: S.y + 0.4, z: S.z, color: '#9fb6d8', size: 6.5, flicker: 0.04 });
+      } else {
+        buildHearth(hearthB, S.x, S.y, S.z, S.yaw, rnd, !!S.fallen);
+        glow.push({ x: S.x, y: S.y + 0.45, z: S.z, color: '#ff7a2a', size: 2.4, flicker: 0.4 });
+        glow.push({ x: S.x, y: S.y + 0.9, z: S.z, color: '#ff8a3a', size: 8, flicker: 0.18 });
+        S.emberIdx = embers.length;
+        embers.push({ x: S.x, y: S.y + 0.4, z: S.z, radius: 0.5, height: 4.5, color: '#ff8a3a', count: 18, speed: 0.22 });
+      }
+    }
+    this.lampMesh = new THREE.Mesh(lampB.build(), flatMat({ restore: true, strength: 0.4 }));
+    this.lampCore = new THREE.Mesh(lampE.build(), new THREE.MeshBasicMaterial({ vertexColors: true }));
+    this.hearthMesh = new THREE.Mesh(hearthB.build(), flatMat({ restore: true }));
+    for (const m of [this.lampMesh, this.lampCore, this.hearthMesh]) { m.frustumCulled = false; game.scene.add(m); }
+    this.lampMesh.castShadow = this.hearthMesh.castShadow = true;
+    this.glow = new GlowField(game.scene, glow, { fade: [70, 190], dayMul: 0.5 });
+    this.embers = new Motes(game.scene, embers);
+    this.embers.mat.uniforms.uSize.value = 0.18;
+
+    for (const S of SITES) {
+      game.addInteractable({
+        pos: S.pos, radius: 3.0, priority: 0.2,
+        label: () => this._label(S),
+        enabled: () => this._here(S) && !this.menu && !this.resting && game.mode === 'play',
+        onInteract: () => this._interact(S),
+      });
+    }
+    this._css();
+    game.events.on('flag', () => { this._dirty = true; });
+    game.events.on('trust', () => { this._dirty = true; });
+    game.events.on('chapter', () => { this._dirty = true; });
+    this._dirty = true;
+  },
+
+  // ------------------------------------------------------------------ API
+  site(id) { if (id && typeof id === 'object') return id; const k = resolveId(id); return SITES.find((s) => s.id === k) || null; },
+  lastSite() { return this.site(this.game.state.rest?.last) || SITES[0]; },
+  /** Story unlock (data/quests.js ctx.restUnlock): opens the site regardless of chapter/trust and marks it visited. */
+  unlock(id) {
+    const S = this.site(id);
+    if (!S) return false;
+    if (this.game.flag('rest.closed.' + S.id)) this.game.setFlag('rest.closed.' + S.id, false);
+    if (!this.game.flag('rest.open.' + S.id)) this.game.setFlag('rest.open.' + S.id, true);
+    this.discover(S.id);
+    this._dirty = true;
+    return true;
+  },
+  visit(id) { return this.discover(id); },
+  /** Nearest site in the player's current space within r m: {id, n, name, kind, pos, x, z, dist, unlocked, interior, site} | null. */
+  nearSite(pos, r = 30) {
+    if (!pos) return null;
+    let best = null, bd = r;
+    for (const S of SITES) {
+      if (!this._here(S)) continue;
+      const d = Math.hypot(S.x - pos.x, S.z - pos.z);
+      if (d >= bd) continue;
+      if (S.interior != null && Number.isFinite(pos.y) && Math.abs(pos.y - S.y) > 30) continue;
+      bd = d; best = S;
+    }
+    if (!best) return null;
+    return { id: best.id, n: best.n, name: best.name, kind: best.kind, pos: best.pos, x: best.x, z: best.z, dist: bd, unlocked: this.isUnlocked(best), interior: best.interior ?? null, site: best };
+  },
+  isUnlocked(id) {
+    const S = this.site(id);
+    if (!S) return false;
+    const g = this.game;
+    if (g.flag('rest.closed.' + S.id)) return false;
+    if (g.flag('rest.open.' + S.id)) return true;
+    try { return !!S.unlock(g); } catch (_) { return false; }
+  },
+  isVisited(id) { return (this.game.state.rest?.visited || []).includes(resolveId(id)); },
+  /** Mark as visited (fast travel needs one visit). Interior entrances are discovered by abyss. */
+  discover(id) {
+    id = resolveId(id);
+    const st = this.game.state;
+    if (!st.rest) st.rest = { last: null, visited: [] };
+    if (!st.rest.visited) st.rest.visited = [];
+    if (!st.rest.visited.includes(id) && this.site(id)) {
+      st.rest.visited.push(id);
+      this.game.events.emit('rest:discover', { site: id });
+    }
+  },
+  mapPoints() {
+    // interior is a boolean (screens filters on !!s.interior; B1 is k 0); k / floor tell which abyss floor
+    return SITES.map((S) => ({ id: S.id, n: S.n, name: S.name, kind: S.kind, x: S.x, z: S.z, interior: S.interior != null, k: S.interior ?? null, floor: S.interior != null ? S.interior + 1 : null, unlocked: this.isUnlocked(S), visited: this.isVisited(S.id), last: this.game.state.rest?.last === S.id }));
+  },
+
+  /** Where to stand when waking/arriving at a site. */
+  spawnFor(site) {
+    const S = this.site(site) || SITES[0];
+    const x = S.x + S.face[0] * 2.4, z = S.z + S.face[1] * 2.4;
+    const ph = this.game.physics;
+    let y;
+    if (S.interior != null) y = ph.groundAt(x, z, siteFloorY(S) + 1).y;
+    else y = ph.groundAt(x, z, Math.max(height(x, z), 0) + 1.5, 0.5).y;
+    if (!Number.isFinite(y) || y < -90000) y = S.y;
+    return { x, y: y + 0.05, z, yaw: S.yaw + Math.PI };
+  },
+
+  /** Switch to the right space (outdoors / abyss floor) for a site; no teleport. */
+  enterSpace(site) {
+    const S = this.site(site) || SITES[0];
+    const g = this.game;
+    if (S.interior != null) {
+      if (g.sys.abyss?.enterFloor) g.sys.abyss.enterFloor(S.interior, { teleport: false });
+      else if (!g.interior) g.enterInterior?.({ abyss: true, k: S.interior, floor: S.interior + 1 });
+    } else if (g.interior) {
+      if (g.sys.abyss?.leave) g.sys.abyss.leave(); else g.exitInterior?.();
+    }
+  },
+
+  placePlayer(id) {
+    const S = this.site(id) || this.lastSite();
+    this.enterSpace(S);
+    const sp = this.spawnFor(S);
+    const p = this.game.player;
+    p.teleport(sp.x, sp.y, sp.z, sp.yaw);
+    this.game.rig?.snap?.(p);
+    return sp;
+  },
+
+  async rest(id, opts = {}) {
+    const g = this.game, S = this.site(id);
+    if (!S || this.resting) return false;
+    if (g.sys.bosses?.active && !opts.force) { g.ui?.subtitle?.('지금은 앉을 수 없다. 무언가 아직 이쪽을 보고 있다.', 3); return false; }
+    this.resting = true;
+    try {
+      this.discover(S.id);
+      if (!opts.instant) await g.ui?.fade?.(true, true);
+      const p = g.player;
+      p.hp = p.hpMax; p.stamina = p.staminaMax; p.exhaustT = 0;
+      g.events.emit('player:heal', { n: p.hpMax });
+      const st = g.state;
+      st.rest.last = S.id;
+      st.rest.rests = (st.rest.rests || 0) + 1;
+      g.events.emit('rest', { site: S.id, kind: S.kind });
+      sfx(g, S.kind === 'lamp' ? 'maleumChime' : 'fireCrackle', { stage: st.sys?.stage ?? 1, volume: 0.7 });
+      if (!opts.instant) { await this.timeline.wait(0.5); g.ui?.fade?.(false, true); }
+      if (st.rest.rests === 1) {
+        maleumStack(g, [
+          byStage(g, ['[안내] 휴식이 완료되었습니다.', '[통지] 휴식 완료.', '[수확] 쉬어라. 익는다.']),
+          byStage(g, ['[경고] 휴식 시 위협 개체가 재배치됩니다.', '[경고] 위협 개체 재배치.', '[수확] 다들 다시 일어났다.']),
+        ]);
+      }
+      g.save?.();
+      if (S.kind === 'hearth') this._backupHearth();
+    } finally { this.resting = false; }
+    return true;
+  },
+
+  async fastTravel(id) {
+    const g = this.game, S = this.site(id);
+    if (!S || !this.isUnlocked(S) || !this.isVisited(S.id) || this.resting) return false;
+    if (g.sys.bosses?.active) return false;
+    this.resting = true;
+    try {
+      await g.ui?.fade?.(true, true);
+      this.placePlayer(S.id);
+      g.events.emit('fasttravel', { site: S.id });
+      await this.timeline.wait(0.4);
+      g.ui?.fade?.(false, true);
+    } finally { this.resting = false; }
+    return true;
+  },
+
+  /** Identity of a character state (seed + creation time): a backup is only ever applied to the character that made it. */
+  _owner(st) { return `${st?.seed || ''}|${st?.created || ''}`; },
+  /** In-memory copy, only when it was taken in this slot by this character. */
+  _memFor() {
+    const m = this._memBackup, g = this.game;
+    return m && m.slot === g.slot && m.owner === this._owner(g.state) ? m.json : null;
+  },
+  /** The '마지막 화덕' backup JSON for the current slot and character, or null. */
+  _readBackup() {
+    const g = this.game;
+    let json = null;
+    if (HAS_DOM) { try { json = localStorage.getItem(HEARTH_KEY(g.slot)) || null; } catch (_) { json = null; } }
+    if (json) {
+      // a backup left by a previous occupant of this slot (overwritten / imported) belongs to someone else
+      let st = null;
+      try { st = JSON.parse(json); } catch (_) { st = null; }
+      if (st && this._owner(st) === this._owner(g.state)) return json;
+    }
+    return this._memFor();
+  },
+  hasHearthBackup() { return !!this._readBackup(); },
+  /** '마지막 화덕' backup (GDD 16.5): restart from the last hearth rest with sugar 85. */
+  restoreHearthBackup() {
+    const g = this.game;
+    const json = this._readBackup();
+    if (!json) return false;
+    let st;
+    try { st = JSON.parse(json); } catch (_) { return false; }
+    st.sugar = 85;
+    st.ending = null;
+    if (st.flags) { delete st.flags['ending.harvest']; delete st.flags['ending.harvest.pending']; }
+    g.loadState(st);
+    g.startPlay?.();
+    g.save?.();
+    g.events.emit('rest:backupRestored', {});
+    return true;
+  },
+  _backupHearth() {
+    const g = this.game;
+    let json;
+    try { json = JSON.stringify(g.state); } catch (_) { return; }
+    this._memBackup = { slot: g.slot, owner: this._owner(g.state), json };
+    if (!HAS_DOM) return;
+    try { localStorage.setItem(HEARTH_KEY(g.slot), json); } catch (_) { /* memory copy kept */ }
+  },
+
+  // ------------------------------------------------------------------ interaction + menu
+  _here(S) {
+    const g = this.game;
+    if (S.interior != null) return !!g.interior?.abyss && infoK(g.interior) === S.interior;
+    return !g.interior;
+  },
+  _label(S) {
+    if (!this.isUnlocked(S)) return S.kind === 'lamp' ? `${S.name} — 꺼진 흰 등` : `${S.name} — 식은 화덕`;
+    return `${S.name} — ${S.kind === 'lamp' ? '흰 등' : '화덕'}`;
+  },
+  _interact(S) {
+    const g = this.game;
+    if (!this.isUnlocked(S)) {
+      if (S.kind === 'lamp') maleumStack(g, [byStage(g, ['[안내] 이 쉼터는 아직 개방되지 않았습니다.', '[통지] 미개방.', '[수확] 아직이다.'])]);
+      else g.ui?.subtitle?.('화덕이 식어 있다. 아직 이 불가에 내 자리는 없다.', 3);
+      return;
+    }
+    this.discover(S.id);
+    if (!HAS_DOM || !g.ui?.openModal) { this.rest(S.id, { instant: true }); return; }
+    this.openMenu(S.id);
+  },
+
+  openMenu(id) {
+    const g = this.game, S = this.site(id);
+    if (!S || this.menu || !HAS_DOM) return;
+    const lamp = S.kind === 'lamp';
+    const note = h('div.note');
+    const list = h('div.list');
+    const panel = h(`div.ws-rest.${lamp ? 'lamp' : 'hearth'}`, {},
+      h('h3', {}, lamp ? `[안내] ${S.name}` : S.name),
+      h('div.sub', {}, lamp ? byStage(g, ['마름 쉼터입니다. 편히 쉬십시오.', '마름 쉼터. 휴식 허가.', '쉬어라. 익어라.']) : '불이 낮게 타고 있다. 누군가 장작을 아껴 두었다.'),
+      list, note);
+    const close = g.ui.openModal(panel, { onClose: () => { this.menu = null; } });
+    this.menu = { S, panel, list, note, close };
+    this._renderMain();
+  },
+
+  _btn(text, cost, fn, disabled = false) {
+    return h('button', { onclick: (e) => { e.stopPropagation(); if (!disabled) fn(); }, disabled }, text, cost ? h('span.cost', {}, cost) : null);
+  },
+
+  _renderMain() {
+    const M = this.menu;
+    if (!M) return;
+    const g = this.game, S = M.S, lamp = S.kind === 'lamp';
+    const day = g.sky?.day ?? 1;
+    const st = g.state;
+    const items = [];
+    const fight = !!g.sys.bosses?.active;
+    items.push(this._btn(M.confirmRest ? '그래도 쉰다' : '쉬기', '', () => this._doRest(), fight));
+    if (lamp) {
+      if (g.sys.stats?.ripen) items.push(this._btn('숙성', '', () => this._handOff(() => g.sys.stats.ripen())));
+      const C = g.sys.contracts;
+      if (C?.openSwap) items.push(this._btn('계약', '', () => this._handOff(() => C.openSwap())));
+      else if (C?.sign && C?.list) items.push(this._btn('계약 교체', '진액 200', () => this._renderContracts()));
+      if (g.sys.screens?.openShop) items.push(this._btn('마름 상점', '최대 체력', () => this._handOff(() => g.sys.screens.openShop('maleum'))));
+      if (g.sys.abyss?.enterEchoRoom && S.interior == null && ch(g) >= 4) items.push(this._btn(M.confirmEcho ? '이송을 확정한다' : '이송 요청', '', () => {
+        if (!M.confirmEcho) { M.confirmEcho = true; M.note.textContent = '잔향의 방으로 끌려간다. 돌아오는 길은 직접 찾아야 한다.'; this._renderMain(); return; }
+        this._handOff(() => g.sys.abyss.enterEchoRoom({ reason: 'request' }));
+      }));
+    } else {
+      if (g.sys.stats?.healScar) items.push(this._btn('흉터 치유', '소금 5', () => this._healScar(), saltOf(g) < 5));
+      const ate = st.rest.meals?.[S.id] === day;
+      items.push(this._btn(ate ? `밥 — ${S.food} (먹었다)` : (M.confirmEat ? `그래도 먹는다 — ${S.food}` : `밥 — ${S.food}`), '', () => this._eat(), ate));
+      if (!S.fallen) {
+        const done = st.rest.ritualDay === day;
+        items.push(this._btn(done ? '소금 의식 (오늘은 끝났다)' : (S.priest ? `소금 의식 — ${S.priest}` : '소금 의식'), '소금 40', () => this._ritual(), done || saltOf(g) < 40));
+      }
+      // 대장간(쇠말) · 원주민 상점(소금): 마을 화덕에서 바로 연다. 화덕 id → items.js의 village 키.
+      const SC = g.sys.screens;
+      if (S.id === 'smithy' && SC?.openSmith && !g.flag('taken.soemal')) items.push(this._btn('대장간', '쇠말', () => this._handOff(() => SC.openSmith())));
+      const shopVillage = { yeommak: 'yeommak', smithy: 'soeul' }[S.id];
+      if (shopVillage && SC?.openShop) items.push(this._btn('상점', '소금', () => this._handOff(() => SC.openShop('native', { village: shopVillage }))));
+      items.push(this._btn('하솔과 대화', '', () => this._hasol()));
+    }
+    const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length;
+    items.push(this._btn('빠른 이동', ftN ? `${ftN}곳` : '', () => this._renderTravel(), !ftN || !!g.sys.bosses?.active));
+    items.push(this._btn('떠나기', '', () => M.close()));
+    M.list.replaceChildren(...items);
+  },
+
+  /** 계약 교체 (GDD 10.5 / 16.3): gods met before (signed once, or flagged by the story) into an open slot. */
+  _renderContracts() {
+    const M = this.menu, g = this.game, C = g.sys.contracts;
+    if (!M || !C) return;
+    let list = [];
+    try { list = C.list() || []; } catch (_) { list = []; }
+    const CS = (() => { try { return C.state?.() || g.state.contracts || {}; } catch (_) { return g.state.contracts || {}; } })();
+    const slots = Array.isArray(CS.slots) ? CS.slots : [];
+    const open = Math.max(1, CS.open | 0 || 1);
+    const nameOf = (id) => list.find((x) => x.id === id)?.name || id;
+    const met = (x) => x.signed || CS.signedDay?.[x.id] != null || g.flag('contract.met.' + x.id) || g.flag('god.' + x.id + '.met');
+    const items = [];
+    const ess = g.sys.stats?.essence ?? g.state.essence ?? 0;
+    for (const x of list) {
+      if (x.signed || !x.available || !met(x)) continue;
+      for (let s = 0; s < Math.min(open, 2); s++) {
+        const cur = slots[s];
+        const key = s === 0 ? 'Q' : 'R';
+        const cost = cur ? 200 : 0;
+        items.push(this._btn(`${x.name} → ${key}칸${cur ? ` (${nameOf(cur)} 해지)` : ''}`, cost ? '진액 200' : '', () => {
+          let ok = false;
+          try { ok = C.sign(x.id, s) !== false; } catch (e) { console.error('[restSites contract]', e); }
+          if (ok) { M.note.textContent = `${josa(x.name, '과', '와')} 계약했다. 금기: ${x.taboo || '—'}`; this._renderMain(); }
+          else M.note.textContent = cost && ess < cost ? '진액이 모자라다. 교체 비용은 200이다.' : '이 칸에는 맺을 수 없다.';
+        }, cost > 0 && ess < cost));
+      }
+    }
+    if (!items.length) M.note.textContent = '바꿔 맺을 수 있는 신이 없다. 먼저 사당에서 만나야 한다.';
+    items.push(this._btn('돌아가기', '', () => this._renderMain()));
+    M.list.replaceChildren(...items);
+  },
+
+  /** contracts.wouldViolate(action) -> god id | null (taboo pre-check), with contracts.warn(god). */
+  _taboo(action) {
+    const C = this.game.sys.contracts;
+    if (!C?.wouldViolate) return null;
+    let god = null;
+    try { god = C.wouldViolate(action) || null; } catch (_) { god = null; }
+    if (god) { try { C.warn?.(god); } catch (_) { /* ignore */ } }
+    return god;
+  },
+
+  _renderTravel() {
+    const M = this.menu;
+    if (!M) return;
+    const items = [];
+    for (const x of SITES) {
+      if (x.id === M.S.id || !this.isUnlocked(x) || !this.isVisited(x.id)) continue;
+      items.push(this._btn(`${x.kind === 'lamp' ? '흰 등' : '화덕'} · ${x.name}`, '', () => { M.close(); this.fastTravel(x.id); }));
+    }
+    items.push(this._btn('돌아가기', '', () => this._renderMain()));
+    M.list.replaceChildren(...items);
+  },
+
+  _handOff(fn) {
+    const M = this.menu;
+    if (M) M.close();
+    try { fn(); } catch (e) { console.error('[restSites]', e); }
+  },
+
+  async _doRest() {
+    const M = this.menu;
+    if (!M) return;
+    if (M.S.kind === 'lamp' && !M.confirmRest && this._taboo('restLamp')) {
+      M.confirmRest = true;
+      M.note.textContent = '계약의 금기가 손목을 조인다. 흰 등 아래에서 쉬면 금기를 어기게 된다.';
+      this._renderMain();
+      return;
+    }
+    const id = M.S.id;
+    M.close();
+    await this.rest(id);
+  },
+
+  _healScar() {
+    const M = this.menu, g = this.game;
+    if (!M || !spendSalt(g, 5)) return;
+    let ok = false;
+    try { ok = g.sys.stats.healScar() !== false; } catch (_) { ok = false; }
+    if (!ok) { g.sys.stats?.addSalt?.(5); M.note.textContent = '씻어 낼 흉터가 없다. 소금은 도로 주머니에 넣었다.'; return; }
+    sfx(g, 'splash', { volume: 0.4 });
+    M.note.textContent = '소금물로 흉터를 씻어 낸다. 따갑다. 그래도 조금 옅어졌다.';
+    this._renderMain();
+  },
+
+  _eat() {
+    const M = this.menu, g = this.game;
+    if (!M) return;
+    const S = M.S, st = g.state;
+    if (!S.fallen && !M.confirmEat && this._taboo('eatNative')) {
+      M.confirmEat = true;
+      M.note.textContent = '계약의 금기가 목을 조인다. 원주민의 밥을 먹으면 금기를 어기게 된다.';
+      this._renderMain();
+      return;
+    }
+    M.confirmEat = false;
+    if (!st.rest.meals) st.rest.meals = {};
+    st.rest.meals[S.id] = g.sky?.day ?? 1;
+    const p = g.player;
+    p.heal?.(p.hpMax * 0.25);
+    g.events.emit('eat', { site: S.id, food: S.food, native: !S.fallen, communal: !S.fallen });
+    sfx(g, 'eat', { volume: 0.6 });
+    this._renderMain();
+    M.note.textContent = MEAL_LINES[S.id] || '따뜻하다. 그것만으로 충분했다.';
+  },
+
+  _ritual() {
+    const M = this.menu, g = this.game;
+    if (!M || !spendSalt(g, 40)) return;
+    const st = g.state;
+    st.rest.ritualDay = g.sky?.day ?? 1;
+    addClock(g, -1, 'ritual');
+    addSugar(g, -5, 'ritual');
+    g.events.emit('ritual:salt', { site: M.S.id });
+    sfx(g, 'fireCrackle', { volume: 0.8 });
+    this._renderMain();
+    M.note.textContent = (M.S.priest ? josa(M.S.priest, '이', '가') : '누군가') + ' 소금을 한 줌 쥐어 어깨 너머로 뿌린다. 시든 냄새가 한 걸음 물러난다.';
+  },
+
+  async _hasol() {
+    const M = this.menu, g = this.game;
+    if (!M) return;
+    const st = g.state;
+    // the story owns the 12 hearth talks (GDD 19): quests.hasolTalk() counts them, whispers, emits 'hasol:talk'
+    const Q = g.sys.quests;
+    if (typeof Q?.hasolTalk === 'function') {
+      M.close();
+      try { await Q.hasolTalk(); } catch (e) { console.error('[restSites hasolTalk]', e); }
+      return;
+    }
+    st.rest.talks = (st.rest.talks || 0) + 1;
+    const ev = { site: M.S.id, count: st.rest.talks, handled: false };
+    g.events.emit('hasol:talk', ev);
+    if (ev.handled) { M.close(); return; }
+    const line = HASOL_LINES[(st.rest.talks - 1) % HASOL_LINES.length];
+    M.note.textContent = line;
+    hasolWhisper(g, line, 5);
+  },
+
+  // ------------------------------------------------------------------ frame
+  _refreshVisuals() {
+    for (const S of SITES) {
+      const on = this.isUnlocked(S) ? 1 : 0;
+      this.glow.setOn(S.glowIdx, on);
+      this.glow.setOn(S.glowIdx + 1, on * (S.kind === 'lamp' ? 0.5 : 0.8));
+      if (S.emberIdx != null) this.embers.setOn(S.emberIdx, !!on);
+    }
+  },
+
+  onNewGame(state) {
+    // a new character never inherits the previous one's in-memory hearth backup
+    this._memBackup = null;
+    this._initRest(state);
+  },
+  onLoad(state) {
+    this._initRest(state);
+    if (!this._memFor()) this._memBackup = null;
+  },
+  _initRest(state) {
+    if (!state.rest) state.rest = { last: 'first', visited: [] };
+    if (!state.rest.last) state.rest.last = 'first';
+    if (!state.rest.visited) state.rest.visited = [];
+    this.menu = null; this.resting = false; this._dirty = true;
+  },
+
+  update(dt, game) {
+    this.timeline.update(dt);
+    if (this._dirty || (game.frame % 90) === 0) { this._dirty = false; this._refreshVisuals(); }
+    this.glow.update(dt, game);
+    this.embers.update(dt, game);
+  },
+
+  _css() {
+    injectStyle('ws-rest-css', `
+      .ws-rest{min-width:300px;max-width:400px;padding:18px 20px 16px;background:rgba(16,13,11,.95);border:1px solid #6b4a32;color:#d8cfc2;font-family:var(--font);box-shadow:0 12px 40px rgba(0,0,0,.6);border-radius:2px}
+      .ws-rest.lamp{border-color:#8fa6c8;color:#cfe3ff;font-family:"D2Coding","Consolas",monospace;background:rgba(8,10,16,.92)}
+      .ws-rest h3{margin:0 0 4px;font-size:18px;font-weight:600;letter-spacing:1px}
+      .ws-rest .sub{font-size:13px;opacity:.7;margin-bottom:12px}
+      .ws-rest button{display:block;width:100%;text-align:left;margin:4px 0;padding:9px 12px;background:transparent;border:1px solid rgba(216,207,194,.22);color:inherit;font:inherit;font-size:15px;cursor:pointer;border-radius:1px}
+      .ws-rest.hearth button:hover:not(:disabled){background:rgba(255,122,42,.12);border-color:#ff7a2a}
+      .ws-rest.lamp button:hover:not(:disabled){background:rgba(207,227,255,.08);border-color:#cfe3ff}
+      .ws-rest button:disabled{opacity:.35;cursor:default}
+      .ws-rest .cost{float:right;opacity:.6;font-size:13px}
+      .ws-rest .note{margin-top:10px;font-size:13.5px;line-height:1.65;color:#d8c8b0;font-style:italic;min-height:1.6em;word-break:keep-all}
+      .ws-rest.lamp .note{color:#a9bcd8;font-style:normal}`);
+  },
+};

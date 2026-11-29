@@ -1,0 +1,19 @@
+{
+  "name": "windfall",
+  "version": "1.0.0",
+  "description": "낙과 — WINDFALL. 다크 판타지 액션 RPG (Three.js)",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5174",
+    "build": "vite build",
+    "preview": "vite preview --port 4173"
+  },
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.0"
+  },
+  "private": true
+}

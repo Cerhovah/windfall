@@ -1,0 +1,481 @@
+// Game: owns renderer, world, player, systems, state and the main loop.
+// Systems are plain objects: { name, init?(game), update?(dt, game), fixed?(dt, game), onLoad?(state, game), onNewGame?(state, game), onSave?(state, game) }
+import * as THREE from 'three';
+import { EventBus } from './core/events.js';
+import { Input } from './core/input.js';
+import { audio } from './core/audio.js';
+import { bake, height, regionAt } from './world/heightfield.js';
+import * as HF from './world/heightfield.js';
+import * as TERRAIN from './world/terrain.js';
+import { restoreMask } from './world/restore.js';
+import { Terrain } from './world/terrain.js';
+import { Sky } from './world/sky.js';
+import { Water } from './world/water.js';
+import { physics } from './world/physicsWorld.js';
+import { Walker } from './player/walker.js';
+import { CameraRig } from './player/camera.js';
+import { Avatar } from './player/avatar.js';
+import { TUNING } from './player/tuning.js';
+import { UI } from './ui/ui.js';
+import { newState, writeSlot, readSlot, migrate } from './core/save.js';
+import { REGIONS } from './data/regions.js';
+
+export class Game {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.events = new EventBus();
+    this.input = new Input(canvas);
+    this.audio = audio;
+    this.physics = physics;
+    this.restore = restoreMask;
+    this.TUNING = TUNING;
+    this.THREE = THREE;
+    this.hf = HF; this.terrainMod = TERRAIN;
+    this.systems = [];
+    this.sys = {}; // by name
+    this.interactables = [];
+    this.mode = 'loading'; // loading | title | play | paused | cutscene
+    this.state = newState();
+    this.slot = 1;
+    this.settings = this._loadSettings();
+    this.dev = new URLSearchParams(location.search).has('dev');
+    this.time = 0;
+    this.frame = 0;
+    this._acc = 0;
+    this.timeScale = 1;
+    this.hudVisible = true;
+    this._autosaveT = 0;
+    this.cutsceneDepth = 0;
+  }
+
+  // ------------------------------------------------------------ setup
+  async load(progress = () => {}) {
+    const r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(window.devicePixelRatio, 2) * (this.settings.resScale ?? 1));
+    r.setSize(window.innerWidth, window.innerHeight, false);
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.05;
+    r.shadowMap.enabled = this.settings.shadows !== false;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer = r;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 5000);
+    this.camera.position.set(-320, 150, 300);
+    window.addEventListener('resize', () => this._resize());
+
+    progress(0.05, '섬이 가라앉는 중…');
+    await nextFrame();
+    bake();
+    progress(0.35, '재를 고르는 중…');
+    await nextFrame();
+    restoreMask.build();
+    this.sky = new Sky(this.scene, r);
+    this.water = new Water(this.scene);
+    this.terrain = new Terrain(this.scene);
+    progress(0.5, '안개를 까는 중…');
+    await nextFrame();
+    this.terrain.buildAll(-300, 330);
+    this.player = new Walker(this.events);
+    this.player.game = this;
+    this.avatar = new Avatar(this.scene);
+    this.rig = new CameraRig(this.camera);
+    this.ui = new UI(this);
+    progress(0.7, '마름이 장부를 펼치는 중…');
+    await nextFrame();
+    // systems init
+    for (const s of this.systems) {
+      if (s.init) { try { await s.init(this); } catch (e) { console.error('[system init]', s.name, e); } }
+    }
+    progress(1, '접수 준비 완료.');
+    this._bindGlobalKeys();
+    this.mode = 'title';
+    this.events.emit('game:ready', {});
+  }
+
+  addSystem(sys) {
+    this.systems.push(sys);
+    if (sys.name) this.sys[sys.name] = sys;
+    return sys;
+  }
+
+  _resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  _loadSettings() {
+    const def = { master: 0.9, music: 0.55, sfx: 0.8, sensitivity: 1, invertY: false, invertAir: false, subtitles: true, assist: false, comfort: false, fontScale: 1, resScale: 1, shadows: true, quality: 'normal', brightness: 1, highContrast: false, gameSpeed: 1, colorAssist: false, streamer: false };
+    try { return { ...def, ...(JSON.parse(localStorage.getItem('windfall.settings') || '{}')) }; } catch (_) { return def; }
+  }
+  saveSettings() {
+    try { localStorage.setItem('windfall.settings', JSON.stringify(this.settings)); } catch (_) { /* ignore */ }
+    this.applySettings();
+  }
+  applySettings() {
+    const s = this.settings;
+    this.audio.setVolumes({ master: s.master, music: s.music, sfx: s.sfx });
+    this.input.sensitivity = s.sensitivity;
+    this.input.invertY = s.invertY;
+    if (this.player) {
+      this.player.invertAir = s.invertAir;
+      this.player.assist = s.assist ? { autoLevelMul: 2, stallMinus: 2, aimCone: 10 } : { autoLevelMul: 1, stallMinus: 0, aimCone: 0 };
+    }
+    physics.updraftRadiusMul = s.assist ? 1.5 : 1;
+    if (this.rig) this.rig.motionComfort = !!s.comfort;
+    document.documentElement.style.setProperty('--fs', `${18 * (s.fontScale || 1)}px`);
+    if (this.renderer) this.renderer.shadowMap.enabled = s.shadows !== false;
+  }
+
+  // ------------------------------------------------------------ state helpers
+  flag(k) { return this.state.flags[k]; }
+  setFlag(k, v = true) {
+    const old = this.state.flags[k];
+    if (old === v) return;
+    this.state.flags[k] = v;
+    this.events.emit('flag', { key: k, value: v, old });
+  }
+  bells() { let n = 0; for (let i = 1; i <= 5; i++) if (this.state.flags['beacon.' + i]) n++; return n; }
+
+  invCount(id) { return this.state.inv[id] || 0; }
+  invAdd(id, n = 1, silent = false) {
+    this.state.inv[id] = (this.state.inv[id] || 0) + n;
+    this.events.emit('inv', { id, n, total: this.state.inv[id], silent });
+  }
+  invTake(id, n = 1) {
+    if ((this.state.inv[id] || 0) < n) return false;
+    this.state.inv[id] -= n;
+    this.events.emit('inv', { id, n: -n, total: this.state.inv[id] });
+    return true;
+  }
+
+  /** Register an interactable: { pos:Vector3|()=>Vector3, radius, label:string|()=>string, enabled?:()=>bool, onInteract(game), priority? } */
+  addInteractable(it) { it.radius = it.radius || 3; this.interactables.push(it); return it; }
+  removeInteractable(it) { this.interactables = this.interactables.filter((x) => x !== it); }
+
+  // ------------------------------------------------------------ modes
+  requestLock() { if (this.mode === 'play' && !this.ui.modalOpen) this.input.requestLock(); }
+
+  startPlay() {
+    this.mode = 'play';
+    restoreMask.uniforms.uRestoreGlobal.value = this.state.ending === 'ember' ? 1 : 0;
+    this.rig.snap(this.player);
+    this.ui.setScreen(null);
+    this.hudVisible = true;
+    this.events.emit('game:play', {});
+    this.requestLock();
+  }
+
+  resumePlay() {
+    this.ui.showClickToPlay(false);
+    if (this.mode === 'paused') this.mode = 'play';
+    this.requestLock();
+  }
+
+  /** Begin a cutscene: player locked, HUD hidden. Returns end function. */
+  beginCutscene() {
+    this.cutsceneDepth++;
+    this.player.lock('cutscene');
+    this.hudVisible = false;
+    let ended = false;
+    return () => {
+      if (ended) return; ended = true;
+      this.cutsceneDepth = Math.max(0, this.cutsceneDepth - 1);
+      if (this.cutsceneDepth === 0) { this.player.unlock(); this.hudVisible = true; this.rig.stopShot(); }
+    };
+  }
+
+  newGame(slot, name = '') {
+    this.slot = slot;
+    this.state = newState(name);
+    this._applyStateToWorld(true);
+    for (const s of this.systems) if (s.onNewGame) { try { s.onNewGame(this.state, this); } catch (e) { console.error('[onNewGame]', s.name, e); } }
+    this.events.emit('game:new', {});
+    this.save();
+  }
+
+  loadSlot(slot) {
+    const st = readSlot(slot);
+    if (!st) return false;
+    this.slot = slot;
+    this.loadState(st);
+    return true;
+  }
+
+  loadState(st) {
+    this.state = migrate(st);
+    this._applyStateToWorld(false);
+    for (const s of this.systems) if (s.onLoad) { try { s.onLoad(this.state, this); } catch (e) { console.error('[onLoad]', s.name, e); } }
+    this.events.emit('game:loaded', {});
+  }
+
+  _applyStateToWorld(fresh) {
+    const st = this.state;
+    const p = st.player;
+    this.cutsceneDepth = 0; this.hudVisible = true; this.rig?.stopShot?.();
+    // abilities/mods are re-derived from flags by systems in onLoad/onNewGame
+    for (const k of Object.keys(this.player.abilities)) this.player.abilities[k] = false;
+    // never load into a dead player (a save taken during the death rewind stores the corpse spot)
+    if (this.player.state === 'dead') { this.player.state = 'idle'; this.player.lockReason = null; }
+    this._hitstop = 0; this._slowT = 0;
+    this.player.unlock();
+    this.player.teleport(p.pos[0], p.pos[1], p.pos[2], p.yaw ?? 0);
+    if (p.safe) this.player.safe.set(p.safe[0], p.safe[1], p.safe[2]);
+    this.sky.hours = st.time ?? 8;
+    this.sky.day = st.day ?? 1;
+    // restore regions from bell flags
+    restoreMask.regionValue.fill(0);
+    // ember (G) / blight (B) channels are repainted by bells (beacons) and regression in their onLoad
+    restoreMask.refresh();
+    this.terrain.buildAll(p.pos[0], p.pos[2]);
+    this.applySettings();
+  }
+
+  save() {
+    const st = this.state;
+    const p = this.player;
+    st.player.pos = [p.pos.x, p.pos.y, p.pos.z];
+    st.player.safe = [p.safe.x, p.safe.y, p.safe.z];
+    st.player.yaw = p.yaw;
+    st.time = this.sky.hours; st.day = this.sky.day;
+    st.saved = Date.now();
+    for (const s of this.systems) if (s.onSave) { try { s.onSave(st, this); } catch (e) { console.error('[onSave]', s.name, e); } }
+    const ok = writeSlot(this.slot, st);
+    if (!ok && !this._warnedStorage) { this._warnedStorage = true; this.ui.toast('저장이 막혀 있다. 세이브 코드를 복사해 두어야 한다.', '', 5000); }
+    this.events.emit('game:saved', { ok });
+    return ok;
+  }
+
+  // ------------------------------------------------------------ input
+  _bindGlobalKeys() {
+    // the click that captures the mouse must not also swing the weapon (input drops that one press)
+    this.input.swallowUnlockedClicks = () => this.mode === 'play' && !this.ui?.modalOpen;
+    this.canvas.addEventListener('click', () => {
+      this.audio.start();
+      if (this.mode === 'play' && !this.ui.modalOpen) this.input.requestLock();
+    });
+    window.addEventListener('keydown', () => this.audio.start(), { once: true });
+    document.addEventListener('pointerlockerror', () => {
+      if (this.mode === 'play' && !this.ui.modalOpen && !this._suppressClickPrompt) this.ui.showClickToPlay(true);
+    });
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement && (this.ui.modalOpen || this.mode !== 'play')) { document.exitPointerLock(); return; }
+      if (!document.pointerLockElement && this.mode === 'play' && !this.ui.modalOpen && !this._suppressClickPrompt) {
+        this.ui.showClickToPlay(true);
+      } else this.ui.showClickToPlay(false);
+    });
+  }
+
+  // ------------------------------------------------------------ loop
+  start() {
+    let last = performance.now();
+    const loop = (now) => {
+      requestAnimationFrame(loop);
+      let dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      if (this.paused) return;
+      try { this.tick(dt); } catch (e) { console.error('[tick]', e); }
+    };
+    requestAnimationFrame(loop);
+  }
+
+  tick(rawDt) {
+    const input = this.input;
+    input.beginFrame();
+    let simScale = this.timeScale;
+    if (this._hitstop > 0) { this._hitstop -= rawDt; simScale = 0; }
+    else if (this._slowT > 0) { this._slowT -= rawDt; simScale *= this._slowMul; }
+    const dt = rawDt * simScale;
+    this.time += dt;
+    this.frame++;
+    const playing = this.mode === 'play' || this.mode === 'cutscene';
+
+    // global keys
+    if (input.pressed('pause')) {
+      if (this.sys.quests?.wantsEsc?.()) this.sys.quests.skip();
+      else if (!this.ui.closeTopModal() && this.mode === 'play') this.events.emit('ui:pause', {});
+    }
+
+    if (playing) {
+      this.state.playTime += rawDt;
+      this._feedPlayerInput();
+      // fixed step physics
+      const step = TUNING.sim.dt;
+      this._acc += dt;
+      let n = 0;
+      while (this._acc >= step && n < TUNING.sim.maxSubsteps) {
+        // one throwing fixed step must not freeze update/render every frame (same policy as update())
+        try { this.player.step(step); } catch (e) { if (!this._playerStepErr) { console.error('[player step]', e); this._playerStepErr = true; } }
+        for (const s of this.systems) if (s.fixed) {
+          try { s.fixed(step, this); } catch (e) { if (!s._fixedErrLogged) { console.error('[system fixed]', s.name, e); s._fixedErrLogged = true; } }
+        }
+        this._acc -= step; n++;
+      }
+      if (n >= TUNING.sim.maxSubsteps) this._acc = 0;
+      this._interactables();
+      this._autosaveT += rawDt;
+      if (this._autosaveT > 60 && this.mode === 'play') {
+        // no autosave while the death rewind runs (it would store the corpse spot with 1 HP)
+        let rewinding = false;
+        try { rewinding = !!this.sys.regression?.isRewinding?.(); } catch (_) { /* ignore */ }
+        if (!rewinding && this.player.state !== 'dead') { this._autosaveT = 0; this.save(); }
+      }
+    }
+
+    for (const s of this.systems) if (s.update) {
+      try { s.update(dt, this); } catch (e) { if (!s._errLogged) { console.error('[system update]', s.name, e); s._errLogged = true; } }
+    }
+
+    // world visuals
+    const p = this.player;
+    const focus = this.mode === 'title' ? this.camera.position : p.pos;
+    if (this.mode === 'title') this.sys.title?.updateCamera?.(dt, this);
+    else this.rig.update(dt, p, input.lookDelta());
+    const gnd = physics.groundAt(p.pos.x, p.pos.z, p.pos.y + 0.5);
+    this.avatar.update(dt, p, Math.max(gnd.y, 0));
+    this.avatar.root.visible = this.mode !== 'title';
+    this.avatar.scarf.visible = this.avatar.root.visible;
+    this.avatar.blob.visible = this.avatar.root.visible && this.avatar.blob.visible;
+    // sky gray from restore mask near the focus (title screen shows the restored world)
+    if (this.mode === 'title') restoreMask.uniforms.uRestoreGlobal.value = 0;
+    const rm = Math.max(restoreMask.sample(focus.x, focus.z), restoreMask.uniforms.uRestoreGlobal.value);
+    this.sky.gray += ((1 - rm) - this.sky.gray) * Math.min(1, dt * 1.5);
+    physics.calm = this.sky.gray;
+    this.sky.update(dt, this.camera, focus, physics.globalWind);
+    // above the low haze the island opens up (prologue fall, gliding): stretch linear fog with altitude
+    if (this.scene.fog && this.scene.fog.isFog && !physics.interior) {
+      const alt = this.camera.position.y - 160;
+      if (alt > 0) { const k = Math.min(1, alt / 220); this.scene.fog.far = Math.max(this.scene.fog.far, this.scene.fog.far + (300 + alt * 2.4) * k); this.scene.fog.near = Math.max(this.scene.fog.near, alt * 0.6 * k); }
+    }
+    restoreMask.update(dt);
+    this.water.update(dt, this.camera, this.sky);
+    this.terrain.update(this.camera.position.x, this.camera.position.z);
+    // audio
+    const sp = p.state === 'glide' ? p.speed : p.vel.length();
+    if (playing) this.audio.setWind(Math.min(1, sp / 50) * (p.state === 'ground' ? 0.4 : 1));
+    this.audio.update(dt, { intensity: Math.min(1, sp / 40) });
+
+    if (!this._skipRender) this.renderer.render(this.scene, this.camera);
+    input.endFrame();
+  }
+
+  /** Dev/test helper: like simulate() but yields to the event loop each tick so async scripts progress. */
+  async simulateAsync(seconds, keys = [], dt = 1 / 60, onStep) {
+    if (!this._mc) { this._mc = new MessageChannel(); this._mcq = []; this._mc.port1.onmessage = () => { const r = this._mcq.shift(); if (r) r(); }; }
+    const yieldNow = () => new Promise((r) => { this._mcq.push(r); this._mc.port2.postMessage(0); });
+    this.paused = true;
+    for (const k of keys) this.input.down.add(k);
+    const n = Math.round(seconds / dt);
+    for (let i = 0; i < n; i++) {
+      this._skipRender = true;
+      this.tick(dt);
+      this._skipRender = false;
+      if (onStep) onStep(i * dt, this);
+      await yieldNow();
+    }
+    for (const k of keys) this.input.down.delete(k);
+    this.paused = false;
+  }
+
+  /** Dev/test helper: press a key for one frame (async sim). */
+  async tap(code, simSeconds = 0.1) {
+    this.input.down.add(code); this.input.pressedThisFrame.add(code);
+    await this.simulateAsync(1 / 60);
+    this.input.down.delete(code);
+    await this.simulateAsync(simSeconds);
+  }
+
+  /** Dev/test helper: advance the game `seconds` at fixed dt without rendering. keys: array of key codes held. */
+  simulate(seconds, keys = [], dt = 1 / 60, onStep) {
+    this._skipRender = true;
+    for (const k of keys) this.input.down.add(k);
+    const n = Math.round(seconds / dt);
+    for (let i = 0; i < n; i++) {
+      this.tick(dt);
+      if (onStep) onStep(i * dt, this);
+    }
+    for (const k of keys) this.input.down.delete(k);
+    this._skipRender = false;
+  }
+
+  _feedPlayerInput() {
+    const input = this.input, p = this.player, pi = p.input;
+    const locked = this.mode !== 'play' || this.ui.modalOpen;
+    const mv = locked ? { x: 0, y: 0 } : input.moveVector();
+    pi.move.x = mv.x; pi.move.y = mv.y;
+    pi.camYaw = this.rig.viewYaw();
+    // edge-triggered actions are OR-ed in until the next fixed step consumes them
+    const pr = (a) => !locked && input.pressed(a);
+    const rawJump = input.isDown('jump');
+    if (locked || p.state === 'locked') this._jumpLatch = rawJump;
+    else if (!rawJump) this._jumpLatch = false;
+    const jump = !locked && rawJump && !this._jumpLatch;
+    if (jump && !pi.jumpHeld) pi.jumpPressed = true;
+    if (!jump && pi.jumpHeld) pi.jumpReleased = true;
+    pi.jumpHeld = jump;
+    pi.sprint = !locked && input.isDown('sprint');
+    pi.crouch = pi.sprint;
+    if (pr('dodge')) pi.dodgePressed = true;
+    if (pr('attackL')) pi.attackLPressed = true;
+    if (pr('attackH')) pi.attackHPressed = true;
+    pi.attackHHeld = !locked && input.isDown('attackH');
+    if (pr('guard')) pi.guardPressed = true;
+    pi.guardHeld = !locked && input.isDown('guard');
+    if (pr('lock')) pi.lockPressed = true;
+    if (!locked && input.wheel) pi.lockSwitch = Math.sign(input.wheel);
+    if (pr('flask')) pi.flaskPressed = true;
+    if (pr('interact')) pi.interactPressed = true; // follows the '상호작용 · 꺾기' binding and the pad
+    this.rig.aimDir(pi.aimDir);
+    pi.aimOrigin.copy(this.camera.position);
+  }
+
+  /** Freeze simulation for ms (hit-stop); optionally follow with slow motion (mul for sec). */
+  hitstop(ms = 50, slowMul = 1, slowSec = 0) {
+    if (this.settings.hitstop === false) return;
+    this._hitstop = Math.max(this._hitstop || 0, ms / 1000);
+    if (slowSec > 0) { this._slowMul = slowMul; this._slowT = slowSec; }
+  }
+
+  /** Switch to an interior space (abyss floors): terrain is ignored by physics; systems hide outdoor meshes. */
+  enterInterior(info = {}) { this.physics.interior = true; this.interior = info; this.events.emit('interior', { on: true, info }); }
+  exitInterior() { this.physics.interior = false; this.interior = null; this.events.emit('interior', { on: false }); }
+
+  _interactables() {
+    const p = this.player;
+    let best = null, bestD = Infinity;
+    if (this.mode === 'play' && !this.ui.modalOpen && (p.state === 'ground' || p.speed < 14)) {
+      for (const it of this.interactables) {
+        if (it.enabled && !it.enabled()) continue;
+        const pos = typeof it.pos === 'function' ? it.pos() : it.pos;
+        const d = pos.distanceTo(p.pos) - (it.priority || 0);
+        if (d < it.radius && d < bestD) { bestD = d; best = it; }
+      }
+    }
+    if (best) {
+      // E executes first: while an execute runs or a broken enemy is in reach, the interactable (e.g. corpse burn) waits
+      let exec = p.state === 'execute';
+      if (!exec) { try { exec = !!this.sys.enemies?.findExecutable?.(p.pos, p.yaw, TUNING.combat.executeRange); } catch (_) { exec = false; } }
+      const label = exec ? '꺾기' : (typeof best.label === 'function' ? best.label() : best.label);
+      this.ui.prompt(`<span class="key">${this._keyLabel('interact')}</span> ${label}`);
+      if (!exec && this.input.pressed('interact')) { this.audio.sfx('ui'); best.onInteract(this); }
+    } else this.ui.prompt(null);
+    this.currentInteractable = best;
+  }
+
+  /** Short label of the first key bound to an action (prompt text). */
+  _keyLabel(action) {
+    const c = this.input?.bindings?.[action]?.[0];
+    if (!c) return 'E';
+    if (c.startsWith('Key')) return c.slice(3);
+    if (c.startsWith('Digit')) return c.slice(5);
+    if (c.startsWith('Mouse')) return ['좌클릭', '휠', '우클릭'][+c.slice(5)] || c;
+    return c;
+  }
+
+  regionAtPlayer() { return regionAt(this.player.pos.x, this.player.pos.z); }
+  groundHeight(x, z) { return height(x, z); }
+}
+
+function nextFrame() { return new Promise((r) => requestAnimationFrame(() => r())); }

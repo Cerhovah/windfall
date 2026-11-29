@@ -1,0 +1,646 @@
+// items (A5): 무기(소지·주무기·교체 X·강화 +1~+5·정산 변종), 방어구(머리·몸·등불), 부적(2→4칸), 소모품(소금물 병·조각,
+// 회복 앰플, 등불 기름, 소금 한 줌, 불씨 단지, 잔향 조각, 진액 덩이), 퀵아이템(V 사용, 1~4 선택), 무게, AP(GDD 8.8), 방어,
+// 원주민·마름 상점 결제. GDD 11, 21. 계약(ARCHITECTURE §5): currentWeaponId, weaponAP, swapWeapon, giveWeapon, consumeFlask,
+// refill, useQuick, equipArmor, upgrade, charms, defense.
+// 같은 파일에 A5 공용 파티클 풀(SparkPool, 드로콜 1)을 둔다. contracts / maleumSkills가 import해서 쓴다.
+import * as THREE from 'three';
+import { WEAPONS, WEAPON_ORDER } from '../data/weapons.js';
+import {
+  weaponAPCalc, reqMet as reqMetCalc, UPGRADE_COSTS, UPGRADE_MAX, ARMOR, armorPieceWeight, LAMPS, CHARMS, CHARM_SLOTS_MAX, CHARM_SLOTS_BASE,
+  charmSlotsForChapter, MALEUM_CHARM_SUGAR_SEC, CONSUMABLES, FLASK_BASE, FLASK_MAX, FLASK_SHARDS_PER, OIL_MAX, QUICK_DEFAULT,
+  FOODS, MATERIALS, MALEUM_SHOP, MALEUM_SHOP_CAP, NATIVE_SHOP, nativePrice, GATHER_TYPES, ITEMS,
+} from '../data/items.js';
+import { sysSay, sysLine, sfx } from './stats.js';
+import { NATIVE_SKILLS } from '../data/maleum.js';
+
+const _v = new THREE.Vector3(), _c = new THREE.Color();
+
+// ------------------------------------------------------------------ 파티클 풀 (A5 공용, Points 1개)
+export class SparkPool {
+  constructor(scene, N = 448) {
+    this.N = N;
+    this.pos = new Float32Array(N * 3); this.col = new Float32Array(N * 3);
+    this.alpha = new Float32Array(N); this.size = new Float32Array(N);
+    this.vel = new Float32Array(N * 3); this.life = new Float32Array(N); this.max = new Float32Array(N);
+    this.grav = new Float32Array(N); this.drag = new Float32Array(N); this.s0 = new Float32Array(N);
+    this.cursor = 0; this.alive = 0;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aAlpha', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    const m = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      vertexShader: `attribute vec3 color; attribute float aAlpha; attribute float aSize; varying vec3 vC; varying float vA;
+        void main(){ vC = color; vA = aAlpha; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = aSize * (300.0 / max(0.2, -mv.z)); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `varying vec3 vC; varying float vA;
+        void main(){ vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; if (r > 1.0 || vA <= 0.0) discard;
+        gl_FragColor = vec4(vC, vA * (1.0 - r)); }`,
+    });
+    this.points = new THREE.Points(g, m);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 5;
+    this.points.visible = false;
+    scene.add(this.points);
+  }
+  /** color: THREE.Color. opts: { speed, up, life, size, grav, drag, spread, dx,dy,dz (방향), alpha } */
+  emit(x, y, z, n, color, opts = {}) {
+    const sp = opts.speed ?? 2, up = opts.up ?? 1, life = opts.life ?? 0.6, size = opts.size ?? 0.18, grav = opts.grav ?? -4, drag = opts.drag ?? 1.5;
+    const spread = opts.spread ?? 0.15, dx = opts.dx ?? 0, dy = opts.dy ?? 0, dz = opts.dz ?? 0, a = opts.alpha ?? 0.9;
+    for (let k = 0; k < n; k++) {
+      const i = this.cursor; this.cursor = (this.cursor + 1) % this.N;
+      const i3 = i * 3;
+      this.pos[i3] = x + (Math.random() - 0.5) * spread; this.pos[i3 + 1] = y + (Math.random() - 0.5) * spread; this.pos[i3 + 2] = z + (Math.random() - 0.5) * spread;
+      const th = Math.random() * Math.PI * 2, ph = Math.random();
+      this.vel[i3] = Math.cos(th) * sp * ph + dx; this.vel[i3 + 1] = up * (0.4 + Math.random()) + dy; this.vel[i3 + 2] = Math.sin(th) * sp * ph + dz;
+      this.col[i3] = color.r; this.col[i3 + 1] = color.g; this.col[i3 + 2] = color.b;
+      const l = life * (0.6 + Math.random() * 0.8);
+      this.life[i] = l; this.max[i] = l; this.grav[i] = grav; this.drag[i] = drag;
+      this.s0[i] = size * (0.7 + Math.random() * 0.6); this.alpha[i] = a; this.size[i] = this.s0[i];
+    }
+    this.points.visible = true;
+  }
+  update(dt) {
+    if (!this.points.visible) return;
+    let alive = 0;
+    const N = this.N;
+    for (let i = 0; i < N; i++) {
+      if (this.life[i] <= 0) { if (this.alpha[i] !== 0) this.alpha[i] = 0; continue; }
+      this.life[i] -= dt;
+      const i3 = i * 3, k = Math.exp(-this.drag[i] * dt);
+      this.vel[i3] *= k; this.vel[i3 + 2] *= k; this.vel[i3 + 1] = this.vel[i3 + 1] * k + this.grav[i] * dt;
+      this.pos[i3] += this.vel[i3] * dt; this.pos[i3 + 1] += this.vel[i3 + 1] * dt; this.pos[i3 + 2] += this.vel[i3 + 2] * dt;
+      const t = Math.max(0, this.life[i] / this.max[i]);
+      this.alpha[i] = t * 0.9; this.size[i] = this.s0[i] * (0.5 + 0.5 * t);
+      alive++;
+    }
+    const a = this.points.geometry.attributes;
+    a.position.needsUpdate = true; a.color.needsUpdate = true; a.aAlpha.needsUpdate = true; a.aSize.needsUpdate = true;
+    if (!alive) this.points.visible = false;
+  }
+}
+export const COLORS = {
+  ember: new THREE.Color('#ff7a2a'), emberDim: new THREE.Color('#b8501c'), ash: new THREE.Color('#6b625a'),
+  salt: new THREE.Color('#e9e4d8'), sap: new THREE.Color('#1a1410'), maleum: new THREE.Color('#cfe3ff'),
+  violet: new THREE.Color('#8a5cff'), bone: new THREE.Color('#d9d4cc'), blood: new THREE.Color('#5a1a16'), amber: new THREE.Color('#c98a2e'),
+};
+export const fx = { pool: null, emit(...a) { this.pool?.emit(...a); } };
+
+// ------------------------------------------------------------------ 시스템
+export const itemsSystem = {
+  name: 'items',
+  game: null,
+  _fx: {},
+  _fxDirty: true,
+  _sugarT: 0,
+  _zones: [],
+  _checkT: 0,
+  _hud: { weapon: null, alt: null, flask: 0, flaskMax: 0, shards: 0, oil: 0, quick: [], quickIdx: 0, quickId: null, quickCount: 0, quickName: '' },
+
+  init(game) {
+    this.game = game;
+    fx.pool = new SparkPool(game.scene);
+    const ev = game.events;
+    ev.on('rest', (p) => this.refill(p?.kind || 'lamp'));
+    // 꺾기 처치의 병 조각 10%는 enemies가 items.addFlaskShard(1)로 직접 준다. enemies가 없을 때만 여기서 굴린다.
+    ev.on('combat:execute', () => {
+      if (game.sys.enemies) return;
+      if (Math.random() < 0.10) this.addFlaskShard(1);
+    });
+    ev.on('collect:gather', (p) => this._onGather(p));
+  },
+
+  onNewGame(state) { this._ensure(state); this._fxDirty = true; },
+  onLoad(state) { this._ensure(state); this._fxDirty = true; },
+
+  _ensure(st) {
+    st.gear = st.gear || {};
+    const G = st.gear;
+    if (!Array.isArray(G.weapons) || !G.weapons.length) G.weapons = [{ id: 'pipe', lv: 0 }];
+    G.weapons = G.weapons.filter((w) => w && WEAPONS[w.id]);
+    if (!G.weapons.length) G.weapons = [{ id: 'pipe', lv: 0 }];
+    if (typeof G.main !== 'number' || !G.weapons[G.main]) G.main = 0;
+    if (typeof G.alt !== 'number' || !G.weapons[G.alt] || G.alt === G.main) G.alt = G.weapons.length > 1 ? (G.main === 0 ? 1 : 0) : -1;
+    G.armor = { head: 'fall', body: 'fall', lamp: 'old', ...(G.armor || {}) };
+    G.owned = G.owned || {};
+    G.owned.armor = Array.isArray(G.owned.armor) ? G.owned.armor : ['fall'];
+    if (!G.owned.armor.includes('fall')) G.owned.armor.unshift('fall');
+    G.owned.lamps = Array.isArray(G.owned.lamps) ? G.owned.lamps : ['old'];
+    if (!G.owned.lamps.includes('old')) G.owned.lamps.unshift('old');
+    G.owned.charms = Array.isArray(G.owned.charms) ? G.owned.charms : [];
+    if (!Array.isArray(G.charms)) G.charms = [null, null];
+    while (G.charms.length < 2) G.charms.push(null);
+    if (!Array.isArray(G.quick) || G.quick.length !== 4) G.quick = QUICK_DEFAULT.slice();
+    if (typeof G.quickIdx !== 'number') G.quickIdx = 0;
+    st.items = st.items || {};
+    const I = st.items;
+    const defs = { flask: FLASK_BASE, flaskMax: FLASK_BASE, flaskShards: 0, ampoule: 0, oil: OIL_MAX, oilCan: 0, saltPinch: 0, emberPot: 0, scrap: 0, iceShard: 0, herb: 0, coreStone: 0, essenceLump: 0, essenceLumpBig: 0, echoShard: 0 };
+    for (const k in defs) if (typeof I[k] !== 'number') I[k] = defs[k];
+    if (!Array.isArray(I.keepsakes)) I.keepsakes = [];
+    if (I.food === undefined) I.food = null;
+  },
+
+  // ---------------------------------------------------------------- per frame
+  update(dt, game) {
+    const st = game.state;
+    if (!st?.gear) return;
+    fx.pool?.update(dt);
+    this._updateZones(dt);
+    if (game.mode !== 'play') return;
+    // 입력: X 교체, V 퀵아이템, 1~4 선택
+    const inp = game.input;
+    if (!game.ui.modalOpen && inp.enabled !== false) {
+      if (inp.pressed('swap')) this.swapWeapon();
+      if (inp.pressed('useItem')) this.useQuick();
+      for (let i = 0; i < 4; i++) if (inp.pressed('hotbar' + (i + 1))) this.selectQuick(i);
+    }
+    // 마름제 장비 당도 누적(서기복 +1/분, 마름 부적 1개당 +1/2분)
+    const rate = this._maleumSugarRate();
+    if (rate > 0) {
+      this._sugarT += dt * rate;
+      if (this._sugarT >= 1) { const n = Math.floor(this._sugarT); this._sugarT -= n; game.sys.stats?.addSugar?.(n, 'gear'); }
+    }
+    this._checkT -= dt;
+    if (this._checkT <= 0) {
+      this._checkT = 2;
+      // 화 기준 최소 칸 + 보상 플래그(M12 'charm.slot4' 등)가 주는 칸 중 큰 쪽
+      const fl = st.flags || {};
+      const byFlag = fl['charm.slot4'] ? 4 : fl['charm.slot3'] ? 3 : CHARM_SLOTS_BASE;
+      const want = Math.min(CHARM_SLOTS_MAX, Math.max(charmSlotsForChapter(st.chapter || 1), byFlag));
+      while (st.gear.charms.length < want) { st.gear.charms.push(null); game.events.emit('charm:slot', { n: st.gear.charms.length }); }
+      const food = st.items.food;
+      if (food && food.until && st.playTime > food.until + 3600) { st.items.food = null; this._fxDirty = true; }
+    }
+  },
+
+  _maleumSugarRate() {
+    const G = this.game.state.gear;
+    let r = 0;
+    if (ARMOR[G.armor.head]?.sugarPerMin || ARMOR[G.armor.body]?.sugarPerMin) r += 1 / 60;
+    for (const id of G.charms) if (id && CHARMS[id]?.origin === 'maleum') r += 1 / MALEUM_CHARM_SUGAR_SEC;
+    return r;
+  },
+
+  // ---------------------------------------------------------------- 무기
+  currentEntry() { const G = this.game?.state?.gear; return G?.weapons?.[G.main] || { id: 'pipe', lv: 0 }; },
+  currentWeaponId() { return this.currentEntry().id; },
+  altEntry() { const G = this.game?.state?.gear; return G && G.alt >= 0 ? G.weapons[G.alt] || null : null; },
+  weaponName(entry) {
+    const e = entry || this.currentEntry(), W = WEAPONS[e.id];
+    return `${e.settled ? '정산된 ' : ''}${W?.name || e.id}${e.lv ? ` +${e.lv}` : ''}`;
+  },
+  /** 현재(또는 지정) 무기의 공격력 AP. GDD 8.8 + 정산 ×1.25 + 요구 미달 ×0.6 + 장대작살 하솔 숙련 +8% + 강제 숙성 ×1.3 */
+  weaponAP(entry) {
+    const e = entry || this.currentEntry(), W = WEAPONS[e.id];
+    const d = this.game?.sys?.stats?.derived;
+    let ap = weaponAPCalc(W, e.lv || 0, d?.str ?? 10, d?.dex ?? 10, !!e.settled);
+    if (e.id === 'harpoon') ap *= 1.08;
+    if (W?.light?.[0]?.thrust && d?.thrustMul) ap *= d.thrustMul;
+    ap *= this.game?.sys?.maleumSkills?.apMul?.() ?? 1;
+    return ap;
+  },
+  reqMet(entry) { const e = entry || this.currentEntry(); const d = this.game?.sys?.stats?.derived; return reqMetCalc(WEAPONS[e.id], d?.str ?? 10, d?.dex ?? 10); },
+
+  /** X: 주무기와 보조 무기를 바꾼다(공격·구르기 중에는 불가). */
+  swapWeapon() {
+    const g = this.game, G = g.state.gear, p = g.player;
+    if (G.weapons.length < 2) return false;
+    if (p && !['idle', 'move', 'guard', 'air', 'glide', 'swim'].includes(p.state)) return false;
+    if (G.alt < 0 || !G.weapons[G.alt] || G.alt === G.main) G.alt = (G.main + 1) % G.weapons.length;
+    const from = G.weapons[G.main].id;
+    const t = G.main; G.main = G.alt; G.alt = t;
+    if (p) { p.combo = 0; p.comboT = 0; }
+    sfx(g, 'swap');
+    g.events.emit('weapon:swap', { id: G.weapons[G.main].id, from });
+    return true;
+  },
+  /** 보조 슬롯에 둘 무기를 지정(장비 화면용). */
+  setAlt(idx) { const G = this.game.state.gear; if (!G.weapons[idx] || idx === G.main) return false; G.alt = idx; this.game.events.emit('weapon:swap', { id: G.weapons[G.main].id, alt: G.weapons[idx].id }); return true; },
+  setMain(idx) { const G = this.game.state.gear; if (!G.weapons[idx]) return false; if (idx === G.alt) G.alt = G.main; G.main = idx; this.game.events.emit('weapon:swap', { id: G.weapons[idx].id }); return true; },
+  giveWeapon(id, opts = {}) {
+    const g = this.game, G = g.state.gear;
+    if (!WEAPONS[id]) return -1;
+    if (!opts.duplicate && G.weapons.some((w) => w.id === id && !!w.settled === !!opts.settled)) return G.weapons.findIndex((w) => w.id === id);
+    G.weapons.push({ id, lv: opts.lv || 0, ...(opts.settled ? { settled: true } : {}) });
+    const idx = G.weapons.length - 1;
+    if (G.alt < 0) G.alt = idx;
+    if (!opts.silent) sysLine(g, [`[안내] 장비 등록: ${this.weaponName(G.weapons[idx])}.`, `[통지] 장비 ${WEAPONS[id].name}.`, `[수확] ${WEAPONS[id].name}. 들어라.`]);
+    g.events.emit('weapon:get', { id, idx });
+    return idx;
+  },
+  weapons() { const G = this.game.state.gear; return G.weapons.map((w, i) => ({ ...w, idx: i, name: this.weaponName(w), ap: Math.round(this.weaponAP(w)), main: i === G.main, alt: i === G.alt, weight: WEAPONS[w.id]?.weight || 0, reqMet: this.reqMet(w), data: WEAPONS[w.id] })); },
+
+  /** 대장간 강화 정보: { lv, next, cost, can, reason } */
+  upgradeInfo(idx) {
+    const g = this.game, st = g.state, e = st.gear.weapons[idx];
+    if (!e) return { can: false, reason: 'none' };
+    if ((e.lv || 0) >= UPGRADE_MAX) return { lv: e.lv, can: false, reason: 'max' };
+    const c = UPGRADE_COSTS[e.lv || 0];
+    let reason = null;
+    if (c.trust && (st.trust?.soeul || 0) < c.trust && !(c.flagAlt && g.flag(c.flagAlt))) reason = 'trust';
+    for (const k in c.mats) if ((st.items[k] || 0) < c.mats[k]) reason = reason || 'mats';
+    if (c.salt && st.salt < c.salt) reason = reason || 'salt';
+    if (st.essence < c.essence) reason = reason || 'essence';
+    return { lv: e.lv || 0, next: (e.lv || 0) + 1, cost: c, can: !reason, reason, apNow: this.weaponAP(e), apNext: this.weaponAP({ ...e, lv: (e.lv || 0) + 1 }) };
+  },
+  /** 쇠말의 강화 +1~+5 */
+  upgrade(idx) {
+    const g = this.game, st = g.state;
+    if (idx == null) idx = st.gear.main;
+    const info = this.upgradeInfo(idx);
+    if (!info.can) return { ok: false, reason: info.reason };
+    const c = info.cost, S = g.sys.stats;
+    if (!S?.spendEssence?.(c.essence)) return { ok: false, reason: 'essence' };
+    if (c.salt && !S.spendSalt(c.salt)) { S.addEssence(c.essence, 'refund'); return { ok: false, reason: 'salt' }; }
+    for (const k in c.mats) st.items[k] -= c.mats[k];
+    const e = st.gear.weapons[idx];
+    e.lv = (e.lv || 0) + 1;
+    sfx(g, 'hitMetal');
+    g.events.emit('weapon:upgrade', { idx, id: e.id, lv: e.lv });
+    return { ok: true, lv: e.lv };
+  },
+
+  // ---------------------------------------------------------------- 방어구
+  equipArmor(slot, id) {
+    const g = this.game, G = g.state.gear;
+    if (slot === 'lamp') {
+      if (!LAMPS[id] || !G.owned.lamps.includes(id)) return false;
+      if (LAMPS[id].chapter && (g.state.chapter || 1) < LAMPS[id].chapter) return false;
+    } else if (slot === 'head' || slot === 'body') {
+      if (!ARMOR[id] || !G.owned.armor.includes(id)) return false;
+    } else return false;
+    G.armor[slot] = id;
+    this._fxDirty = true;
+    g.events.emit('gear:armor', { slot, id });
+    return true;
+  },
+  giveArmor(id, equip = false) {
+    const G = this.game.state.gear;
+    if (!ARMOR[id]) return false;
+    if (!G.owned.armor.includes(id)) G.owned.armor.push(id);
+    this.game.events.emit('gear:get', { kind: 'armor', id });
+    if (equip) { this.equipArmor('head', id); this.equipArmor('body', id); }
+    return true;
+  },
+  giveLamp(id, equip = false) {
+    const G = this.game.state.gear;
+    if (!LAMPS[id]) return false;
+    if (!G.owned.lamps.includes(id)) G.owned.lamps.push(id);
+    this.game.events.emit('gear:get', { kind: 'lamp', id });
+    if (equip) this.equipArmor('lamp', id);
+    return true;
+  },
+  armor() { const G = this.game.state.gear; return { head: G.armor.head, body: G.armor.body, lamp: G.armor.lamp, owned: G.owned.armor.slice(), lamps: G.owned.lamps.slice() }; },
+  /** 방어구 합 + 부적 방어(지구 보정은 stats.derived.defense에서 더한다) */
+  defense() {
+    const G = this.game?.state?.gear;
+    if (!G) return 8;
+    return (ARMOR[G.armor.head]?.head || 0) + (ARMOR[G.armor.body]?.body || 0) + (this.fxSum().defense || 0);
+  },
+  /** 장비 무게: 주무기 + 보조 무기 + 머리 + 몸 */
+  gearWeight() {
+    const G = this.game?.state?.gear;
+    if (!G) return 9;
+    let w = WEAPONS[G.weapons[G.main]?.id]?.weight || 0;
+    if (G.alt >= 0 && G.weapons[G.alt]) w += WEAPONS[G.weapons[G.alt].id]?.weight || 0;
+    w += armorPieceWeight(G.armor.head, 'head') + armorPieceWeight(G.armor.body, 'body');
+    return w;
+  },
+
+  // ---------------------------------------------------------------- 부적
+  charms() {
+    const G = this.game.state.gear;
+    return { slots: G.charms.slice(), owned: G.owned.charms.slice(), max: CHARM_SLOTS_MAX, list: G.owned.charms.map((id) => ({ ...CHARMS[id], equipped: G.charms.includes(id) })) };
+  },
+  giveCharm(id) {
+    const G = this.game.state.gear;
+    if (!CHARMS[id]) return false;
+    if (!G.owned.charms.includes(id)) G.owned.charms.push(id);
+    this.game.events.emit('gear:get', { kind: 'charm', id });
+    return true;
+  },
+  equipCharm(slot, id) {
+    const G = this.game.state.gear;
+    if (slot < 0 || slot >= G.charms.length) return false;
+    if (id != null && (!CHARMS[id] || !G.owned.charms.includes(id))) return false;
+    const other = G.charms.indexOf(id);
+    if (id != null && other >= 0) G.charms[other] = null;
+    G.charms[slot] = id ?? null;
+    this._fxDirty = true;
+    this.game.events.emit('charm:equip', { slot, id: id ?? null });
+    return true;
+  },
+  unequipCharm(slot) { return this.equipCharm(slot, null); },
+  addCharmSlot() {
+    const G = this.game.state.gear;
+    if (G.charms.length >= CHARM_SLOTS_MAX) return false;
+    G.charms.push(null);
+    this.game.events.emit('charm:slot', { n: G.charms.length });
+    return true;
+  },
+
+  /** 장비 효과 합(부적·방어구·등불·음식). 결과 객체는 재사용한다. */
+  fxSum() {
+    if (!this._fxDirty) return this._fx;
+    const out = this._fx;
+    for (const k in out) out[k] = 0;
+    const st = this.game?.state, G = st?.gear;
+    if (!G) return out;
+    for (const id of G.charms) { const f = id && CHARMS[id]?.fx; if (f) for (const k in f) out[k] = (out[k] || 0) + f[k]; }
+    const head = ARMOR[G.armor.head], body = ARMOR[G.armor.body];
+    if (head?.oilMul || body?.oilMul) out.oilMul = (out.oilMul || 0) + (body?.oilMul || head?.oilMul || 0);
+    const lamp = LAMPS[G.armor.lamp];
+    if (lamp?.radiusAdd) out.lanternRadiusAdd = (out.lanternRadiusAdd || 0) + lamp.radiusAdd;
+    if (lamp?.shadowDmg) out.shadowDmg = (out.shadowDmg || 0) + lamp.shadowDmg;
+    const food = st.items?.food;
+    if (food?.buff) for (const k in food.buff) out[k] = (out[k] || 0) + food.buff[k];
+    this._fxDirty = false;
+    return out;
+  },
+  charmFx(key) { return this.fxSum()[key] || 0; },
+
+  // ---------------------------------------------------------------- 소모품
+  count(id) { const st = this.game.state; return id === 'salt' ? st.salt : id === 'essence' ? st.essence : (st.items[id] || 0); },
+  addItem(id, n = 1, opts = {}) {
+    const g = this.game, st = g.state;
+    if (id === 'salt') { g.sys.stats?.addSalt?.(n, opts.src || 'item'); return true; }
+    if (id === 'essence') { g.sys.stats?.addEssence?.(n, opts.src || 'item'); return true; }
+    if (id === 'flaskShard') { this.addFlaskShard(n); return true; }
+    const max = CONSUMABLES[id]?.max ?? 9999;
+    const before = st.items[id] || 0;
+    st.items[id] = Math.max(0, Math.min(max, before + n));
+    g.events.emit('item', { id, n: st.items[id] - before, total: st.items[id] });
+    return st.items[id] - before > 0 || n <= 0;
+  },
+  takeItem(id, n = 1) {
+    const st = this.game.state;
+    if ((st.items[id] || 0) < n) return false;
+    st.items[id] -= n;
+    this.game.events.emit('item', { id, n: -n, total: st.items[id] });
+    return true;
+  },
+  /** takeItem 별칭(enemies 시체 소각: take('emberPot', 1)). 소금·진액은 stats로 보낸다. */
+  take(id, n = 1) {
+    const S = this.game.sys.stats;
+    if (id === 'salt') return S?.spendSalt ? S.spendSalt(n) : false;
+    if (id === 'essence') return S?.spendEssence ? S.spendEssence(n) : false;
+    return this.takeItem(id, n);
+  },
+  /** addItem 별칭 */
+  give(id, n = 1, opts) { return this.addItem(id, n, opts); },
+  /** 채집 → 자원 지급(collect.js가 credited:true를 붙여 직접 지급했다면 건너뛴다) */
+  _onGather(p) {
+    if (!p || p.credited) return;
+    const T = GATHER_TYPES.find((t) => t.item === p.item) || null;
+    const give = T?.give || ITEMS[p.item]?.give || (MATERIALS[p.item] || p.item === 'salt' ? p.item : null);
+    if (!give) return;
+    this.addItem(give, p.n || 1, { src: 'gather' });
+  },
+
+  /** Walker가 C로 부른다. 병이 있으면 1개 소모하고 true. */
+  consumeFlask() {
+    const I = this.game.state.items;
+    if (I.flask <= 0) return false;
+    I.flask--;
+    this.game.events.emit('item:flask', { left: I.flask, max: I.flaskMax });
+    return true;
+  },
+  /** 불씨터 휴식: 병 충전(이빨문 저주면 화덕에서 1개 덜), 등불 기름 가득, 음식 버프 소모 */
+  refill(kind = 'lamp') {
+    const g = this.game, I = g.state.items;
+    const minus = kind === 'hearth' ? (g.sys.stats?.derived?.hearthFlaskMinus || 0) : 0;
+    I.flask = Math.max(0, I.flaskMax - minus);
+    I.oil = OIL_MAX;
+    if (I.food && g.state.playTime - (I.food.at || 0) > 20) { I.food = null; this._fxDirty = true; }
+    const d = g.sys.stats?.derived;
+    if (d?.restHealAdd && g.player && g.player.state !== 'dead') g.player.heal(g.player.hpMax * d.restHealAdd);
+    g.events.emit('items:refill', { kind, flask: I.flask, oil: I.oil });
+  },
+  addFlaskShard(n = 1) {
+    const g = this.game, I = g.state.items;
+    I.flaskShards += n;
+    let grew = false;
+    while (I.flaskShards >= FLASK_SHARDS_PER && I.flaskMax < FLASK_MAX) { I.flaskShards -= FLASK_SHARDS_PER; I.flaskMax++; I.flask++; grew = true; }
+    if (I.flaskMax >= FLASK_MAX) I.flaskShards = Math.min(I.flaskShards, 0);
+    if (grew) sysLine(g, [`[안내] 소금물 병 ${I.flaskMax}개.`, `[통지] 병 ${I.flaskMax}.`, `[수확] 병 ${I.flaskMax}. 더 마셔라.`]);
+    else if (n > 0 && I.flaskMax < FLASK_MAX) sysLine(g, ['[안내] 소금물 병 조각 획득.', '[통지] 병 조각 +1.', '[수확] 조각이다. 주워라.']);
+    g.events.emit('item:flask', { left: I.flask, max: I.flaskMax, shards: I.flaskShards });
+  },
+  /** 원주민 음식(이빨문 금기 판정은 contracts가 'eat' 이벤트로 본다) */
+  eat(foodId, opts = {}) {
+    const g = this.game, F = FOODS[foodId] || { id: foodId, name: foodId, native: !!opts.native, buff: {} };
+    g.state.items.food = { id: F.id, buff: { ...F.buff }, at: g.state.playTime, until: g.state.playTime };
+    this._fxDirty = true;
+    g.events.emit('eat', { id: F.id, native: F.native !== false && (opts.native ?? F.native), communal: !!opts.communal });
+    return true;
+  },
+
+  // ---------------------------------------------------------------- 퀵아이템
+  selectQuick(i) {
+    const G = this.game.state.gear;
+    if (i < 0 || i > 3) return;
+    G.quickIdx = i;
+    this.game.events.emit('quick:select', { idx: i, id: G.quick[i] });
+  },
+  setQuick(i, id) { const G = this.game.state.gear; if (i < 0 || i > 3 || !CONSUMABLES[id]?.quick) return false; G.quick[i] = id; this.game.events.emit('quick:select', { idx: G.quickIdx, id: G.quick[G.quickIdx] }); return true; },
+  useQuick() { const G = this.game.state.gear; return this.useItem(G.quick[G.quickIdx]); },
+
+  useItem(id) {
+    const g = this.game, st = g.state, p = g.player, I = st.items;
+    if (!id || !p || p.state === 'dead' || p.state === 'locked') return false;
+    if ((I[id] || 0) <= 0) { sysLine(g, ['[안내] 소지 수량 없음.', '[통지] 수량 0.', '[수확] 없다.']); return false; }
+    const C = CONSUMABLES[id];
+    switch (id) {
+      case 'ampoule': {
+        if (p.hp >= p.hpMax) return false;
+        p.heal(p.hpMax * C.heal);
+        g.sys.stats?.addSugar?.(C.sugar, 'ampoule');
+        fx.emit(p.pos.x, p.pos.y + 1.2, p.pos.z, 14, COLORS.maleum, { speed: 1.2, up: 1.5, life: 0.6, size: 0.12, grav: 1 });
+        break;
+      }
+      case 'oilCan':
+        if (I.oil >= OIL_MAX) return false;
+        I.oil = Math.min(OIL_MAX, I.oil + C.oil);
+        g.events.emit('lantern:oil', { v: I.oil });
+        break;
+      case 'saltPinch':
+        if (!this._knowsSalt()) { g.ui?.subtitle?.('소금을 어떻게 뿌리는지 아직 모른다.', 2.4); return false; }
+        this._throwSalt();
+        break;
+      case 'emberPot':
+        this._throwPot();
+        break;
+      case 'echoShard':
+        if (!g.sys.stats?.regainMemory?.()) return false;
+        break;
+      case 'essenceLump': case 'essenceLumpBig':
+        g.sys.stats?.addEssence?.(C.essence, 'lump');
+        break;
+      default: return false;
+    }
+    I[id]--;
+    g.events.emit('item:use', { id, left: I[id] });
+    return true;
+  },
+  // 기술 화면(NATIVE_SKILLS.saltThrow.flag = 'yeommak.saltScatter')과 같은 출처를 본다.
+  _knowsSalt() {
+    const g = this.game, st = g.state, fl = st.flags || {};
+    const id = NATIVE_SKILLS.saltThrow?.flag || 'yeommak.saltScatter';
+    let t = false;
+    try { t = !!g.sys?.trust?.has?.(id); } catch (_) { /* trust 미기동 */ }
+    const n = st.skills?.native || [];
+    return t || !!fl['trust.' + id] || n.includes('saltThrow') || n.includes('salt') || !!fl['skill.saltThrow'];
+  },
+
+  _throwSalt() {
+    const g = this.game, p = g.player, E = g.sys.enemies, C = CONSUMABLES.saltPinch;
+    const fxX = Math.sin(p.yaw), fzZ = Math.cos(p.yaw);
+    fx.emit(p.pos.x + fxX * 0.8, p.pos.y + 1.2, p.pos.z + fzZ * 0.8, 26, COLORS.salt, { speed: 1.6, up: 0.6, life: 0.7, size: 0.07, grav: -6, dx: fxX * 4, dz: fzZ * 4 });
+    sfx(g, 'pickup', { pitch: 0.6 });
+    _v.set(p.pos.x + fxX * 2, p.pos.y, p.pos.z + fzZ * 2);
+    // enemies.saltBurst(pos, r): 씨앗벌레 소멸 + 쭉정이 2초 경직(GDD 11.4)을 enemies가 직접 처리한다.
+    if (typeof E?.saltBurst === 'function') {
+      E.saltBurst(_v, C.radius);
+      g.events.emit('item:salt', { pos: _v.clone(), radius: C.radius });
+      return;
+    }
+    const list = E?.nearby?.(_v, C.radius) || [];
+    for (const e of list) {
+      if (!e || e.alive === false) continue;
+      const kind = String(e.kind || '');
+      if (kind.includes('seed') || kind === 'worm') E.applyHit?.(e, { dmg: (e.hp || 15) + 1, poiseDmg: 0, kind: 'salt', dir: new THREE.Vector3(fxX, 0, fzZ), source: 'item' });
+      else if (kind.includes('husk') || kind === 'jjukjeongi' || kind === 'chaff') {
+        if (E.stun) E.stun(e, 2); else if (e.stun) e.stun(2); else E.applyHit?.(e, { dmg: 1, poiseDmg: 0, kind: 'salt', stun: 2, dir: new THREE.Vector3(fxX, 0, fzZ), source: 'item' });
+      }
+    }
+    g.events.emit('item:salt', { pos: _v.clone(), radius: C.radius });
+  },
+
+  _throwPot() {
+    const g = this.game, p = g.player, C = CONSUMABLES.emberPot;
+    const t = p.lockTarget && p.lockTarget.alive !== false ? p.lockTarget.pos : null;
+    let x, z;
+    if (t && t.distanceTo(p.pos) < 14) { x = t.x; z = t.z; }
+    else { x = p.pos.x + Math.sin(p.yaw) * 6; z = p.pos.z + Math.cos(p.yaw) * 6; }
+    const y = g.physics?.groundAt ? g.physics.groundAt(x, z, p.pos.y + 4).y : p.pos.y;
+    // 포물선 궤적 잔불
+    for (let k = 1; k <= 6; k++) {
+      const s = k / 7, hx = p.pos.x + (x - p.pos.x) * s, hz = p.pos.z + (z - p.pos.z) * s, hy = p.pos.y + 1.4 + (y - p.pos.y - 1.4) * s + Math.sin(s * Math.PI) * 1.6;
+      fx.emit(hx, hy, hz, 2, COLORS.emberDim, { speed: 0.2, up: 0.2, life: 0.35, size: 0.12, grav: -1 });
+    }
+    if (this._zones.length >= 3) this._zones.shift();
+    this._zones.push({ x, y, z, t: C.dur, tick: 0.3, delay: 0.3, r: C.radius, dps: C.dps });
+    sfx(g, 'fireCrackle');
+    g.events.emit('item:ember', { pos: new THREE.Vector3(x, y, z), radius: C.radius, dur: C.dur });
+  },
+
+  _updateZones(dt) {
+    const Z = this._zones;
+    if (!Z.length) return;
+    const g = this.game, E = g.sys.enemies;
+    for (let i = Z.length - 1; i >= 0; i--) {
+      const z = Z[i];
+      if (z.delay > 0) { z.delay -= dt; if (z.delay <= 0) { fx.emit(z.x, z.y + 0.3, z.z, 30, COLORS.ember, { speed: 4, up: 2, life: 0.5, size: 0.2, grav: -3 }); g.rig?.shake?.(0.06, 0.12); } continue; }
+      z.t -= dt;
+      if (z.t <= 0) { Z.splice(i, 1); continue; }
+      // 불길
+      const n = Math.random() < dt * 40 ? 2 : 0;
+      for (let k = 0; k < n; k++) {
+        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * z.r;
+        fx.emit(z.x + Math.cos(a) * r, z.y + 0.1, z.z + Math.sin(a) * r, 1, Math.random() < 0.7 ? COLORS.ember : COLORS.ash, { speed: 0.3, up: 1.6, life: 0.7, size: 0.26, grav: 1.2, drag: 2 });
+      }
+      z.tick -= dt;
+      if (z.tick <= 0) {
+        z.tick = 0.5;
+        _v.set(z.x, z.y, z.z);
+        const list = E?.nearby?.(_v, z.r) || [];
+        for (const e of list) if (e && e.alive !== false) E.applyHit?.(e, { dmg: z.dps * 0.5, poiseDmg: 0, kind: 'fire', dir: new THREE.Vector3(0, 0, 0), source: 'emberPot', dot: true, bossReduced: false });
+        if (E?.burnNear) E.burnNear(_v, z.r); else E?.burnCorpsesNear?.(_v, z.r);
+        const p = g.player;
+        if (p && p.state !== 'dead' && p.pos.distanceTo(_v) < z.r * 0.8 && p.iframe <= 0) p.applyDamage?.(2, { kind: 'fire', self: true });
+      }
+    }
+  },
+
+  // ---------------------------------------------------------------- 상점
+  /** 상점 목록. kind 'maleum' | 'native'. village: 원주민 상점의 마을 id(가격 보정·재고). 항목: {key, name, desc, price:{hp|salt}, can, reason, owned} */
+  shopList(kind, village) {
+    const g = this.game, st = g.state, S = g.sys.stats;
+    if (kind === 'maleum') {
+      const cap = Math.floor((S?.grossHpMax?.() ?? 100) * MALEUM_SHOP_CAP);
+      const used = st.hp.shopPenalty || 0;
+      return MALEUM_SHOP.map((e) => {
+        const name = e.kind === 'settled' ? '정산된 무기' : e.kind === 'armor' ? ARMOR[e.id].name : e.kind === 'charm' ? CHARMS[e.id].name : CONSUMABLES[e.id].name;
+        const desc = (e.kind === 'settled' ? 'AP +25%.' : e.kind === 'armor' ? `방어 ${ARMOR[e.id].head}/${ARMOR[e.id].body}. 착용 중 당도 +1/분.` : e.kind === 'charm' ? `${CHARMS[e.id].text}. 착용 중 당도 +1/2분.` : CONSUMABLES[e.id].desc.replace(/ ?반품 불가\.?/, '')) + ' 반품 불가.';
+        let reason = null;
+        if (used + e.hp > cap) reason = 'broke';
+        if (e.kind === 'armor' && st.gear.owned.armor.includes(e.id)) reason = 'owned';
+        if (e.kind === 'charm' && st.gear.owned.charms.includes(e.id)) reason = 'owned';
+        if (e.kind === 'consumable' && e.id === 'ampoule' && (st.items.ampoule || 0) >= CONSUMABLES.ampoule.max) reason = 'full';
+        if (e.kind === 'consumable' && e.id === 'flaskShard' && st.items.flaskMax >= FLASK_MAX) reason = 'full';
+        if (e.kind === 'settled' && !st.gear.weapons.some((w) => !w.settled)) reason = 'owned';
+        return { key: e.key, kind: e.kind, id: e.id, name, desc, price: { hp: e.hp }, can: !reason, reason };
+      });
+    }
+    const sugar = st.sugar || 0;
+    return NATIVE_SHOP.filter((e) => !village || !e.village || e.village === village).map((e) => {
+      const trust = st.trust?.[e.village || village] || 0;
+      const price = nativePrice(e.salt, sugar, trust);
+      const name = e.kind === 'armor' ? ARMOR[e.id].name : e.kind === 'lamp' ? LAMPS[e.id].name : e.kind === 'charm' ? CHARMS[e.id].name : CONSUMABLES[e.id].name;
+      const desc = e.kind === 'armor' ? ARMOR[e.id].desc : e.kind === 'lamp' ? LAMPS[e.id].desc : e.kind === 'charm' ? CHARMS[e.id].text : CONSUMABLES[e.id].desc;
+      let reason = null;
+      if (st.salt < price) reason = 'salt';
+      if (e.kind === 'armor' && st.gear.owned.armor.includes(e.id)) reason = 'owned';
+      if (e.kind === 'lamp' && st.gear.owned.lamps.includes(e.id)) reason = 'owned';
+      if (e.kind === 'charm' && st.gear.owned.charms.includes(e.id)) reason = 'owned';
+      if (e.kind === 'consumable' && (st.items[e.id] || 0) >= (CONSUMABLES[e.id].max ?? 99)) reason = 'full';
+      return { key: e.key, kind: e.kind, id: e.id, name, desc, price: { salt: price }, can: !reason, reason };
+    });
+  },
+  /** 구매. opts.weaponIdx: '정산된 무기'로 바꿀 무기(기본은 주무기). 반환 {ok, reason} */
+  buy(kind, key, opts = {}) {
+    const g = this.game, st = g.state, S = g.sys.stats;
+    const entry = this.shopList(kind, opts.village).find((e) => e.key === key);
+    if (!entry) return { ok: false, reason: 'none' };
+    if (kind === 'maleum') {
+      if (entry.reason === 'broke') { sysLine(g, ['[안내] 결제 수단 부족.', '[통지] 결제 불가.', '[수확] 더 내놓을 살이 없군.']); g.events.emit('shop:closed', { shop: 'maleum' }); return { ok: false, reason: 'broke' }; }
+      if (!entry.can) return { ok: false, reason: entry.reason };
+      let wIdx = -1;
+      if (entry.kind === 'settled') {
+        wIdx = opts.weaponIdx ?? st.gear.main;
+        if (!st.gear.weapons[wIdx] || st.gear.weapons[wIdx].settled) wIdx = st.gear.weapons.findIndex((w) => !w.settled);
+        if (wIdx < 0) return { ok: false, reason: 'owned' };
+      }
+      S?.penalizeMaxHp?.(entry.price.hp, 'shop');
+      if (entry.kind === 'settled') st.gear.weapons[wIdx].settled = true;
+      else if (entry.kind === 'armor') this.giveArmor(entry.id);
+      else if (entry.kind === 'charm') this.giveCharm(entry.id);
+      else this.addItem(entry.id, 1);
+      sysSay(g, 'shop.noreturn');
+      g.events.emit('shop:buy', { shop: 'maleum', key, id: entry.id, price: entry.price });
+      return { ok: true };
+    }
+    if (!entry.can) return { ok: false, reason: entry.reason };
+    if (!S?.spendSalt?.(entry.price.salt)) return { ok: false, reason: 'salt' };
+    if (entry.kind === 'armor') this.giveArmor(entry.id);
+    else if (entry.kind === 'lamp') this.giveLamp(entry.id);
+    else if (entry.kind === 'charm') this.giveCharm(entry.id);
+    else this.addItem(entry.id, 1);
+    g.events.emit('shop:buy', { shop: 'native', key, id: entry.id, price: entry.price, village: opts.village || null });
+    return { ok: true };
+  },
+
+  // ---------------------------------------------------------------- HUD
+  /** HUD(A6)가 매 프레임 읽는다. 같은 객체를 재사용. */
+  hudData() {
+    const st = this.game.state, H = this._hud, G = st.gear, I = st.items;
+    const e = this.currentEntry(), a = this.altEntry();
+    H.weapon = e; H.weaponName = this.weaponName(e); H.alt = a; H.altName = a ? this.weaponName(a) : '';
+    H.flask = I.flask; H.flaskMax = I.flaskMax; H.shards = I.flaskShards; H.oil = I.oil; H.oilMax = OIL_MAX;
+    H.quick = G.quick; H.quickIdx = G.quickIdx; H.quickId = G.quick[G.quickIdx];
+    H.quickName = CONSUMABLES[H.quickId]?.name || ''; H.quickCount = I[H.quickId] || 0;
+    return H;
+  },
+  weaponOrder() { return WEAPON_ORDER; },
+};
