@@ -40,7 +40,7 @@ export const maleumSkillsSystem = {
     ensureStyle();
     this._buildFx(game);
     const ev = game.events;
-    ev.on('enemy:windup', (p) => this._onWindup(p));
+    ev.on('enemy:windup', (p) => { if (!p?.feint) this._onWindup(p); });
     // 선별의 눈 ×1.4: combat:modify(ctx.mul)로 곱한다. combat:modify가 한 번도 오지 않는 빌드에서만 combat:hit 뒤 추가 피해로 대신한다.
     ev.on('combat:modify', (ctx) => this._onModify(ctx));
     ev.on('combat:hit', (p) => this._onHit(p));

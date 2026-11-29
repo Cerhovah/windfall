@@ -87,7 +87,7 @@ export const musicSystem = {
     ev.on('combat:hit', hit);
     ev.on('combat:parry', hit);
     ev.on('enemy:aggro', hit);
-    ev.on('enemy:windup', hit);
+    ev.on('enemy:windup', (d) => { if (!d?.feint) hit(d); });
     ev.on('player:hurt', hit);
     ev.on('boss:start', () => { this._bossPhase = 1; });
     ev.on('boss:phase', (e) => { if (e && Number.isFinite(e.phase)) this._bossPhase = Math.max(1, e.phase | 0); });
