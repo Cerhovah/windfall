@@ -89,10 +89,12 @@ export const rankingSystem = {
   table() { return computeTable(this._ctx()); },
   playerRank() { const row = this.table().find((x) => x.self); return row && typeof row.rank === 'number' ? row.rank : (row?.harvested ? null : 4); },
   count() { return this.table().filter((x) => !x.ghost && !x.harvested).length; },
-  revealed() { const st = this.game.state; return !!(st.flags['rank.revealed'] || (st.chapter || 1) >= 5); },
+  // 자유 탐험에는 작황표가 없다(공개되지 않고, 순위 알림도 나오지 않는다)
+  revealed() { const st = this.game.state; if (st.mode === 'open') return false; return !!(st.flags['rank.revealed'] || (st.chapter || 1) >= 5); },
   /** 4화 'rankReveal' 컷신이 부른다. */
   reveal() {
     const st = this.game.state;
+    if (st.mode === 'open') return null;
     if (!st.flags['rank.revealed']) this.game.setFlag('rank.revealed', true);
     const r = this.playerRank();
     this._rank().lastRank = r;

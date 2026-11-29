@@ -9,6 +9,7 @@
 // New: handSocket (weapon attach, +Y = weapon direction), lanternSocket (belt hook, carries the lantern mesh), offHandSocket,
 //      setLantern(on) (glass glow; also follows player.lantern each frame).
 import * as THREE from 'three';
+import { patchCharacter } from '../world/restore.js';
 
 // Muted cloth swatches (index-compatible with the old scarf palette used by charSetup/screens).
 export const SCARF_COLORS = ['#5b4a42', '#6b5a44', '#6e6a4e', '#4d5a46', '#465a5e', '#3f4a5c', '#4e4658', '#5e4650', '#8a857a', '#2e2b30', '#3e5552', '#6a5f4a'];
@@ -61,13 +62,14 @@ export function mergeParts(parts) {
 
 // ------------------------------------------------------------------ palette roles
 const ROLE = { jacket: 0, jacketDark: 1, pants: 2, skin: 3, hair: 4, boots: 5, belt: 6, metal: 7, strap: 8, card: 9 };
-const DEFAULT_PALETTE = ['#4a4c44', '#33352f', '#2e2f2c', '#a8917e', '#1d1b1a', '#26221f', '#3a2f26', '#5d5d58', '#4a5260', '#b8b3a6'];
+// 밝기를 올린 기본 옷: 청록 회색 작업복 + 주황 목깃·소매 끝(strap이 강조색). 어느 지역 땅과도 색이 갈린다.
+const DEFAULT_PALETTE = ['#5b808b', '#43626c', '#585866', '#d0ad90', '#3a302b', '#4c3f34', '#80603e', '#aeaea6', '#e08a3c', '#ece6d6'];
 
 function mutedColor(hex, maxSat = 0.3) {
   const c = new THREE.Color(hex);
   const hsl = { h: 0, s: 0, l: 0 };
   c.getHSL(hsl);
-  c.setHSL(hsl.h, Math.min(maxSat, hsl.s), Math.min(0.42, Math.max(0.12, hsl.l * 0.8)));
+  c.setHSL(hsl.h, Math.min(maxSat, hsl.s), Math.min(0.56, Math.max(0.3, hsl.l)));
   return c;
 }
 
@@ -202,7 +204,7 @@ function patchBodyMaterial(mat, uSheen, uDark) {
       .replace('#include <dithering_fragment>', '\tfloat wfFr = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.5);\n\tgl_FragColor.rgb += uSheenCol * wfFr * uSheen;\n#include <dithering_fragment>');
   };
   mat.customProgramCacheKey = () => 'wf-avatar-body';
-  return mat;
+  return patchCharacter(mat, { rim: 1.25, key: 'av' }); // 인물 보조광·테두리(world/restore.js)
 }
 
 // ------------------------------------------------------------------ scar atlas (8 kinds, 32x32 cells)
@@ -346,7 +348,7 @@ export class Avatar {
     // chest: upper torso, collar, lanyard with ID card (the one modern detail), zipper line
     this._mesh(chest, [
       part(cyl(0.2, 0.172, 0.27), R.jacket, [0, 0.13, 0], null, [1, 1, 0.68]),
-      part(cyl(0.085, 0.12, 0.07), R.jacketDark, [0, 0.27, -0.005], null, [1, 1, 0.9]),
+      part(cyl(0.085, 0.12, 0.07), R.strap, [0, 0.27, -0.005], null, [1, 1, 0.9]),
       part(box(0.012, 0.012, 0.25), R.jacketDark, [0, 0.12, 0.13], [Math.PI / 2, 0, 0], [1, 1, 1]),
       part(box(0.01, 0.2, 0.008), R.strap, [0.045, 0.17, 0.128], [0, 0, -0.32]),
       part(box(0.01, 0.2, 0.008), R.strap, [-0.045, 0.17, 0.128], [0, 0, 0.32]),
@@ -367,7 +369,7 @@ export class Avatar {
     ];
     const fore = () => [
       part(cyl(0.048, 0.041, 0.25, 6), R.jacket, [0, -0.12, 0]),
-      part(cyl(0.046, 0.046, 0.035, 6), R.jacketDark, [0, -0.232, 0]),
+      part(cyl(0.046, 0.046, 0.035, 6), R.strap, [0, -0.232, 0]),
     ];
     const hand = (side) => [
       part(box(0.068, 0.09, 0.046), R.skin, [0, -0.05, 0.006]),
@@ -426,7 +428,7 @@ export class Avatar {
     this._memPos = new Float32Array(10 * 3);
     g.setAttribute('position', new THREE.BufferAttribute(this._memPos, 3));
     g.setIndex(idx);
-    this.membraneMat = new THREE.MeshLambertMaterial({ color: '#24211f', side: THREE.DoubleSide, flatShading: true });
+    this.membraneMat = patchCharacter(new THREE.MeshLambertMaterial({ color: '#4b6f7c', side: THREE.DoubleSide, flatShading: true }), { rim: 1.25, key: 'mem' }); // 등에 접힌 활공막: 검은 덩어리로 보이지 않게 옷과 같은 계열
     this.membrane = new THREE.Mesh(g, this.membraneMat);
     this.membrane.frustumCulled = false;
     this.membrane.visible = false;
@@ -473,6 +475,8 @@ export class Avatar {
     this.t += dt;
     const st = p.state;
     if (p.lantern !== undefined && !!p.lantern !== this.lanternOn) this.setLantern(p.lantern);
+    // 손에 든 무기도 인물 보조광을 받는다(무기 재질은 weaponFx가 만든다. 한 번만 덧씌운다)
+    if (!this._wpnLit) { const wm = p.game?.sys?.weaponFx?.weaponMat; if (wm) { this._wpnLit = true; if (!wm.userData.charLit) { wm.userData.charLit = true; patchCharacter(wm, { fill: 1.5, rim: 1.6, key: 'wpn' }); } } }
     this.root.position.copy(p.pos);
     this.root.rotation.set(0, p.yaw + this._spinYaw(p), 0);
     if ((this._mutT -= dt) <= 0) { this._mutT = 0.5; this._readMutations(p); }

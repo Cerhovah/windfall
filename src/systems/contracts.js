@@ -11,6 +11,19 @@ import { GODS, GOD_ORDER, CONTRACT_SLOTS, CONTRACT_SWAP_COST, CURSE_LIFT, WILL_G
 import { sysSay, sysLine, whisper, edgeFx, sfx, ensureStyle } from './stats.js';
 import { fx, COLORS } from './items.js';
 import { h } from '../ui/ui.js';
+import { isOpen } from './progress.js';
+import { height } from '../world/heightfield.js';
+
+// ------------------------------------------------------------------ 자유 탐험(state.mode 'open')의 규칙
+/** 두 번째 계약 칸: 레벨 8부터, 또는 탐험 보상 플래그 'unlock.contract2'. */
+export const OPEN_SLOT2_LEVEL = 8;
+/** 계약 교체 비용: 은화. */
+export const OPEN_SWAP_COIN = 40;
+/** 사당: 가서 손을 대면 그곳의 신을 알게 되고(계약 후보), 계약 창이 열린다. 좌표는 data/contracts.js의 place. */
+export const OPEN_SHRINES = [
+  { id: 'drowned', name: '수몰 사당', x: 700, z: 760, gods: ['hime', 'dolabom', 'ippalmun'] },
+  { id: 'gate', name: '바람의 잔해', x: 760, z: -380, gods: ['kkoribaram'] },
+];
 
 const RB_N = Math.round(REWIND_SEC / REWIND_SAMPLE) + 2; // 32 samples
 const _dir = new THREE.Vector3();
@@ -46,6 +59,43 @@ export const contractsSystem = {
     ev.on('player:land', (p) => this._onLand(p));
     ev.on('player:revive', () => { this._rbCount = 0; this._cancelPlunge(); });
     ev.on('rewind:done', () => { this._rbCount = 0; });
+    // 자유 탐험: 사당에서 직접 계약한다(이야기 모드는 퀘스트가 계약을 맺어 준다)
+    if (typeof game.addInteractable === 'function') for (const S of OPEN_SHRINES) {
+      let pos = null;
+      game.addInteractable({
+        pos: () => { if (!pos) { let y = 0; try { y = game.physics?.groundAt?.(S.x, S.z, 400)?.y; } catch (_) { y = NaN; } if (!Number.isFinite(y) || y < -1000) y = Math.max(0, height(S.x, S.z)); pos = new THREE.Vector3(S.x, y + 1, S.z); } return pos; },
+        radius: 6, priority: 0.2,
+        label: () => `${S.name} — 계약을 살핀다`,
+        enabled: () => isOpen(game) && !game.interior && game.mode === 'play',
+        onInteract: () => this.visitShrine(S.id),
+      });
+    }
+  },
+  /** 자유 탐험: 사당의 신을 알게 되고 계약 창을 연다. */
+  visitShrine(id) {
+    const g = this.game, S = OPEN_SHRINES.find((x) => x.id === id);
+    if (!S || !isOpen(g)) return false;
+    let fresh = 0;
+    for (const god of S.gods) if (!g.flag('god.' + god + '.met')) { g.setFlag('god.' + god + '.met', true); fresh++; }
+    if (fresh) g.sys.hud?.loot?.({ tier: 'rare', tag: '사당', text: S.name, sub: `계약할 수 있는 신 ${S.gods.length}` });
+    this._syncOpenSlots();
+    return this.openSwap();
+  },
+  /** 자유 탐험: 레벨이나 보상 플래그로 두 번째 칸을 연다. */
+  _syncOpenSlots() {
+    const g = this.game, C = g.state?.contracts;
+    if (!C || !isOpen(g) || C.open >= 2) return;
+    if ((g.state.ripen || 1) >= OPEN_SLOT2_LEVEL || g.flag('unlock.contract2') || g.flag('contract.slot2')) {
+      C.open = 2;
+      g.events.emit('contract:slot', { open: 2 });
+      g.sys.hud?.loot?.({ tier: 'rare', tag: '계약', text: '두 번째 계약 칸이 열렸다', sub: 'R' });
+    }
+  },
+  /** 두 번째 칸을 쓸 수 있는가. */
+  _slot2Ok(god, opts = {}) {
+    const g = this.game;
+    if (isOpen(g)) return (g.state.ripen || 1) >= OPEN_SLOT2_LEVEL || !!g.flag('unlock.contract2') || !!g.flag('contract.slot2') || !!opts.open;
+    return god === 'kkoribaram' || (g.state.chapter || 1) >= 5 || !!opts.open;
   },
 
   onNewGame(state) { this._ensure(state); this._reset(); this._applyAbilities(); },
@@ -135,17 +185,18 @@ export const contractsSystem = {
     if (C.slots.includes(god)) return slot == null || C.slots[slot] === god; // 이미 계약 중이면 성공으로 본다(이야기 재호출)
     if (slot == null) slot = C.slots.findIndex((s, i) => !s && i < C.open);
     if (slot == null || slot < 0) {
-      if (C.open < 2 && (god === 'kkoribaram' || (g.state.chapter || 1) >= 5)) slot = 1;
+      if (C.open < 2 && this._slot2Ok(god)) slot = 1;
       else return false;
     }
     if (slot >= CONTRACT_SLOTS) return false;
     if (slot >= C.open) {
-      if (slot === 1 && (god === 'kkoribaram' || (g.state.chapter || 1) >= 5 || opts.open)) C.open = 2;
+      if (slot === 1 && this._slot2Ok(god, opts)) C.open = 2;
       else return false;
     }
     const prev = C.slots[slot];
     if (prev) {
-      if (!opts.free && !g.sys.stats?.spendEssence?.(CONTRACT_SWAP_COST)) { sysLine(g, ['[안내] 진액 부족. 교체 비용 200.', '[통지] 교체 불가. 200 필요.', '[수확] 값을 치러라.']); return false; }
+      if (!opts.free && isOpen(g)) { if (!g.sys.stats?.spendSalt?.(OPEN_SWAP_COIN)) { g.ui?.toast?.(`은화가 모자라다. 계약을 바꾸는 데 ${OPEN_SWAP_COIN}이 든다.`); return false; } }
+      else if (!opts.free && !g.sys.stats?.spendEssence?.(CONTRACT_SWAP_COST)) { sysLine(g, ['[안내] 진액 부족. 교체 비용 200.', '[통지] 교체 불가. 200 필요.', '[수확] 값을 치러라.']); return false; }
       this._clearGodEffects(prev);
       g.events.emit('contract:release', { god: prev, slot });
     }
@@ -155,6 +206,7 @@ export const contractsSystem = {
     this._applyAbilities();
     sysLine(g, [`[안내] 계약 체결: ${G.name}. 금기: ${G.taboo.text}.`, `[통지] 계약 ${G.name}. 금기 준수.`, `[수확] ${G.name}의 껍질이군.`]);
     if (G.sign) g.ui?.subtitle?.(G.sign, 3.5);
+    if (isOpen(g)) g.sys.hud?.loot?.({ tier: 'rare', tag: '계약', text: `${G.name} — ${G.skill.name}`, sub: `금기: ${G.taboo.text}` });
     sfx(g, 'stampThud');
     g.events.emit('contract:sign', { god, slot, replaced: prev || null });
     return true;
@@ -174,8 +226,12 @@ export const contractsSystem = {
     let close = null;
     const render = () => {
       root.innerHTML = '';
-      root.appendChild(h('h3', {}, '[안내] 계약'));
-      root.appendChild(h('div.wf-line.wf-dim', {}, `교체 비용: 진액 ${CONTRACT_SWAP_COST}. 보유 진액 ${(g.state.essence || 0).toLocaleString()}.`));
+      const open = isOpen(g);
+      const purse = open ? (g.state.salt || 0) : (g.state.essence || 0), swapCost = open ? OPEN_SWAP_COIN : CONTRACT_SWAP_COST;
+      root.appendChild(h('h3', {}, open ? '계약' : '[안내] 계약'));
+      root.appendChild(h('div.wf-line.wf-dim', {}, open
+        ? `빈 칸에 맺는 것은 값이 없다. 바꾸는 데는 은화 ${OPEN_SWAP_COIN}이 든다. 가진 은화 ${Math.round(purse).toLocaleString()}. 두 번째 칸은 레벨 ${OPEN_SLOT2_LEVEL}에 열린다.`
+        : `교체 비용: 진액 ${CONTRACT_SWAP_COST}. 보유 진액 ${(g.state.essence || 0).toLocaleString()}.`));
       root.appendChild(h('div.wf-rule'));
       for (let i = 0; i < CONTRACT_SLOTS; i++) {
         const id = C.slots[i], G = id ? GODS[id] : null;
@@ -183,14 +239,14 @@ export const contractsSystem = {
       }
       root.appendChild(h('div.wf-rule'));
       const known = this.known();
-      if (!known.length) root.appendChild(h('div.wf-line.wf-dim', {}, '[안내] 계약 가능한 잔해가 없습니다. 사당을 찾으십시오.'));
+      if (!known.length) root.appendChild(h('div.wf-line.wf-dim', {}, open ? '아직 아는 신이 없다. 소금무덤 해안의 수몰 사당이나 쇠울음골 장부의 문 위를 찾아간다.' : '[안내] 계약 가능한 잔해가 없습니다. 사당을 찾으십시오.'));
       for (const id of known) {
         const G = GODS[id], cur = C.slots.indexOf(id);
         const row = h('div.wf-row', {}, h('span', {}, `${G.name}`), h('span.wf-dim', {}, G.skill.name), h('span.wf-sp'));
         for (let i = 0; i < CONTRACT_SLOTS; i++) {
           const label = i === 0 ? 'Q' : 'R';
           const occupied = C.slots[i];
-          const dis = cur === i || i >= C.open || (occupied && (g.state.essence || 0) < CONTRACT_SWAP_COST);
+          const dis = cur === i || i >= C.open || (occupied && purse < swapCost);
           row.appendChild(h('button.wf-btn', { disabled: !!dis, onclick: () => {
             const day0 = C.signedDay[id];
             if (cur >= 0) { C.slots[cur] = null; this._clearGodEffects(id); }
@@ -511,6 +567,7 @@ export const contractsSystem = {
     if (this.plunging && p.state !== 'air' && ['dead', 'locked', 'swim', 'glide'].includes(p.state)) this.plunging = false;
     // 꼬리바람 계약 유지 플래그(망토 능력)는 로드 시 game이 abilities를 끄므로 다시 켠다
     if (!p.abilities.cloak && (this.signed('kkoribaram') || game.flag('ability.cloak'))) p.abilities.cloak = true;
+    if (isOpen(game)) { this._slotT = (this._slotT || 0) - dt; if (this._slotT <= 0) { this._slotT = 1; this._syncOpenSlots(); } }
   },
 
   /** 고정 스텝: 내려찍기 하강 속도 유지, 착지 직전 감속(낙하 피해·경직 없이 착지) */

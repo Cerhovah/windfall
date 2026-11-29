@@ -2,7 +2,7 @@
 // Two vertex colors are baked per vertex (GDD 28.2): `color` from the dark region palettes and
 // `colorHarvest` from the old Tailwind Post palettes; restore R blends toward the latter.
 import * as THREE from 'three';
-import { height, normal, regionWeights, craterAt, HALF } from './heightfield.js';
+import { height, normal, regionWeights, craterAt, roadDist, HALF } from './heightfield.js';
 import { REGIONS } from '../data/regions.js';
 import { ABYSS } from '../data/landmarks.js';
 import { patchRestore } from './restore.js';
@@ -21,6 +21,9 @@ const cnoise = new SimplexNoise(77);
 const toPal = (p) => ({ low: new THREE.Color(p.low), high: new THREE.Color(p.high), accent: new THREE.Color(p.accent), rock: new THREE.Color(p.rock), sand: new THREE.Color(p.sand) });
 const PAL = REGIONS.map((r) => toPal(r.palette));
 const HPAL = REGIONS.map((r) => toPal(r.harvestPalette || r.palette));
+// 지역 색 보정(어두운 세계 쪽에만 곱한다): 밝아진 조명에서 지역마다 한 가지 색이 읽히게 한다.
+// 0 들판 황록 · 1 해안 청회 · 2 쇠울음골 적갈 · 3 숲 녹 · 4 고원 청백 · 5 깊은목 보라 기
+const TINT = [[1.2, 1.17, 0.88], [0.98, 1.03, 1.03], [1.08, 0.98, 0.92], [0.94, 1.08, 0.96], [0.98, 1.0, 1.06], [1.0, 0.96, 1.08]];
 
 // dark world extras
 const D = {
@@ -57,6 +60,7 @@ function regionMix(pal, k, n1, n2, h, ny, out) {
     const band = Math.sin(h * 0.45 + n1 * 2) * 0.5 + 0.5;
     out.copy(p.low).lerp(p.high, band).lerp(p.accent, band * band * 0.4);
   }
+  if (pal === PAL) { const t = TINT[k]; out.r *= t[0]; out.g *= t[1]; out.b *= t[2]; }
   const rockT = sstep(0.74, 0.5, ny);
   out.lerp(p.rock, rockT * (k === 4 ? 0.6 : 1));
   return out;
@@ -73,6 +77,9 @@ function finish(acc, X, pal, x, z, h, ny, n1, w) {
     if (cr > 0.25) acc.lerp(X.soot, Math.min(1, (cr - 0.25) * 1.6));
     else acc.lerp(X.ashRing, cr * 2.2 * (0.6 + 0.4 * n1));
   }
+  // open-world roads (heightfield <ow-roads>): packed-earth band along the line, so the way is visible on the ground and on maps
+  const rd = roadDist(x, z);
+  if (rd < 7) acc.lerp(X.rimRoad, 0.6 * sstep(7, 3.5, rd) * (0.82 + 0.18 * n1));
   // 깊은목: rim road, darkening bowl, faint violet veins, black throat
   const r = Math.hypot(x - ABYSS.x, z - ABYSS.z);
   if (r < ABYSS.rimR + 40) {

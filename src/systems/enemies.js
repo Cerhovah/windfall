@@ -13,8 +13,10 @@ import {
   assignRoles, habitStyle, trickFamily, pickTrick, attackVariant, moraleRoll, staggerContact, tableRole, cycleMul,
 } from '../data/enemies.js';
 import { difficultyOf } from './director.js';
+import { chapterEq } from './progress.js';
 import * as ST from './steer.js';
 import { height as terrainHeight, normal as terrainNormal, regionAt } from '../world/heightfield.js';
+import { patchCharacter } from '../world/restore.js';
 
 const HAS_DOM = typeof document !== 'undefined';
 const D2R = Math.PI / 180;
@@ -100,13 +102,13 @@ function model(parts, extra = {}) {
 const P = (name, parent, pivot, geo) => ({ name, parent, pivot, geo });
 
 function buildChaff() {
-  const straw = '#8a8170', dark = '#4c463c', bone = '#a39a86', claw = '#2f2b26';
+  const straw = '#b5a56c', dark = '#6a5c44', bone = '#ddd2ac', claw = '#3d352c';
   const torso = new Kit(11).box(0.3, 0.16, 0.2, dark, 0, 0.02, 0).box(0.36, 0.46, 0.22, straw, 0, 0.3, 0, 0.08)
     .box(0.06, 0.4, 0.05, bone, 0, 0.3, -0.12).box(0.38, 0.04, 0.24, dark, 0, 0.22, 0).box(0.38, 0.04, 0.24, dark, 0, 0.36, 0)
     .box(0.1, 0.12, 0.12, straw, 0, 0.56, 0.02).build();
   const head = new Kit(12).ball(0.14, bone, 0, 0.12, 0.02, 0.9, 1.05, 1).box(0.12, 0.05, 0.08, dark, 0, 0.03, 0.09)
     .box(0.04, 0.03, 0.02, '#141210', 0.05, 0.14, 0.13).box(0.04, 0.03, 0.02, '#141210', -0.05, 0.14, 0.13)
-    .cone(0.05, 0.22, 4, '#6e6650', 0.06, 0.26, -0.02, -0.4, 0, -0.5).cone(0.05, 0.25, 4, '#6e6650', -0.05, 0.27, -0.04, -0.6, 0, 0.4).build();
+    .cone(0.05, 0.22, 4, '#94803f', 0.06, 0.26, -0.02, -0.4, 0, -0.5).cone(0.05, 0.25, 4, '#94803f', -0.05, 0.27, -0.04, -0.6, 0, 0.4).build();
   const arm = (s) => new Kit(13 + s).box(0.07, 0.34, 0.07, straw, 0, -0.17, 0).box(0.06, 0.32, 0.06, dark, 0, -0.48, 0.02)
     .cone(0.025, 0.12, 3, claw, 0.03, -0.69, 0.03, Math.PI).cone(0.025, 0.13, 3, claw, -0.02, -0.7, 0.03, Math.PI).cone(0.025, 0.11, 3, claw, 0, -0.68, -0.02, Math.PI).build();
   const leg = (s) => new Kit(17 + s).box(0.09, 0.32, 0.09, straw, 0, -0.16, 0).box(0.07, 0.32, 0.07, dark, 0, -0.46, 0).box(0.09, 0.05, 0.16, dark, 0, -0.61, 0.04).build();
@@ -121,7 +123,7 @@ function buildChaff() {
 }
 
 function buildUnripe() {
-  const skin = '#7f866a', lump = '#6a7157', pale = '#a3a58a', mouth = '#2a2620';
+  const skin = '#8fa85e', lump = '#6d8a4a', pale = '#d2d79a', mouth = '#3a1f1c';
   const body = new Kit(21).ball(0.5, skin, 0, 0, 0, 1, 0.72, 1.2, 1).ball(0.2, lump, 0.28, 0.16, -0.2).ball(0.18, pale, -0.25, 0.2, 0.1)
     .ball(0.15, lump, 0.05, 0.3, -0.35).ball(0.16, lump, -0.3, -0.05, -0.38).build();
   const head = new Kit(22).ball(0.3, skin, 0, 0.05, 0.1, 1, 0.9, 1, 1).box(0.05, 0.26, 0.04, mouth, 0, 0.03, 0.38).ball(0.1, pale, 0.14, 0.2, 0.18).build();
@@ -135,14 +137,14 @@ function buildUnripe() {
 }
 
 function buildShell() {
-  const plate = '#d3cdbf', plate2 = '#bdb7aa', seam = '#8f8a80', panel = '#e9e4d8', iron = '#5d5b57', rim = '#6e6a62';
+  const plate = '#d3cdbf', plate2 = '#bdb7aa', seam = '#8f8a80', panel = '#e9e4d8', iron = '#8894a3', rim = '#4f6680';
   const hips = new Kit(31).box(0.38, 0.22, 0.26, plate2, 0, 0, 0).box(0.42, 0.06, 0.3, seam, 0, -0.08, 0).build();
   const torso = new Kit(32).box(0.48, 0.32, 0.3, plate, 0, 0.18, 0).box(0.52, 0.24, 0.32, plate2, 0, 0.42, 0.01, 0.05)
     .box(0.5, 0.04, 0.33, seam, 0, 0.3, 0.01).box(0.18, 0.12, 0.34, plate, 0.18, 0.56, 0, 0, 0, -0.25).box(0.18, 0.12, 0.34, plate, -0.18, 0.56, 0, 0, 0, 0.25)
     .box(0.03, 0.1, 0.02, '#3a3632', 0.1, 0.5, 0.165).build();
   const head = new Kit(33).box(0.26, 0.3, 0.26, plate, 0, 0.15, 0).box(0.2, 0.16, 0.02, panel, 0, 0.17, 0.135).box(0.28, 0.05, 0.28, seam, 0, 0.31, 0).build();
   const armL = new Kit(34).box(0.13, 0.32, 0.13, plate2, 0, -0.16, 0).box(0.12, 0.3, 0.12, plate, 0, -0.45, 0)
-    .box(0.5, 0.72, 0.06, '#a9a396', 0.03, -0.42, 0.16).box(0.54, 0.04, 0.07, rim, 0.03, -0.06, 0.16).box(0.54, 0.04, 0.07, rim, 0.03, -0.78, 0.16).box(0.05, 0.6, 0.07, seam, 0.03, -0.42, 0.2).build();
+    .box(0.5, 0.72, 0.06, '#8499b0', 0.03, -0.42, 0.16).box(0.54, 0.04, 0.07, rim, 0.03, -0.06, 0.16).box(0.54, 0.04, 0.07, rim, 0.03, -0.78, 0.16).box(0.05, 0.6, 0.07, seam, 0.03, -0.42, 0.2).build();
   const armR = new Kit(35).box(0.13, 0.32, 0.13, plate2, 0, -0.16, 0).box(0.12, 0.3, 0.12, plate, 0, -0.45, 0)
     .box(0.05, 0.12, 0.05, '#3d3a36', 0, -0.62, 0).box(0.16, 0.03, 0.05, iron, 0, -0.68, 0).box(0.07, 0.72, 0.022, iron, 0, -1.04, 0).cone(0.035, 0.12, 4, iron, 0, -1.46, 0, Math.PI).build();
   const leg = (s) => new Kit(36 + s).box(0.15, 0.46, 0.17, plate2, 0, -0.23, 0).box(0.13, 0.44, 0.15, plate, 0, -0.68, 0).box(0.15, 0.06, 0.24, seam, 0, -0.92, 0.04).build();
@@ -158,7 +160,7 @@ function buildShell() {
 }
 
 function buildCrab() {
-  const shell = '#6f6c66', salt = '#c9c6bb', front = '#a8a49a', leg = '#57534d', claw = '#7e776c';
+  const shell = '#8f6a5a', salt = '#ebe6d6', front = '#c9b9a2', leg = '#70584c', claw = '#c0654a';
   const body = new Kit(41).ball(0.7, shell, 0, 0, 0, 1.15, 0.42, 0.85, 1).box(0.9, 0.36, 0.12, front, 0, 0.02, 0.55, -0.2).box(0.95, 0.06, 0.14, salt, 0, 0.2, 0.55)
     .box(0.18, 0.06, 0.2, salt, 0.2, 0.3, -0.1).box(0.22, 0.05, 0.16, salt, -0.25, 0.28, 0.12).box(0.14, 0.05, 0.14, salt, 0.05, 0.31, 0.25)
     .box(0.04, 0.12, 0.04, '#1e1c1a', 0.12, 0.25, 0.5).box(0.04, 0.12, 0.04, '#1e1c1a', -0.12, 0.25, 0.5).build();
@@ -178,7 +180,7 @@ function buildCrab() {
 }
 
 function buildDeer() {
-  const hide = '#6b5f52', bone = '#cbbfa6', wet = '#3c3630', antler = '#2f2a25', legC = '#5a5046';
+  const hide = '#8f7556', bone = '#e6dab9', wet = '#51443a', antler = '#d6cba8', legC = '#77644e';
   const body = new Kit(51).box(0.46, 0.5, 1.2, hide, 0, 0, 0).box(0.48, 0.06, 0.06, bone, 0, 0.06, 0.2).box(0.48, 0.06, 0.06, bone, 0, 0.06, 0.0).box(0.48, 0.06, 0.06, bone, 0, 0.06, -0.2)
     .box(0.3, 0.2, 0.4, wet, 0.12, -0.12, -0.3).box(0.12, 0.08, 0.3, bone, 0, 0.27, -0.1).build();
   const head = new Kit(52).box(0.2, 0.2, 0.5, hide, 0, 0.2, 0.2, -0.75).box(0.22, 0.24, 0.42, hide, 0, 0.42, 0.52).box(0.14, 0.12, 0.16, wet, 0, 0.36, 0.78)
@@ -199,9 +201,9 @@ function buildDeer() {
 }
 
 function buildMole() {
-  const rust = '#6e4a36', patch = '#8a5a3a', belly = '#4a3428', clawC = '#2f2a24';
+  const rust = '#ab6238', patch = '#cf8748', belly = '#6c4633', clawC = '#e3d9c2';
   const body = new Kit(61).ball(0.45, rust, 0, 0, 0, 1, 0.8, 1.4, 1).ball(0.2, patch, 0.2, 0.2, -0.2).ball(0.18, patch, -0.15, 0.25, 0.15).ball(0.3, belly, 0, -0.2, 0, 1, 0.5, 1.2).build();
-  const head = new Kit(62).cone(0.22, 0.45, 6, '#7a5240', 0, 0, 0.18, Math.PI / 2).ball(0.06, '#2a1f1a', 0, 0, 0.42).build();
+  const head = new Kit(62).cone(0.22, 0.45, 6, '#b56c44', 0, 0, 0.18, Math.PI / 2).ball(0.06, '#2a1f1a', 0, 0, 0.42).build();
   const claw = (s) => { const sx = s ? -1 : 1; return new Kit(63 + s).box(0.26, 0.08, 0.3, belly, sx * 0.08, -0.04, 0.08).cone(0.03, 0.14, 3, clawC, sx * 0.14, -0.05, 0.27, Math.PI / 2).cone(0.03, 0.15, 3, clawC, sx * 0.05, -0.05, 0.28, Math.PI / 2).cone(0.03, 0.13, 3, clawC, sx * -0.04, -0.05, 0.27, Math.PI / 2).build(); };
   return model([
     P('body', null, [0, 0.45, 0], body),
@@ -212,10 +214,10 @@ function buildMole() {
 }
 
 function buildPilgrim(alt = false) {
-  const robe = alt ? '#4f4a52' : '#5a554c', robe2 = alt ? '#3c3840' : '#4a463f', hood = alt ? '#2f2c33' : '#3e3a34', cloth = '#c9c2b0', skin = '#9a8f7e', metal = '#7a7468', wood = '#4a4036';
+  const robe = alt ? '#70598e' : '#8d7c56', robe2 = alt ? '#574670' : '#706347', hood = alt ? '#403456' : '#5c4d38', cloth = '#f0e9d4', skin = '#b3a48c', metal = '#c0a955', wood = '#6a5a46';
   const body = new Kit(alt ? 79 : 71).cone(0.44, 1.45, 7, robe, 0, 0.72, 0).box(0.36, 0.48, 0.26, robe2, 0, 1.56, 0)
     .box(0.16, 0.18, 0.04, robe2, 0.2, 0.08, 0.3, 0.2).box(0.14, 0.22, 0.04, robe2, -0.25, 0.1, 0.26, 0.3, 0.4).box(0.12, 0.16, 0.04, robe2, 0.05, 0.08, -0.4, -0.2)
-    .box(0.4, 0.05, 0.3, '#6b6352', 0, 1.3, 0).build();
+    .box(0.4, 0.05, 0.3, '#a8965c', 0, 1.3, 0).build();
   const head = new Kit(72).cone(0.21, 0.42, 6, hood, 0, 0.14, -0.02).ball(0.13, skin, 0, 0.05, 0.05, 0.9, 1, 0.9).box(0.24, 0.07, 0.04, cloth, 0, 0.08, 0.15).box(0.06, 0.18, 0.02, cloth, 0.05, -0.02, 0.15, 0, 0, 0.2);
   if (alt) head.box(0.2, 0.06, 0.03, '#141210', 0, -0.02, -0.15);
   const armL = new Kit(73).box(0.13, 0.62, 0.13, robe2, 0, -0.3, 0).box(0.08, 0.1, 0.08, skin, 0, -0.65, 0).build();
@@ -230,7 +232,7 @@ function buildPilgrim(alt = false) {
 }
 
 function buildWolf() {
-  const fur = '#6f6c68', ridge = '#4e4b48', face = '#77736e', eye = '#d8d6d0', legC = '#5d5a56';
+  const fur = '#9da0a6', ridge = '#5f646d', face = '#abaeb4', eye = '#f4ebb0', legC = '#7e8188';
   const body = new Kit(81).box(0.34, 0.36, 0.95, fur, 0, 0, 0).box(0.2, 0.12, 0.7, ridge, 0, 0.2, -0.02).box(0.38, 0.3, 0.3, fur, 0, 0.04, 0.3).build();
   const head = new Kit(82).box(0.24, 0.24, 0.28, face, 0, 0.02, 0.12).box(0.14, 0.13, 0.24, face, 0, -0.04, 0.34).box(0.08, 0.05, 0.05, '#1e1c1a', 0, -0.02, 0.47)
     .cone(0.05, 0.12, 3, ridge, 0.08, 0.18, 0.06).cone(0.05, 0.12, 3, ridge, -0.08, 0.18, 0.06)
@@ -249,9 +251,9 @@ function buildWolf() {
 }
 
 function buildSeedbug() {
-  const body = new Kit(91).ball(0.15, '#3e3a2f', 0, 0, 0, 1, 0.62, 1.3, 1).box(0.02, 0.05, 0.36, '#a39a7c', 0, 0.08, 0).ball(0.06, '#2b2822', 0, 0, 0.18).build();
+  const body = new Kit(91).ball(0.15, '#737038', 0, 0, 0, 1, 0.62, 1.3, 1).box(0.02, 0.05, 0.36, '#ddd38a', 0, 0.08, 0).ball(0.06, '#4c4636', 0, 0, 0.18).build();
   const legs = new Kit(92);
-  for (const s of [1, -1]) for (let i = 0; i < 3; i++) legs.box(0.16, 0.02, 0.02, '#2b2822', s * 0.12, -0.04, -0.08 + i * 0.08, 0, 0, s * -0.4);
+  for (const s of [1, -1]) for (let i = 0; i < 3; i++) legs.box(0.16, 0.02, 0.02, '#4c4636', s * 0.12, -0.04, -0.08 + i * 0.08, 0, 0, s * -0.4);
   return model([
     P('body', null, [0, 0.12, 0], body),
     P('legs', 'body', [0, 0, 0], legs.build()),
@@ -259,16 +261,16 @@ function buildSeedbug() {
 }
 
 function buildReaper() {
-  const cloak = '#3b3733', straw = '#6b6352', torsoC = '#46413b', cage = '#5c5546', inner = '#141210', panel = '#e9e4d8', arm = '#2f2b27', pole = '#4a4036', iron = '#6a6864';
+  const cloak = '#4d5562', straw = '#ad9a5a', torsoC = '#5e5c62', cage = '#8d815c', inner = '#141210', panel = '#e9e4d8', arm = '#45424a', pole = '#6c5c46', iron = '#b0b6be';
   const body = new Kit(101).cone(0.58, 1.6, 8, cloak, 0, -0.3, 0).box(0.52, 0.62, 0.32, torsoC, 0, 0.62, 0).box(0.7, 0.1, 0.36, straw, 0, 0.92, 0)
     .box(0.12, 0.3, 0.04, straw, 0.25, 0.75, 0.17, 0.1).box(0.1, 0.34, 0.04, straw, -0.2, 0.72, 0.17, -0.1).box(0.1, 0.28, 0.04, straw, 0.0, 0.7, -0.18)
     .box(0.18, 0.2, 0.05, cloak, 0.3, -1.05, 0.3, 0.3).box(0.2, 0.22, 0.05, cloak, -0.32, -1.04, 0.2, 0.2, 0.5).build();
   const head = new Kit(102).ball(0.24, cage, 0, 0.18, 0, 1, 1.15, 1, 0).ball(0.18, inner, 0, 0.18, 0).box(0.17, 0.22, 0.02, panel, 0, 0.16, 0.21)
     .box(0.5, 0.04, 0.04, straw, 0, 0.4, 0, 0, 0, 0.15).build();
-  const armL = new Kit(103).box(0.1, 0.82, 0.1, arm, 0, -0.41, 0).box(0.03, 0.18, 0.03, '#24211d', 0, -0.9, 0).box(0.2, 0.26, 0.2, '#24211d', 0, -1.1, 0).box(0.13, 0.17, 0.13, '#b9b294', 0, -1.1, 0).build();
+  const armL = new Kit(103).box(0.1, 0.82, 0.1, arm, 0, -0.41, 0).box(0.03, 0.18, 0.03, '#38342f', 0, -0.9, 0).box(0.2, 0.26, 0.2, '#38342f', 0, -1.1, 0).box(0.13, 0.17, 0.13, '#ecd89a', 0, -1.1, 0).build();
   const armR = new Kit(104).box(0.1, 0.82, 0.1, arm, 0, -0.41, 0).box(0.06, 1.7, 0.06, pole, 0, -0.75, 0.08)
     .box(0.06, 0.08, 0.4, iron, 0, -1.58, 0.3).box(0.05, 0.08, 0.3, iron, 0, -1.48, 0.58, -0.5).box(0.04, 0.07, 0.22, iron, 0, -1.3, 0.72, -1.0).build();
-  const leg = (s) => new Kit(105 + s).box(0.12, 1.2, 0.12, '#2a2724', 0, -0.6, 0).build();
+  const leg = (s) => new Kit(105 + s).box(0.12, 1.2, 0.12, '#3d3b40', 0, -0.6, 0).build();
   return model([
     P('torso', null, [0, 1.25, 0], body),
     P('head', 'torso', [0, 1.0, 0.04], head),
@@ -280,7 +282,7 @@ function buildReaper() {
 }
 
 function buildHunter() {
-  const denim = '#3e4450', jacket = '#4f5248', jacket2 = '#5b5e53', skin = '#a8917c', cap = '#2e2f33', band = '#6e5a8a', pipe = '#77736d', wire = '#d8d8d4';
+  const denim = '#50617f', jacket = '#6e7558', jacket2 = '#818869', skin = '#cbab8d', cap = '#40435a', band = '#a074d8', pipe = '#aaa59c', wire = '#d8d8d4';
   const hips = new Kit(111).box(0.32, 0.2, 0.2, denim, 0, 0, 0).build();
   const torso = new Kit(112).box(0.44, 0.24, 0.28, jacket, 0, 0.14, 0).box(0.46, 0.24, 0.3, jacket2, 0, 0.36, 0).box(0.47, 0.04, 0.31, jacket, 0, 0.25, 0)
     .box(0.2, 0.1, 0.3, jacket, 0, 0.5, 0).box(0.01, 0.3, 0.01, wire, 0.08, 0.38, 0.155).build();
@@ -289,7 +291,7 @@ function buildHunter() {
   const armL = new Kit(114).box(0.14, 0.3, 0.14, jacket2, 0, -0.15, 0).box(0.15, 0.08, 0.15, band, 0, -0.08, 0).box(0.12, 0.28, 0.12, jacket, 0, -0.42, 0).box(0.08, 0.09, 0.08, skin, 0, -0.6, 0).build();
   const armR = new Kit(115).box(0.14, 0.3, 0.14, jacket2, 0, -0.15, 0).box(0.12, 0.28, 0.12, jacket, 0, -0.42, 0).box(0.08, 0.09, 0.08, skin, 0, -0.6, 0)
     .cyl(0.032, 0.032, 1.15, 6, pipe, 0, -0.62, 0.42, Math.PI / 2 - 0.25).build();
-  const leg = (s) => new Kit(116 + s).box(0.14, 0.44, 0.16, denim, 0, -0.22, 0).box(0.12, 0.42, 0.13, denim, 0, -0.64, 0).box(0.13, 0.07, 0.24, '#25262a', 0, -0.88, 0.04).build();
+  const leg = (s) => new Kit(116 + s).box(0.14, 0.44, 0.16, denim, 0, -0.22, 0).box(0.12, 0.42, 0.13, denim, 0, -0.64, 0).box(0.13, 0.07, 0.24, '#33343a', 0, -0.88, 0.04).build();
   return model([
     P('hips', null, [0, 0.92, 0], hips),
     P('torso', 'hips', [0, 0.1, 0], torso),
@@ -330,14 +332,15 @@ if (fxDis > 0.0 && fxN < fxDis) discard;`)
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.06, 0.04), redK * 0.6);
   totalEmissiveRadiance += vec3(0.70, 0.15, 0.12) * redK * 0.55;
   totalEmissiveRadiance += vec3(0.91, 0.93, 0.97) * vFx.y * 1.4;
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.78, 0.74), vFx.w * 0.45);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.78, 0.74), (vFx.w - 2.0 * step(1.5, vFx.w)) * 0.45);
   float edge = fxDis > 0.0 ? smoothstep(fxDis + 0.14, fxDis, fxN) : 0.0;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.38, 0.35), edge);
   totalEmissiveRadiance += vec3(1.0, 0.48, 0.16) * edge * fxBurn * 1.2;
 }`);
   };
-  mat.customProgramCacheKey = () => 'enemyFx1';
-  return mat;
+  mat.customProgramCacheKey = () => 'enemyFx2';
+  // 인물 보조광·테두리(world/restore.js). 정예는 aFx.w에 2를 더해 보내고, 테두리가 호박색으로 바뀐다.
+  return patchCharacter(mat, { eliteExpr: 'step(1.5, vFx.w)' });
 }
 
 function makeTagAtlas() {
@@ -717,7 +720,7 @@ export const enemiesSystem = {
     if (!s.elite && s.eliteGen !== s.gen) {
       s.eliteGen = s.gen; s.eliteAfx = null; s.eliteDead = false;
       const er = mulberry(hashStr(s.id + ':elite:' + s.gen));
-      const chapter = g.state?.chapter || 1;
+      const chapter = chapterEq(g); // 이야기: 화 번호, 자유 탐험: 진행 단계에서 환산(systems/progress.js)
       const pE = eliteChance({ chapter, region: s.region ?? region, clock: g.state?.ledger?.clock || 0, night, blood: this.bloodMoon(), bonus: g.sys?.director?.eliteBonus?.() ?? 1 });
       if (s.kind !== 'seedbug' && er() < pE) s.eliteAfx = rollAffixes(def, affixCount({ chapter }, er), er, n < 2);
     }
@@ -787,9 +790,9 @@ export const enemiesSystem = {
     const region = opts.region ?? (g.physics?.interior ? 5 : regionAt(x, z));
     // 정예 접사: 지정(opts.affixes 배열) > 자동(밤 엘리트·opts.elite, 3화 이후). affixes:false 면 붙이지 않는다.
     let afx = Array.isArray(opts.affixes) ? opts.affixes.filter((id) => AFFIXES[id]) : null;
-    if (!afx && opts.affixes !== false && !opts.boss && !opts.tutorial && !opts.split && (def.elite || opts.elite) && (g.state?.chapter || 1) >= ELITE.minChapter) {
+    if (!afx && opts.affixes !== false && !opts.boss && !opts.tutorial && !opts.split && (def.elite || opts.elite) && chapterEq(g) >= ELITE.minChapter) {
       const blood = this.bloodMoon();
-      afx = rollAffixes(def, affixCount({ chapter: g.state.chapter, blood, defElite: !!def.elite }, rnd), rnd);
+      afx = rollAffixes(def, affixCount({ chapter: chapterEq(g), blood, defElite: !!def.elite }, rnd), rnd);
     }
     if (afx && !afx.length) afx = null;
     // 다음 회차: 체력·피해·붕괴 ×1.4^회차. 스폰 때 한 번 정해지므로 출혈·계약·아이템·동료 피해에도 똑같이 버틴다.
@@ -2054,7 +2057,7 @@ export const enemiesSystem = {
     this._roleT -= dt;
     if (this._roleT > 0 || n === 0 || !playing) return;
     this._roleT = TACTICS.roleEvery;
-    this._diff = D?.difficulty ?? difficultyOf(game.state?.chapter || 1, game.physics?.interior ? 5 : regionAt(p.pos.x, p.pos.z), game.state?.ledger?.clock || 0);
+    this._diff = D?.difficulty ?? difficultyOf(chapterEq(game), game.physics?.interior ? 5 : regionAt(p.pos.x, p.pos.z), game.state?.ledger?.clock || 0);
     h.style = habitStyle(h);
     if (h.style !== this._trickStyle) { this._trickStyle = h.style; this._trickT = h.style ? this._trickEvery() * TACTICS.trickFirst : 0; }
     assignRoles(aw, aw.length, p.lockTarget);
@@ -2752,7 +2755,7 @@ export const enemiesSystem = {
         _ml.compose(_p, _q, _s.set(1, 1, 1));
         W[j].multiplyMatrices(pt.parentIdx < 0 ? ROOT_M : W[pt.parentIdx], _ml);
         rig.meshes[j].setMatrixAt(i, W[j]);
-        rig.fxAttrs[j].setXYZW(i, e.fx.red, j === M.tip.part ? e.fx.flash : 0, dis, wash);
+        rig.fxAttrs[j].setXYZW(i, e.fx.red, j === M.tip.part ? e.fx.flash : 0, dis, e.isElite ? wash + 2 : wash);
       }
       // 무기 끝
       const t = M.tip;

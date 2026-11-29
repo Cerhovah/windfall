@@ -87,6 +87,8 @@ export const dailySystem = {
   /** Quotas run from chapter 4 (or once the story sets flag 'quota.on' / 'quota.open'). */
   active() {
     const st = this.game.state;
+    // 자유 탐험에는 필수 할당이 없다(반복 목표는 마을 게시판 의뢰가 맡는다: systems/bounties.js)
+    if (st.mode === 'open') return false;
     if (st.ending) return false;
     return (st.chapter || 1) >= QUOTA_START_CHAPTER || !!st.flags?.['quota.on'] || !!st.flags?.['quota.open'];
   },
@@ -95,6 +97,7 @@ export const dailySystem = {
 
   /** Issue today's quota right away if none exists for today (M08 rankReveal calls this). */
   start() {
+    if (this.game.state?.mode === 'open') return null;
     if (!this.active()) { this.game.setFlag('quota.open', true); }
     const day = this.game.sky?.day ?? this.game.state.day ?? 1;
     const q = this._q();
@@ -256,6 +259,7 @@ export const dailySystem = {
   },
 
   update(dt, game) {
+    if (game.state?.mode === 'open') { const q = this._q(); q.penaltyPending = false; return; }
     if (game.mode === 'play' && this._q().penaltyPending) this._tryPenalty(game);
     if (game.mode !== 'play' || !this._pendingCheck) return;
     // quotas wait for chapter 4; keep checking cheaply until then

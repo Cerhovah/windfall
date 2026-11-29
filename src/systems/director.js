@@ -6,6 +6,7 @@
 import { ENEMIES, SPAWN_ZONES, SPAWN_EXCLUDE, VILLAGE_FALLBACK, REST_FALLBACK, REGION_MUL, ELITE, pickKind, isNightHour, rollAffixes } from '../data/enemies.js';
 import { height as terrainHeight, normal as terrainNormal, regionAt } from '../world/heightfield.js';
 import { blockedAt, lineOfSight } from './steer.js';
+import { chapterEq } from './progress.js';
 
 export const DIRECTOR = {
   // intensity 가중치(합 1)
@@ -310,7 +311,7 @@ export const directorSystem = {
     _inp.flaskMax = st?.items?.flaskMax ?? 1;
     _inp.aggro = E?.aggroCount ?? 0;
     _inp.threat = E?.threat ?? _inp.aggro;
-    _inp.diff = difficultyOf(st?.chapter || 1, region, st?.ledger?.clock || 0);
+    _inp.diff = difficultyOf(chapterEq(game), region, st?.ledger?.clock || 0);
     _inp.neutral = !!game.sys?.bosses?.active || !!p.lockReason || p.state === 'dead';
     c.step(dt, _inp);
     if (c.changed) { c.changed = false; game.events?.emit('director:phase', { phase: c.phase, intensity: c.intensity, strain: c.strain() }); }
@@ -318,7 +319,7 @@ export const directorSystem = {
     if (c.neutral) return;
     if (c.phase === 'peak') {
       // 절정의 내용: 정예 하나, 또는 역할이 섞인 무리(잘 싸우는 플레이어에게만)
-      if (c.peakWave && this._placeOk()) { const w = c.wantPeakWave(st?.chapter || 1, this.rng); if (w) this._sendPeak(w); }
+      if (c.peakWave && this._placeOk()) { const w = c.wantPeakWave(chapterEq(game), this.rng); if (w) this._sendPeak(w); }
       return;
     }
     if (c.phase !== 'buildup') return;
@@ -368,7 +369,7 @@ export const directorSystem = {
     const g = this.game, p = g.player, E = g.sys?.enemies;
     if (!p || !E?.spawn || g.mode !== 'play' || g.physics?.interior || g.sys?.bosses?.active || p.lockReason) return false;
     if (E.spawning === false || g.flag?.('enemies.off') || g.flag?.('director.off')) return false;
-    if ((g.state?.chapter || 1) < DIRECTOR.minChapter) return false;
+    if (chapterEq(g) < DIRECTOR.minChapter) return false;
     return this._pointOk(p.pos.x, p.pos.z, DIRECTOR.restClear, 12);
   },
   _pointOk(x, z, restR, pad) {

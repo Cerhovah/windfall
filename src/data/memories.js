@@ -137,6 +137,28 @@ export function ripenNeed(L) {
 /** 숙성 1에서 L까지 가는 누적 진액. */
 export function ripenTotal(L) { let s = 0; for (let i = 1; i < L; i++) s += ripenNeed(i); return s; }
 
+// ------------------------------------------------------------------ 자유 탐험 모드의 레벨 곡선 (docs/OPEN_WORLD.md)
+// 이야기 모드는 위의 RIPEN_CURVE(지수 곡선, 기억 대가)를 그대로 쓴다. 자유 탐험은 대가 없이 경험치만 내므로 완만한 2차 곡선을 쓴다.
+// 목표: 보스 4체 + 탐험 장소 60%를 끝냈을 때 레벨 20~25. tools/openworld.test.mjs가 표를 찍고 확인한다.
+//   가정한 예산(탐험 장소 6,000): 장소 6,000 + 보스 첫 처치 6,300(OPEN_BOSS_XP) + 봉화 900 + 처치 300회 약 14,500 = 약 27,700 → 레벨 21.
+//   지금 장소 표(data/pois.js, 60% × 단계 보정 1.24 = 약 18,800)로는 합계 약 40,500 → 레벨 25. 두 경우 모두 20~25 안에 든다.
+//   누적: 레벨 10 = 3,822 · 15 = 10,318 · 20 = 21,584 · 22 = 27,717 · 25 = 38,920 · 30 = 63,626.
+export const OPEN_LEVEL_MAX = 40;
+export const OPEN_LEVEL_CURVE = { a: 60, b: 40, c: 5.2 };
+/** 자유 탐험: need(L→L+1) = round(60 + 40·L + 5.2·L²) */
+export function levelNeed(L) {
+  if (L >= OPEN_LEVEL_MAX) return Infinity;
+  return Math.round(OPEN_LEVEL_CURVE.a + OPEN_LEVEL_CURVE.b * L + OPEN_LEVEL_CURVE.c * L * L);
+}
+/** 레벨 1에서 L까지 가는 누적 경험치. */
+export function levelTotal(L) { let s = 0; for (let i = 1; i < L; i++) s += levelNeed(i); return s; }
+/** 누적 경험치로 닿는 레벨. */
+export function levelForXp(xp) { let L = 1; while (L < OPEN_LEVEL_MAX && xp >= levelNeed(L)) { xp -= levelNeed(L); L++; } return L; }
+/** 자유 탐험에서 보스가 주는 경험치·은화(첫 처치). 다시 잡으면 OPEN_BOSS_REMATCH 배. */
+export const OPEN_BOSS_XP = { scale: 600, neulbom: 1200, minkyu: 1500, root: 3000 };
+export const OPEN_BOSS_COIN = { scale: 120, neulbom: 200, minkyu: 260, root: 500 };
+export const OPEN_BOSS_REMATCH = 0.25;
+
 // ------------------------------------------------------------------ 숙련과 흉터 (GDD 10.4)
 /** 사용 횟수 문턱: 숙련 1..10 */
 export const MASTERY_STEPS = [15, 40, 80, 130, 200, 280, 370, 470, 580, 700];

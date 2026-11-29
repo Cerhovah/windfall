@@ -249,6 +249,8 @@ const CSS = `
 `;
 
 // ------------------------------------------------------------------ Cine
+// STORY PACK (docs/OPEN_WORLD.md): this file holds story content only (Cine staging, SCRIPTS, CONTROLLERS). Nothing here runs
+// by itself: the quest engine (systems/quests.js) is the only caller, and its storyOn() switch is false in the open-world mode.
 export class Cine {
   constructor(game, S) {
     this.game = game;

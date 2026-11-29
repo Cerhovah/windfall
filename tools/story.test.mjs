@@ -116,7 +116,7 @@ function makeGame(policy) {
   const toasts = [];
   const game = {
     events: ev, physics, player, mode: 'title', settings: {}, cutsceneDepth: 0, hudVisible: true, scene: new THREE.Scene(), frame: 0, time: 0,
-    camera: { position: new THREE.Vector3() }, state: newState('정다온'), interactables: [],
+    camera: { position: new THREE.Vector3() }, state: newState('정다온', 'story'), interactables: [],
     input: { pressed: () => false, isDown: () => false, enabled: true, pressedThisFrame: new Set(), bindings: {} },
     rig: { mode: 'follow', playShot() { this.mode = 'cinematic'; }, stopShot() { this.mode = 'follow'; }, shake() {}, snap() {} },
     ui: { root: new El('div'), fadeEl: new El('div'), modalLayer: null, modalOpen: false, toast: (t) => toasts.push(t), prompt() {}, showBanner() {}, subtitle() {}, fade: async () => {}, openModal: () => () => {} },
@@ -182,7 +182,7 @@ async function playthrough(policy, { midSave = true } = {}) {
   const S = (await import('../src/systems/quests.js?' + policy)).questsSystem;
   game.sys.quests = S;
   S.init(game);
-  game.state = newState('정다온');
+  game.state = newState('정다온', 'story');
   S.onNewGame(game.state, game);
   game.mode = 'play';
   const log = [];
@@ -332,7 +332,7 @@ ok('quota: 3 helped → cull choice keeps one', ['byeongtae', 'boreum', 'yunchae
   g2.ui.hudLayer = new El('div');
   g2.sys.dialog = { say: async () => {}, busy: false, isOpen: false };
   npcsSystem.init(g2);
-  g2.state = newState('정다온');
+  g2.state = newState('정다온', 'story');
   npcsSystem.onNewGame(g2.state, g2);
   g2.mode = 'play';
   for (let i = 0; i < 400; i++) npcsSystem.update(1 / 30, g2);

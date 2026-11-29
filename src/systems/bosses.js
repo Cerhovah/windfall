@@ -10,6 +10,12 @@
 //   choose(id, optionId)          — quests call this after their own choice UI (B2 'end' | 'sleep')
 //   registerMate(m) / unregisterMate(m) — quota mates for B1 '달기': { id, name, pos:Vector3, hp?, hpMax?, onBossHit?(dmg) }
 //   pendingChoice                 — { id, pos, options } after B2 dies, until choose() is called
+//
+// Open world (state.mode 'open', docs/OPEN_WORLD.md): no quest gates. Every boss waits in its arena and the fight starts
+// when the player walks in (OPEN_TRIGGER_R from the centre where a rest site or village shares the arena; the root needs
+// the abyss, which opens at 3 bosses). boss:dead pays OPEN_BOSS_XP / OPEN_BOSS_COIN (first kill) or ×OPEN_BOSS_REMATCH.
+// After a rest a defeated boss can be challenged again from a prompt at the arena centre (rematch(id)); B2's choice
+// resolves by itself ('end'). The system-voice lines and Hasol's whispers are story-only and stay silent.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { physics } from '../world/physicsWorld.js';
@@ -18,6 +24,8 @@ import { patchRestore } from '../world/restore.js';
 import { BOSSES, BOSS_ORDER, BOSS_COMMON, phaseForFraction, harvestProgressStep, letterCount, stageText } from '../data/bosses.js';
 import { QUEST_BY_ID } from '../data/quests.js';
 import { cycleMul } from '../data/enemies.js';
+import { isOpen } from './progress.js';
+import { OPEN_BOSS_XP, OPEN_BOSS_COIN, OPEN_BOSS_REMATCH } from '../data/memories.js';
 
 const TAU = Math.PI * 2;
 const D2R = Math.PI / 180;
@@ -32,6 +40,8 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const rand = (a, b) => a + Math.random() * (b - a);
 const ease = (k) => k * k * (3 - 2 * k);
+/** Open world: start distance from the arena centre (default: arena radius − triggerInset). */
+export const OPEN_TRIGGER_R = { scale: 14, neulbom: 30, minkyu: 6 };
 const FLASH_LEAD = 0.40; // 흰 섬광 → 예상 접촉 (enemies.js와 같은 값)
 function angDiff(a, b) { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; }
 function yawTo(fx, fz, tx, tz) { return Math.atan2(tx - fx, tz - fz); }
@@ -2863,7 +2873,21 @@ export const bossesSystem = {
     const ev = game.events;
     ev.on('player:death', () => { if (this.active) this._playerDown = true; });
     ev.on('player:revive', () => { this._playerDown = false; if (this.active) this.abort('death'); });
-    ev.on('rest', () => { if (this.active) this.abort('rest'); });
+    ev.on('rest', () => {
+      if (this.active) this.abort('rest');
+      // open world: a rest re-arms every defeated boss for a rematch (reduced rewards)
+      if (isOpen(game)) for (const id of BOSS_ORDER) if (this.isDead(id)) game.setFlag(`boss.${id}.rematch`, true);
+    });
+    if (typeof game.addInteractable === 'function') for (const id of BOSS_ORDER) {
+      const pos = new THREE.Vector3(0, -9999, 0);
+      game.addInteractable({
+        pos: () => { const A = this.arenaOf(id); return A ? pos.set(A.x, A.y + 1, A.z) : pos; },
+        radius: 5, priority: 0.3,
+        label: () => `${BOSSES[id].short} — 다시 도전한다`,
+        enabled: () => this.canRematch(id),
+        onInteract: () => this.rematch(id),
+      });
+    }
     ev.on('player:parry', (e) => {
       const a = e?.attacker;
       if (!a) return;
@@ -2904,9 +2928,27 @@ export const bossesSystem = {
     this._setBar(null);
     this.game.events.emit('boss:reset', { id: b.bossId, reason });
   },
+  /** Open world: a defeated boss can be fought again after a rest (not while another fight runs). */
+  canRematch(id) {
+    const g = this.game;
+    if (!isOpen(g) || this.active || !this.isDead(id) || !g.flag(`boss.${id}.rematch`)) return false;
+    const b = this.bosses[id];
+    if (!b || b.state === 'dying') return false;
+    if (id === 'neulbom' && this.pendingChoice) return false;
+    const A = this.arenaOf(id), p = g.player;
+    if (!A || !p) return false;
+    return A.interior ? p.pos.y < -500 : !g.interior;
+  },
+  rematch(id) {
+    if (!this.canRematch(id)) return false;
+    this.game.setFlag(`boss.${id}.rematch`, false);
+    return this.start(id, { force: true, short: true });
+  },
   open(id) { this.game.setFlag(`boss.${id}.open`, true); },
   isOpen(id) {
     const g = this.game;
+    // open world: every arena is armed without a quest (the root sits in the abyss, gated by abyss.isOpen())
+    if (isOpen(g)) return !!BOSSES[id];
     if (g.flag(`boss.${id}.open`)) return true;
     const q = BOSSES[id]?.quest;
     if (!q) return false;
@@ -2997,7 +3039,7 @@ export const bossesSystem = {
     return Math.max(0, p.pos.y - Math.max(g.y, -0.6));
   },
   say(lines) {
-    if (!lines) return;
+    if (!lines || isOpen(this.game)) return; // the system voice is story-only
     const arr = (Array.isArray(lines) ? lines : [lines]).filter(Boolean);
     if (!arr.length) return;
     const g = this.game, M = g.maleum || g.sys.systemUI;
@@ -3011,6 +3053,7 @@ export const bossesSystem = {
   },
   hasol(text) {
     const g = this.game;
+    if (isOpen(g)) return; // story-only voice
     // dialog.whisper is the single owner of Hasol's channel; systemUI.hasol/whisper only delegate to it
     const D = g.sys.dialog;
     if (typeof D?.whisper === 'function') { try { const r = D.whisper(text); r?.catch?.(() => {}); return; } catch (_) { /* fall through */ } }
@@ -3198,6 +3241,8 @@ export const bossesSystem = {
   setPendingChoice(b) {
     if (this.game.flag(`boss.${b.bossId}.choice`)) return;
     this.pendingChoice = { id: b.bossId, pos: b.pos.clone(), options: BOSSES[b.bossId].choice.options.map((o) => ({ ...o })), prompt: BOSSES[b.bossId].choice.prompt };
+    // open world: no choice scene; the corpse is put to rest
+    if (isOpen(this.game)) { this.choose(b.bossId, BOSSES[b.bossId].choice.options[0].id); return; }
     this.game.events.emit('boss:choice', this.pendingChoice);
   },
   onBossDefeated(b, outcome) {
@@ -3209,8 +3254,19 @@ export const bossesSystem = {
     this._clearPlayerEffects();
     this._setBar(null);
     if (this.active === b) this.active = null;
-    const essence = b.def.essence || 0;
+    let essence = b.def.essence || 0, coin = 0;
+    const open = isOpen(g);
+    // open world: the boss itself pays (no quest reward follows). A boss beaten before pays the rematch share.
+    const first = !((g.state.progress?.bosses?.[id] | 0) > 0);
+    if (open) {
+      const k = first ? 1 : OPEN_BOSS_REMATCH;
+      essence = Math.round((OPEN_BOSS_XP[id] || 0) * k);
+      coin = Math.round((OPEN_BOSS_COIN[id] || 0) * k);
+      if (coin > 0) g.sys.stats?.addSalt?.(coin, 'boss:' + id);
+      g.setFlag(`boss.${id}.rematch`, false);
+    }
     if (essence > 0) g.sys.stats?.addEssence?.(essence, 'boss:' + id);
+    if (open) g.sys.hud?.loot?.({ tier: first ? 'legend' : 'epic', tag: first ? '보스 처치' : '보스 재처치', text: b.def.short || b.def.name, sub: `경험치 +${essence.toLocaleString()} · 은화 +${coin.toLocaleString()}`, big: true });
     if (id === 'scale') {
       // GDD 13 B1 reward: 숙성 자격 + 특성 '선별 생존자'
       g.setFlag('ripen.qualified', true);
@@ -3227,7 +3283,7 @@ export const bossesSystem = {
       else this.say(stageText(b.def.text.dead, g.state?.sys?.stage || 1));
     }
     this._saveT = 2.5;
-    g.events.emit('boss:dead', { id, outcome, essence });
+    g.events.emit('boss:dead', { id, outcome, essence, coin, first, rematch: open && !first });
   },
   introShot(b, short) {
     const g = this.game;
@@ -3360,7 +3416,8 @@ export const bossesSystem = {
       if (!this.isOpen(id)) continue;
       const A = this.arenaOf(id);
       if (A.interior && p.pos.y > -500) continue;
-      if (Math.hypot(p.pos.x - A.x, p.pos.z - A.z) > A.r - BOSS_COMMON.triggerInset) continue;
+      const trig = isOpen(g) && OPEN_TRIGGER_R[id] ? Math.min(OPEN_TRIGGER_R[id], A.r - BOSS_COMMON.triggerInset) : A.r - BOSS_COMMON.triggerInset;
+      if (Math.hypot(p.pos.x - A.x, p.pos.z - A.z) > trig) continue;
       if (Math.abs(p.pos.y - A.y) > (A.interior ? 6 : 25)) continue;
       this.start(id);
       break;

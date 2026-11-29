@@ -2,12 +2,18 @@
 // Public API: start(id), advance(id), isActive(id), isDone(id), active(), current(), canRing(n) / canLight(n),
 // ringBlockedReason(n), track(id), list(), hasolTalk(), endingOptions(), wantsEsc(), skip(), run(name, ctx).
 // Emits 'quest:step' {id, step}, 'quest:done' {id}, 'chapter' {n}. Cinematics and live challenges: ./cutscenes.js.
+//
+// STORY SWITCH (docs/OPEN_WORLD.md): storyOn() is the one switch for the story pack. It is false in the open-world
+// mode (state.mode 'open'): no quest starts or resumes, no trigger is dispatched, no script / controller / ending from
+// cutscenes.js runs, no chapter banner shows, and the public queries answer as "no story" (isActive false, canRing true).
+// The engine object stays registered so that callers (game.js Esc handling, bells, restSites, bounties) need no checks.
 import * as THREE from 'three';
 import { QUESTS, QUEST_BY_ID, NPC_INFO, BELL_SPOTS, MAIN_LINES, CHAPTERS, HASOL_TALKS, endingOptions } from '../data/quests.js';
 import { MAIN_NPCS } from '../data/npcs.js';
 import { height } from '../world/heightfield.js';
 import { h } from '../ui/ui.js';
 import { Cine, SCRIPTS, CONTROLLERS } from './cutscenes.js';
+import { isOpen } from './progress.js';
 
 const ABORT = { abort: true };
 const EVENT_TYPES = [
@@ -69,14 +75,15 @@ export const questsSystem = {
       if (this.skippable || this.cine.creditsActive) { if (p) p.handled = true; this._requestSkip(); }
     });
     // Sugar 100 (GDD 16.5): harvested at once. stats emits 'sugar:harvest'; the 'sugar' event is the fallback.
-    const harvest = () => { if (!this._ending && !this.game.state.ending && !this.game.flag('ending.harvest')) this._runEnding('harvest'); };
+    const harvest = () => { if (!this.storyOn()) return; if (!this._ending && !this.game.state.ending && !this.game.flag('ending.harvest')) this._runEnding('harvest'); };
     ev.on('sugar:harvest', harvest);
     // regression (A9) asks who owns the harvest ending screen; the story does, so its fallback modal stays closed
     // restSites (A9) emits 'hasol:talk' {site, count, handled} from a hearth's '하솔과 대화'; the story answers it
-    ev.on('hasol:talk', (e) => { if (!e || e.handled || e.n != null || e.story) return; e.handled = true; this.hasolTalk().catch?.(() => {}); });
+    ev.on('hasol:talk', (e) => { if (!this.storyOn() || !e || e.handled || e.n != null || e.story) return; e.handled = true; this.hasolTalk().catch?.(() => {}); });
     // only claim the event when the story really runs (or is already running) the harvest ending;
     // otherwise regression keeps ownership and can fall back to its own rewind (no permanent death)
     ev.on('ending:harvest', (e) => {
+      if (!this.storyOn()) return;
       const can = !this._ending && !this.game.state.ending && !this.game.flag('ending.harvest');
       if (e && (can || this._ending)) { e.handled = true; if (can) e.started = true; }
       harvest();
@@ -89,11 +96,15 @@ export const questsSystem = {
     ev.on('interior', (e) => { if (e?.on) floor(e.info); });
   },
 
+  /** The story pack runs only in story mode. */
+  storyOn() { return !isOpen(this.game); },
+
   onNewGame(state) {
     this._reset();
     state.quests = {};
     state.lines = state.lines || [];
     state.chapter = 1;
+    if (!this.storyOn()) return; // open world: no prologue, no quest chain
     this.start('M01');
   },
 
@@ -103,6 +114,7 @@ export const questsSystem = {
     if (!Array.isArray(state.lines)) state.lines = [];
     const f = state.flags;
     if (f['ability.cloak']) game.player.abilities.cloak = true;
+    if (!this.storyOn()) return;
     for (const c of state.companions || []) this._joined.add(typeof c === 'string' ? c : c?.id);
     this.cine.restoreWorld();
     for (const def of QUESTS) {
@@ -144,6 +156,7 @@ export const questsSystem = {
   start(id) {
     const def = QUEST_BY_ID[id];
     const g = this.game;
+    if (!this.storyOn()) return false;
     if (!def || g.flag('q.' + id)) return false;
     g.state.quests[id] = { s: 0, v: {} };
     g.setFlag('q.' + id, 'active');
@@ -175,6 +188,7 @@ export const questsSystem = {
   canLight(n) { return this._canRingPure(n); },
   _canRingPure(n) {
     const g = this.game;
+    if (!this.storyOn()) return true;
     if (g.flag('bell.' + n) || g.flag('beacon.' + n) || g.flag('ending.done')) return true;
     const b = BELL_SPOTS[n];
     if (!b) return true;
@@ -187,6 +201,7 @@ export const questsSystem = {
   /** ?dev=1 debug panel (ui/debug.js): mark earlier main quests done and start chapter n's first quest. */
   debugJumpChapter(n) {
     const g = this.game;
+    if (!this.storyOn()) return null;
     n = Math.max(1, Math.min(10, n | 0));
     for (const def of QUESTS) {
       if (!def.main || def.chapter >= n) continue;
@@ -204,6 +219,7 @@ export const questsSystem = {
   /** 화덕 '하솔과 대화' (GDD 19 동거 조건 12회). restSites calls this; resolves when the whispers are done. */
   async hasolTalk() {
     const g = this.game;
+    if (!this.storyOn()) return 0;
     const n = +g.flag('hasol.talks') || 0;
     const lines = HASOL_TALKS[n % HASOL_TALKS.length];
     g.setFlag('hasol.talks', n + 1);
@@ -477,7 +493,7 @@ export const questsSystem = {
   },
 
   _onTalk(p) {
-    if (p.handled || !p.id) return;
+    if (!this.storyOn() || p.handled || !p.id) return;
     const matches = this._talkMatches(p.id);
     let idle = null;
     if (!matches.length) {
@@ -562,7 +578,7 @@ export const questsSystem = {
   update(dt, game) {
     const playing = game.mode === 'play' || game.mode === 'cutscene';
     this.cine.update(dt, playing);
-    if (!playing) return;
+    if (!playing || !this.storyOn()) return;
     if (this.waiters.length) {
       const keep = [];
       for (const w of this.waiters) { w.t -= dt; if (w.t <= 0 || this._skip) w.res(); else keep.push(w); }
@@ -635,13 +651,13 @@ export const questsSystem = {
 
   async run(name, ctx) {
     const fn = SCRIPTS[name];
-    if (!fn) return;
+    if (!fn || !this.storyOn()) return;
     this.scriptCount++;
     try { await fn(this, ctx); } catch (e) { if (e !== ABORT) console.error('[quest run]', name, e); else throw e; } finally { this.scriptCount = Math.max(0, this.scriptCount - 1); }
   },
 
   async _runEnding(id) {
-    if (this._ending) return;
+    if (this._ending || !this.storyOn()) return;
     this._ending = true;
     try { await this.run('ending_' + id, this._ctx({ id: '_ending', steps: [] }, null)); } catch (_) { /* aborted by a load */ }
     this._ending = false;

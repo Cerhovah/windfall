@@ -270,3 +270,41 @@ export function patchRestore(material, opts = {}) {
   material.needsUpdate = true;
   return material;
 }
+
+// ------------------------------------------------------------------ character readability (one shared patch)
+// Characters (player, NPCs, enemies, bosses) are small dark shapes on dark ground: they get a little fill light
+// proportional to their own colour and a view-dependent rim. Both live in the fragment shader of the material
+// they already use, so there are no extra draw calls. The sky drives the two uniforms from the clock:
+//   uCharFill  = fraction of the albedo added as self light (day 0.30, night 0.13, lantern lifts it)
+//   uCharRim   = rim colour x strength (day: pale warm, night: moon blue, lantern: ember)
+export const charLight = { uCharFill: { value: 0.3 }, uCharRim: { value: new THREE.Color(0.2, 0.19, 0.17) } };
+
+/**
+ * Add the character fill + rim to a Lambert material. Composes with an earlier onBeforeCompile (enemy fx, restore).
+ * opts.rim (default 1) scales the rim, opts.fill (default 1) the fill, opts.key = extra cache key.
+ * opts.eliteExpr: GLSL float expression (0..1) that switches the rim to the elite accent colour (enemies).
+ */
+export function patchCharacter(material, opts = {}) {
+  const rim = opts.rim ?? 1, fill = opts.fill ?? 1, elite = opts.eliteExpr || '';
+  const prev = material.onBeforeCompile;
+  const prevKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev(shader, renderer);
+    shader.uniforms.uCharFill = charLight.uCharFill;
+    shader.uniforms.uCharRim = charLight.uCharRim;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uCharFill;\nuniform vec3 uCharRim;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+{
+  float chF = 1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0);
+  float chRim = chF * chF * (0.35 + 0.65 * chF);
+  vec3 chCol = uCharRim * ${rim.toFixed(2)};
+  ${elite ? `chCol = mix(chCol, vec3(0.95, 0.62, 0.20) * (0.55 + 2.0 * uCharFill), ${elite});
+  chRim = mix(chRim, max(chRim, 0.22 + 0.5 * chF), ${elite});` : ''}
+  totalEmissiveRadiance += diffuseColor.rgb * (uCharFill * ${fill.toFixed(2)}) + chCol * chRim;
+}`);
+  };
+  material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + `|char${rim}:${fill}:${elite ? 'E' : ''}:${opts.key || ''}`;
+  material.needsUpdate = true;
+  return material;
+}

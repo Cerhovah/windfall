@@ -7,7 +7,7 @@
 // Echo (잔향): state.ledger.echo[npcId] 0–3 swaps lines (data/npcs.js echoLines). Cast placement follows story flags.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { patchRestore } from '../world/restore.js';
+import { patchRestore, patchCharacter } from '../world/restore.js';
 import { height } from '../world/heightfield.js';
 import { h } from '../ui/ui.js';
 import {
@@ -49,6 +49,14 @@ function nightAmount(hh) {
 function shade(hex, k) {
   _c.set(hex);
   if (k < 0) _c.multiplyScalar(1 + k); else _c.lerp(new THREE.Color(1, 1, 1), k);
+  return '#' + _c.getHexString();
+}
+
+/** 옷 색 보정: 어두운 회갈색 옷이 땅에 묻히지 않게 밝기와 채도를 올린다(색상은 그대로). */
+const _hsl = { h: 0, s: 0, l: 0 };
+function lift(hex) {
+  _c.set(hex).getHSL(_hsl);
+  _c.setHSL(_hsl.h, Math.min(0.46, _hsl.s * 1.7 + 0.07), Math.min(0.62, Math.max(0.36, _hsl.l * 1.35 + 0.07)));
   return '#' + _c.getHexString();
 }
 
@@ -108,16 +116,16 @@ function buildFigure(spec) {
   const acc = new Set(spec.acc || []);
   const native = kind === 'native' || kind === 'shell';
   const limb = native ? 1.15 : 1.0;
-  const cloth = spec.color || (native ? '#5f5850' : '#55585e');
+  const cloth = lift(spec.color || (native ? '#5f5850' : '#55585e'));
   const g = (hex, k) => (tint ? (() => { _c.set(shade(hex, k)); const l = (_c.r + _c.g + _c.b) / 3; return [l * 1.3, l * 1.3, l * 1.3]; })() : shade(hex, k));
   const C = {
     cloth: tint ? [0.9, 0.9, 0.9] : cloth,
     dark: tint ? [0.55, 0.55, 0.55] : shade(cloth, -0.35),
     light: tint ? [1.1, 1.1, 1.1] : shade(cloth, 0.18),
-    skin: native ? g('#6e6259', 0) : (tint ? [0.85, 0.8, 0.76] : '#8a7f74'),
-    mask: tint ? [1.05, 1.02, 0.98] : '#8d8578',
-    metal: tint ? [0.7, 0.7, 0.72] : '#5c5f63',
-    wood: tint ? [0.6, 0.55, 0.5] : '#4a3d32',
+    skin: native ? g('#a5907c', 0) : (tint ? [0.85, 0.8, 0.76] : '#c4aa94'),
+    mask: tint ? [1.05, 1.02, 0.98] : '#d2c9b4',
+    metal: tint ? [0.7, 0.7, 0.72] : '#8f9499',
+    wood: tint ? [0.6, 0.55, 0.5] : '#6c5846',
   };
   const legH = 0.82 * limb, legY = legH / 2;
   const hipY = legH;
@@ -620,7 +628,7 @@ class ResidentCluster {
     let cx = 0, cz = 0;
     list.forEach((r, i) => {
       r.index = i;
-      this.body.setColorAt(i, _c.set(r.color));
+      this.body.setColorAt(i, _c.set(this.harvested ? r.color : lift(r.color)));
       this.body.setMatrixAt(i, ZERO_M);
       cx += r.home.x; cz += r.home.z;
     });
@@ -694,7 +702,7 @@ export const npcsSystem = {
   init(game) {
     this.game = game;
     injectCSS();
-    this.bodyMat = patchRestore(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    this.bodyMat = patchCharacter(patchRestore(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })), { key: 'npc' });
     this.pastelMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: new THREE.Color('#3a3030'), emissiveIntensity: 0.25 });
     this.birdMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: new THREE.Color('#2a2d33'), emissiveIntensity: 0.35 });
     this.glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: true });
@@ -782,7 +790,7 @@ export const npcsSystem = {
         const p = k.slice(1).split('.');
         if (p[0] === 'sugar') return st.sugar || 0;
         if (p[0] === 'trust') return st.trust?.[p[1]] || 0;
-        if (p[0] === 'chapter') return st.chapter || 1;
+        if (p[0] === 'chapter') return st.chapter || 1; // 이야기 전용 규칙(자유 탐험에서는 늘 1: 주요 인물은 첫 자리에 머문다)
         if (p[0] === 'clock') return st.ledger?.clock || 0;
         if (p[0] === 'echo') return st.ledger?.echo?.[p[1]] || 0;
         return 0;

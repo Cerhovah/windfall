@@ -13,6 +13,22 @@ import {
 } from '../data/items.js';
 import { sysSay, sysLine, sfx } from './stats.js';
 import { NATIVE_SKILLS } from '../data/maleum.js';
+import { isOpen, chapterEq } from './progress.js';
+
+// ------------------------------------------------------------------ 자유 탐험(state.mode 'open')의 규칙
+/** 부적 칸: 레벨 6에서 3칸, 레벨 12에서 4칸(이야기 모드는 화 번호와 보상 플래그). */
+export function charmSlotsForLevel(L) { return L >= 12 ? 4 : L >= 6 ? 3 : 2; }
+/** 강화 비용: 은화 하나로 낸다. 진액(경험치) 비용 ÷ 5 를 은화에 더하고, 신뢰 조건은 없다. +1~+5 = 은화 30 / 60 / 140 / 200 / 320. */
+export const OPEN_UPGRADE_COIN_DIV = 5;
+export function openUpgradeCost(c) { return { lv: c.lv, mats: c.mats || {}, salt: (c.salt || 0) + Math.round((c.essence || 0) / OPEN_UPGRADE_COIN_DIV), essence: 0 }; }
+/** 마을 상점에 단계(progress.tier)마다 더 들어오는 물건. 값은 은화. */
+export const OPEN_SHOP_EXTRA = [
+  { key: 'ow_tonic', kind: 'consumable', id: 'tonic', salt: 20, tier: 1 },
+  { key: 'ow_flaskShard', kind: 'consumable', id: 'flaskShard', salt: 90, tier: 1 },
+  { key: 'ow_whetstone', kind: 'consumable', id: 'whetstone', salt: 25, tier: 2 },
+  { key: 'ow_ampoule', kind: 'consumable', id: 'ampoule', salt: 40, tier: 3 },
+  { key: 'ow_keeper', kind: 'lamp', id: 'keeper', salt: 160, tier: 4 },
+];
 
 const _v = new THREE.Vector3(), _c = new THREE.Color();
 /** 세이브에 남기는 버프 시간(초). 불러오면 이어진다. */
@@ -493,7 +509,7 @@ export const itemsSystem = {
       // 화 기준 최소 칸 + 보상 플래그(M12 'charm.slot4' 등)가 주는 칸 중 큰 쪽
       const fl = st.flags || {};
       const byFlag = fl['charm.slot4'] ? 4 : fl['charm.slot3'] ? 3 : CHARM_SLOTS_BASE;
-      const want = Math.min(CHARM_SLOTS_MAX, Math.max(charmSlotsForChapter(st.chapter || 1), byFlag));
+      const want = Math.min(CHARM_SLOTS_MAX, Math.max(isOpen(game) ? charmSlotsForLevel(st.ripen || 1) : charmSlotsForChapter(st.chapter || 1), byFlag));
       while (st.gear.charms.length < want) { st.gear.charms.push(null); game.events.emit('charm:slot', { n: st.gear.charms.length }); }
       const food = st.items.food;
       if (food && food.until && st.playTime > food.until + 3600) { st.items.food = null; this._fxDirty = true; }
@@ -562,7 +578,8 @@ export const itemsSystem = {
     const g = this.game, st = g.state, e = st.gear.weapons[idx];
     if (!e) return { can: false, reason: 'none' };
     if ((e.lv || 0) >= UPGRADE_MAX) return { lv: e.lv, can: false, reason: 'max' };
-    const c = UPGRADE_COSTS[e.lv || 0];
+    const open = isOpen(g);
+    const c = open ? openUpgradeCost(UPGRADE_COSTS[e.lv || 0]) : UPGRADE_COSTS[e.lv || 0];
     let reason = null;
     if (c.trust && (st.trust?.soeul || 0) < c.trust && !(c.flagAlt && g.flag(c.flagAlt))) reason = 'trust';
     for (const k in c.mats) if ((st.items[k] || 0) < c.mats[k]) reason = reason || 'mats';
@@ -577,8 +594,8 @@ export const itemsSystem = {
     const info = this.upgradeInfo(idx);
     if (!info.can) return { ok: false, reason: info.reason };
     const c = info.cost, S = g.sys.stats;
-    if (!S?.spendEssence?.(c.essence)) return { ok: false, reason: 'essence' };
-    if (c.salt && !S.spendSalt(c.salt)) { S.addEssence(c.essence, 'refund'); return { ok: false, reason: 'salt' }; }
+    if (c.essence > 0 && !S?.spendEssence?.(c.essence)) return { ok: false, reason: 'essence' };
+    if (c.salt && !S?.spendSalt?.(c.salt)) { if (c.essence > 0) S.addEssence(c.essence, 'refund'); return { ok: false, reason: 'salt' }; }
     for (const k in c.mats) st.items[k] -= c.mats[k];
     const e = st.gear.weapons[idx];
     e.lv = (e.lv || 0) + 1;
@@ -592,7 +609,7 @@ export const itemsSystem = {
     const g = this.game, G = g.state.gear;
     if (slot === 'lamp') {
       if (!LAMPS[id] || !G.owned.lamps.includes(id)) return false;
-      if (LAMPS[id].chapter && (g.state.chapter || 1) < LAMPS[id].chapter) return false;
+      if (LAMPS[id].chapter && chapterEq(g) < LAMPS[id].chapter && !isOpen(g)) return false;
     } else if (slot === 'head' || slot === 'body') {
       if (!ARMOR[id] || !G.owned.armor.includes(id)) return false;
     } else return false;
@@ -1006,7 +1023,10 @@ export const itemsSystem = {
       });
     }
     const sugar = st.sugar || 0;
-    return NATIVE_SHOP.filter((e) => !village || !e.village || e.village === village).map((e) => {
+    // 자유 탐험: 마을 상점은 처음부터 열려 있고, 단계가 오르면 물건이 는다
+    const tier = g.sys.progress?.tier?.() || 1;
+    const stock = isOpen(g) ? NATIVE_SHOP.concat(OPEN_SHOP_EXTRA.filter((e) => e.tier <= tier && (e.kind !== 'lamp' || LAMPS[e.id]) && (e.kind !== 'consumable' || CONSUMABLES[e.id]))) : NATIVE_SHOP;
+    return stock.filter((e) => !village || !e.village || e.village === village).map((e) => {
       const trust = st.trust?.[e.village || village] || 0;
       const price = nativePrice(e.salt, sugar, trust);
       const name = e.kind === 'armor' ? ARMOR[e.id].name : e.kind === 'lamp' ? LAMPS[e.id].name : e.kind === 'charm' ? CHARMS[e.id].name : CONSUMABLES[e.id].name;
@@ -1017,6 +1037,7 @@ export const itemsSystem = {
       if (e.kind === 'lamp' && st.gear.owned.lamps.includes(e.id)) reason = 'owned';
       if (e.kind === 'charm' && st.gear.owned.charms.includes(e.id)) reason = 'owned';
       if (e.kind === 'consumable' && (st.items[e.id] || 0) >= (CONSUMABLES[e.id].max ?? 99)) reason = 'full';
+      if (e.kind === 'consumable' && e.id === 'flaskShard' && st.items.flaskMax >= FLASK_MAX) reason = 'full';
       return { key: e.key, kind: e.kind, id: e.id, name, desc, price: { salt: price }, can: !reason, reason };
     });
   },

@@ -33,7 +33,7 @@ events.on('*', (e) => log.push(e.type));
 const scene = new THREE.Scene();
 const game = {
   scene, camera: new THREE.PerspectiveCamera(60, 1.6, 0.3, 5000), renderer: { domElement: { height: 900 } },
-  canvas: { style: {} }, events, physics, restore: restoreMask, state: newState('정다온'), settings: {},
+  canvas: { style: {} }, events, physics, restore: restoreMask, state: newState('정다온', 'story'), settings: {},
   mode: 'play', sys: {}, interactables: [], cutsceneDepth: 0, time: 0, frame: 0, slot: 1, hudVisible: true, interior: null,
   input: { pressed: () => false },
   flag(k) { return this.state.flags[k]; },

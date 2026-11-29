@@ -227,7 +227,12 @@ export const abyssSystem = {
   get floor() { return this.zone && this.game?.interior?.abyss ? this.zone.k + 1 : 0; },
   // Story gate only: M20's 'descent' script sets 'abyss.open' before it calls descend(0).
   // q.M20 done / chapter >= 10 cover saves made after the descent that lack the flag.
-  isOpen() { const g = this.game; return !!g.flag('abyss.open') || g.flag('q.M20') === 'done' || (g.state.chapter || 1) >= 10; },
+  // 자유 탐험: 최종 던전은 보스 3체를 쓰러뜨리면 열린다(game.sys.progress.abyssOpen()).
+  isOpen() {
+    const g = this.game;
+    if (g.state?.mode === 'open') return !!g.flag('abyss.open') || !!g.sys.progress?.abyssOpen?.();
+    return !!g.flag('abyss.open') || g.flag('q.M20') === 'done' || (g.state.chapter || 1) >= 10;
+  },
 
   /** Immediate placement inside floor k (0..3; fast travel, load, revive). Caller may teleport afterwards. */
   enterFloor(k = 0, opts = {}) {
@@ -1076,6 +1081,11 @@ export const abyssSystem = {
     p.applyDamage?.(12, { kind: 'abyss' });
     if (p.state !== 'dead') { p.teleport(x, gy + 0.1, z, a); g.rig?.snap?.(p); }
     maleumStack(g, [byStage(g, ['[경고] 접근 권한이 없습니다.', '[경고] 접근 불가.', '[수확] 아직 덜 익었다.'])]);
+    if (g.state?.mode === 'open') {
+      const n = g.sys.progress?.bossesDown?.() ?? 0;
+      g.sys.hud?.cue?.(`최종 던전은 아직 닫혀 있다. 보스 3체를 쓰러뜨려야 한다 (${Math.min(n, 3)}/3)`, { key: 'abyssGate', sec: 5, tone: 'warn' });
+      g.ui?.subtitle?.(`깊은목이 받아 주지 않는다. 보스 3체를 쓰러뜨려야 열린다. 지금 ${Math.min(n, 3)}체.`, 4.5);
+    }
     if ((g.state.chapter || 1) >= 9) g.ui?.subtitle?.('목구멍이 아직 받아 주지 않는다. 끝불 오두막에서 먼저 배웅을 받아야 한다.', 3.4);
     sfx(g, 'stamp');
     this.busy = false;

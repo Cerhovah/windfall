@@ -15,6 +15,22 @@ import {
   ACHIEVEMENTS, TRAIT_NAMES, GODS, HIDDEN_DEBUFFS, DEBUFF_NAMES, CHAPTERS, chapterTitle, literalKey,
 } from '../data/maleum.js';
 
+/**
+ * 자유 탐험(state.mode 'open')에서는 마름의 목소리가 나오지 않는다(알림 스택·큰 알림·범람·속삭임·수확 실적 제안 모두).
+ * 놀이에 필요한 알림만 아래 표의 평범한 문장으로 바꿔 화면 위쪽 알림(ui.toast)으로 띄운다.
+ */
+const openMode = (game) => game?.state?.mode === 'open';
+export const OPEN_LINES = {
+  'trait.gain': "특성 '{t}'{t~을/를} 얻었다",
+  'contract.taboo': '금기: {taboo}',
+  'contract.warn': '금기를 어기기 직전이다',
+  'forbid.break': '금기를 어겼다. 계약이 깨진다',
+  'contract.curse': '저주가 붙었다: {curse}',
+  'contract.grace': '의지로 위반 한 번을 넘겼다',
+  'enemy.eliteNight': '밤의 거둠이가 돌아다닌다',
+  'enemy.bloodMoon': '핏빛 달이 떴다. 밤의 적이 두 배로 늘어난다',
+};
+
 const LINE_LIFE = 2.8;
 const LINE_FADE = 0.3;
 const MAX_LINES = 5;
@@ -200,6 +216,11 @@ export const systemUISystem = {
   /** 키 문구를 현재 단계로 한 줄 띄운다. opts: {stage, sound:false, big:false}. 반환: 표시한 문장(침묵이면 null). */
   say(key, vars = {}, opts = {}) {
     if (!this.game) return null;
+    if (openMode(this.game)) {
+      const t = OPEN_LINES[key];
+      if (t) { const text = fill(t, vars || {}); this.game.ui?.toast?.(text, '', 3600); return text; }
+      return null;
+    }
     let stage = opts.stage || this.stage;
     // 새어 나옴(§5.3): 당도 90 이상이면 s1·s2에서도 4줄에 1줄이 s3
     if (!opts.stage && stage < 3 && (this.game.state.sugar || 0) >= 90 && MSG[key] && !MSG[key].force) {
@@ -216,7 +237,7 @@ export const systemUISystem = {
 
   /** 원문 한 줄(머리말 포함 가능). 머리말이 없으면 현재 단계 머리말을 붙인다. */
   line(text, opts = {}) {
-    if (!this.game || this.muted()) return null;
+    if (!this.game || this.muted() || openMode(this.game)) return null;
     let t = String(text);
     let stage = opts.stage || this.stage;
     if (!/^\[[^\]]+\]/.test(t)) t = `${HEADS[opts.kind || 'info'][stage - 1]} ${t}`;
@@ -264,7 +285,7 @@ export const systemUISystem = {
 
   /** 화면 중앙 큰 알림(§5.2): 글자 2.2배, 암전 60%. 항목 형식은 stack과 같다. */
   big(lines = [], opts = {}) {
-    if (!this.game || this.muted()) return Promise.resolve();
+    if (!this.game || this.muted() || openMode(this.game)) return Promise.resolve();
     const inner = this.bigEl.firstChild;
     inner.innerHTML = '';
     this.bigEl.classList.add('on');
@@ -336,7 +357,7 @@ export const systemUISystem = {
 
   /** 하솔의 목소리 채널(§5.2). 주인은 dialog.whisper(text, sec)다. 있으면 그쪽에 넘기고 Promise를 돌려준다. */
   whisper(text, sec) {
-    if (!this.game || !text) return Promise.resolve();
+    if (!this.game || !text || openMode(this.game)) return Promise.resolve();
     const D = this.game.sys.dialog;
     if (typeof D?.whisper === 'function') {
       try { return D.whisper(text, sec) || Promise.resolve(); } catch (e) { console.error('[systemUI] dialog.whisper', e); }
@@ -793,6 +814,7 @@ export const systemUISystem = {
   /** 달성 → 수령 대기(표시 흐름). collect가 감지해 넘겨 준다. 이미 처리된 것은 무시. */
   achieve(id) {
     const g = this.game; if (!g) return false;
+    if (openMode(g)) return false; // 수확 실적(당도 +5 보상)은 이야기 전용
     const a = g.state.sys.achieve || (g.state.sys.achieve = {});
     if (a[id]) return false;
     const d = ACHIEVEMENTS.find((x) => x.id === id);

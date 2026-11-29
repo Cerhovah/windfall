@@ -5,7 +5,9 @@
 import {
   ORIGINS, ORIGIN_ORDER, MEMORY_KIND, buildMemoryList, ripenNeed, RIPEN_MAX, RIPEN_HP_COST, RIPEN_HP_CAP,
   RIPEN_REFUSE_HUSK, SKILL_OFFER_LEVELS, MASTERY_STEPS, masteryLevelOf, MASTERY_POWER, MASTERY_RECOVERY, DEFAULT_REG_NO, NAME_PREFIX, RIPEN_MEMORY_SUGAR, NAME_LETTER_STAT,
+  levelNeed, OPEN_LEVEL_MAX,
 } from '../data/memories.js';
+import { isOpen } from './progress.js';
 import { TRAITS, TRAIT_ORDER, TRAIT_SLOTS, PERKS, PERK_ORDER, PERK_EVERY, perkAtLevel, perkOffer } from '../data/traits.js';
 import { skillDamage as skillDamageCalc } from '../data/items.js';
 import { h } from '../ui/ui.js';
@@ -14,6 +16,14 @@ import { josa } from '../data/npcs.js';
 
 export const STAT_KEYS = ['str', 'dex', 'vit', 'sen', 'wil'];
 export const STAT_NAMES = { str: '근력', dex: '민첩', vit: '지구', sen: '감응', wil: '의지' };
+/** 레벨 업 화면(자유 탐험)에 쓰는 능력치 설명 */
+export const STAT_DESC = {
+  str: '무거운 무기의 피해가 오른다. 들 수 있는 무게 +2, 막기 기력 소모 −1%',
+  dex: '가벼운 무기의 피해가 오른다. 최대 기력 +2, 기력 회복이 빨라진다',
+  vit: '최대 체력 +8, 방어 +2, 덜 휘청인다',
+  sen: '기술 피해 +4%',
+  wil: '계약의 금기에 버틴다. 20이 되면 위반 한 번을 넘긴다',
+};
 const SUGAR_STEPS = [30, 50, 75, 80, 90, 100];
 const KILL_SOURCES = new Set(['kill', 'enemy', 'execute', 'boss', 'elite']);
 const LANTERN_BASE_RANGE = 9;   // systems/lantern.js LANTERN.range (순환 import를 피하려고 값만 둔다)
@@ -97,6 +107,7 @@ export function sysLine(game, key, vars) {
 }
 /** 하솔의 속삭임 채널(dialog), 없으면 자막. */
 export function whisper(game, text, sec = 3.2) {
+  if (isOpen(game)) return; // 하솔의 목소리는 이야기 전용
   const D = game?.sys?.dialog;
   if (D?.whisper) { try { D.whisper(text, sec); return; } catch (_) { /* fall through */ } }
   game?.ui?.subtitle?.(text, sec);
@@ -139,6 +150,27 @@ export function ensureStyle() {
 .wf-perkcell .nm{display:block;font-size:14px;color:#e9e4d8;margin:2px 0 6px}
 .wf-perkcell .b{font-size:12px;color:#cfe3ff;line-height:1.45}
 .wf-stat{display:inline-flex;gap:6px;align-items:center;border:1px solid #2c394d;padding:4px 8px}
+.wf-sys.wf-level{font-family:var(--font,inherit);color:#e2dacb;background:rgba(16,13,11,.96);border-color:#6b5a42;width:min(640px,94vw)}
+.wf-sys.wf-level h3{color:#efe6d6;font-size:20px;letter-spacing:.2em;margin-bottom:8px}
+.wf-sys.wf-level .wf-line{color:#e2dacb}
+.wf-sys.wf-level .wf-dim{color:#a39a8a}
+.wf-sys.wf-level .wf-warn{color:#d0806a}
+.wf-sys.wf-level .wf-rule{background:#3a3128}
+.wf-sys.wf-level .wf-lv{font-size:17px;color:#efe6d6}
+.wf-sys.wf-level .wf-btn{color:#e2dacb;border-color:#6b5a42;background:rgba(30,24,20,.7)}
+.wf-sys.wf-level .wf-btn.main{border-color:#d8c8b0}
+.wf-sys.wf-level .wf-stat{border-color:#3a3128}
+.wf-stats{display:grid;grid-template-columns:1fr;gap:6px;margin:8px 0 2px}
+.wf-sys.wf-level .wf-cell{color:#e2dacb;background:rgba(30,24,20,.75);border-color:#4a3f33}
+.wf-statcell{min-height:0;padding:9px 12px;font-size:14px;display:flex;flex-direction:column;gap:3px}
+.wf-statcell:hover:not(:disabled){background:rgba(224,178,90,.14);border-color:#e0b25a}
+.wf-statcell:disabled{opacity:.5;cursor:default}
+.wf-statcell .nm{display:flex;justify-content:space-between;font-size:15px;color:#efe6d6}
+.wf-statcell .nm .v{color:#e0b25a}
+.wf-sys.wf-level .wf-statcell .b{color:#a39a8a;font-size:12.5px;margin-top:0}
+.wf-sys.wf-level .wf-perkcell{border-color:#6b5a42}
+.wf-sys.wf-level .wf-perkcell .b{color:#cbbfa9}
+.wf-sys.wf-level .wf-perkcell .k{color:#a39a8a}
 .wf-tag{font-size:11px;color:#7f93b3;border:1px solid #2c394d;padding:1px 6px}
 @keyframes wfRec{0%,100%{opacity:.15}50%{opacity:.8}}
 #wf-edge{position:fixed;inset:0;pointer-events:none;z-index:40;opacity:0;box-shadow:inset 0 0 140px 24px rgba(179,38,30,.85)}
@@ -436,7 +468,7 @@ export const statsSystem = {
     let closeFn = null;
     const render = () => {
       root.innerHTML = '';
-      root.appendChild(h('h3', {}, '[안내] 특기 선택'));
+      root.appendChild(h('h3', {}, isOpen(g) ? '특기 선택' : '[안내] 특기 선택'));
       this._perkBlock(root, render, () => { if (!this.perkChoices().length && closeFn) closeFn(); });
       root.appendChild(h('div.wf-rule'));
       root.appendChild(h('div.wf-row', {}, h('span.wf-sp'), h('button.wf-btn', { onclick: () => closeFn && closeFn() }, '나중에 고른다')));
@@ -450,7 +482,9 @@ export const statsSystem = {
     const list = this.perkChoices();
     if (!list.length) return false;
     const K = this.game.state.perks;
-    root.appendChild(h('div.wf-line', {}, `[안내] 특기 하나를 고릅니다. 숙성 ${PERK_EVERY}단계마다 하나씩, 고르면 바꿀 수 없습니다.${K.pending > 1 ? ` (남은 선택 ${K.pending})` : ''}`));
+    root.appendChild(h('div.wf-line', {}, isOpen(this.game)
+      ? `특기 하나를 고른다. ${PERK_EVERY}레벨마다 하나씩이고, 고르면 바꿀 수 없다.${K.pending > 1 ? ` (남은 선택 ${K.pending})` : ''}`
+      : `[안내] 특기 하나를 고릅니다. 숙성 ${PERK_EVERY}단계마다 하나씩, 고르면 바꿀 수 없습니다.${K.pending > 1 ? ` (남은 선택 ${K.pending})` : ''}`));
     const grid = h('div.wf-perks');
     for (const p of list) {
       grid.appendChild(h('button.wf-cell.wf-perkcell', { onclick: () => { if (this.pickPerk(p.id)) { rerender(); after?.(); } } },
@@ -667,6 +701,8 @@ export const statsSystem = {
   /** 당도 증감(0~100). 증가분에는 의지·출신·특성 배율이 붙는다(감소는 그대로). */
   addSugar(delta, reason = '') {
     const st = this.game.state;
+    // 자유 탐험: 당도는 0에 묶여 있다(수확·당도 문턱 이벤트가 나지 않는다)
+    if (isOpen(this.game)) { st.sugar = 0; return 0; }
     if (!delta) return st.sugar;
     let dv = delta > 0 && reason !== 'debug' && reason !== 'restore' ? delta * this.derived.sugarGainMul : delta;
     const before = st.sugar;
@@ -820,9 +856,90 @@ export const statsSystem = {
   },
 
   // ---------------------------------------------------------------- 숙성
-  need(L) { return ripenNeed(L ?? this.game.state.ripen); },
+  need(L) { return isOpen(this.game) ? levelNeed(L ?? this.game.state.ripen) : ripenNeed(L ?? this.game.state.ripen); },
+  /** 레벨 상한: 자유 탐험 40, 이야기 모드 30. */
+  levelMax() { return isOpen(this.game) ? OPEN_LEVEL_MAX : RIPEN_MAX; },
+  /** 지금 레벨을 올릴 수 있는가(경험치가 충분하고 상한이 아니다). 표시 담당이 '레벨 업 가능' 표시에 쓴다. */
+  canLevelUp() {
+    const g = this.game, st = g.state;
+    if (!st) return false;
+    if ((st.ripen || 1) >= this.levelMax()) return false;
+    if (!isOpen(g) && (!this.canRipenEver() || st.flags['husk.job'])) return false;
+    return (st.essence || 0) >= this.need();
+  },
+  /**
+   * 자유 탐험의 레벨 업: 경험치만 낸다(기억·체력·당도 대가 없음). 능력치 하나를 +1, 3레벨마다 특기 선택 1회.
+   * 이야기 모드에서는 쓰지 않는다(false) — 그쪽은 confirmRipen(대가)이다.
+   */
+  levelUp(statId) {
+    const g = this.game, st = g.state;
+    if (!isOpen(g) || !STAT_KEYS.includes(statId) || !this.canLevelUp()) return false;
+    if (!this.spendEssence(this.need())) return false;
+    st.ripen = (st.ripen || 1) + 1;
+    st.stats[statId]++;
+    if (perkAtLevel(st.ripen) && st.perks.picks.length + st.perks.pending < PERK_ORDER.length) st.perks.pending++;
+    this._recompute(g);
+    // 늘어난 최대 체력만큼은 바로 채운다(지구를 올렸는데 체력 칸이 비어 보이지 않게)
+    const p = g.player;
+    if (p && statId === 'vit' && p.state !== 'dead') p.hp = Math.min(this.derived.hpMax, p.hp + 8);
+    sfx(g, 'levelUp', { volume: 0.6 });
+    g.events.emit('stats:alloc', { stat: statId, v: st.stats[statId], pts: st.stats.pts });
+    g.events.emit('stats:ripen', { level: st.ripen, cost: 'xp', stat: statId, nameLetter: false, perk: perkAtLevel(st.ripen) });
+    g.events.emit('stats:level', { level: st.ripen, stat: statId });
+    return true;
+  },
+  /** 레벨 업 화면을 연다(자유 탐험: 단순한 화면, 이야기 모드: 숙성 화면). 쉼터 메뉴와 상태 화면이 부른다. */
+  openLevelUp(opts = {}) { return isOpen(this.game) ? this._openLevelUp(opts) : this.ripen(opts); },
+  _openLevelUp(opts = {}) {
+    const g = this.game, st = g.state;
+    if (typeof document === 'undefined' || !g.ui?.openModal) return false;
+    if (this._modal) return false;
+    ensureStyle();
+    const root = h('div.wf-sys.wf-level');
+    let closeFn = null;
+    const close = () => { if (closeFn) closeFn(); };
+    const render = () => {
+      root.innerHTML = '';
+      const L = st.ripen || 1, max = this.levelMax(), need = this.need(), can = this.canLevelUp();
+      root.appendChild(h('h3', {}, '레벨 업'));
+      root.appendChild(h('div.wf-row', {},
+        h('span.wf-lv', {}, L < max ? `레벨 ${L} → ${L + 1}` : `레벨 ${L} (최고)`),
+        h('span.wf-sp'),
+        h('span', { class: can || L >= max ? '' : 'wf-warn' }, `경험치 ${Math.round(st.essence).toLocaleString()} / ${Number.isFinite(need) ? need.toLocaleString() : '—'}`)));
+      root.appendChild(h('div.wf-line.wf-dim', {}, `레벨마다 능력치 하나를 1 올린다. ${PERK_EVERY}레벨마다 특기 하나를 고른다. 드는 것은 경험치뿐이다.`));
+      root.appendChild(h('div.wf-line.wf-dim', {}, '은화는 상점과 대장간에서만 쓴다. 경험치는 레벨에만 쓴다.'));
+      root.appendChild(h('div.wf-rule'));
+      root.appendChild(h('div.wf-line', {}, L >= max ? '더 올릴 레벨이 없다.' : can ? '올릴 능력치를 고른다.' : `경험치가 ${Math.max(0, need - Math.round(st.essence)).toLocaleString()} 모자라다.`));
+      const grid = h('div.wf-stats');
+      for (const k of STAT_KEYS) {
+        grid.appendChild(h('button.wf-cell.wf-statcell', { disabled: !can, 'data-stat': k, onclick: () => { if (this.levelUp(k)) render(); } },
+          h('span.nm', {}, STAT_NAMES[k], h('span.v', {}, can ? `${st.stats[k]} → ${st.stats[k] + 1}` : String(st.stats[k]))),
+          h('span.b', {}, STAT_DESC[k])));
+      }
+      root.appendChild(grid);
+      if (st.stats.pts > 0) {
+        root.appendChild(h('div.wf-rule'));
+        root.appendChild(h('div.wf-line.wf-dim', {}, `남은 능력치 점수 ${st.stats.pts}`));
+        const row = h('div.wf-row');
+        for (const k of STAT_KEYS) row.appendChild(h('span.wf-stat', {}, `${STAT_NAMES[k]} ${st.stats[k]}`, h('button.wf-btn', { onclick: () => { this.allocate(k); render(); } }, '+')));
+        root.appendChild(row);
+      }
+      if (this.perkChoices().length) { root.appendChild(h('div.wf-rule')); this._perkBlock(root, render); }
+      else root.appendChild(h('div.wf-line.wf-dim', { style: { marginTop: '8px' } }, `다음 특기: 레벨 ${this.nextPerkLevel()}`));
+      root.appendChild(h('div.wf-rule'));
+      root.appendChild(h('div.wf-row', {},
+        h('span.wf-dim', {}, `최대 체력 ${this.derived.hpMax} · 최대 기력 ${this.derived.staminaMax}`),
+        h('span.wf-sp'),
+        h('button.wf-btn.main', { onclick: () => close() }, '닫기')));
+    };
+    render();
+    closeFn = g.ui.openModal(root, { onClose: () => { this._modal = null; opts.onClose?.(); } });
+    this._modal = { root, close };
+    return true;
+  },
   canRipenEver() {
     const g = this.game, st = g.state;
+    if (isOpen(g)) return true;
     return !!(st.ripen > 1 || g.flag('ripen.unlocked') || g.flag('ripen.qualified') || g.flag('m03.done') || g.flag('boss.scale') || g.flag('boss.scale.dead') || (st.chapter || 1) >= 3);
   },
 
@@ -830,6 +947,7 @@ export const statsSystem = {
   ripen(opts = {}) {
     const g = this.game, st = g.state;
     opts = opts || {};
+    if (isOpen(g)) return this._openLevelUp(opts);
     if (opts.story && !g.flag('ripen.unlocked')) g.setFlag('ripen.unlocked', true);
     if (!this.canRipenEver()) { sysLine(g, 'ripen.locked'); return false; }
     if (st.flags['husk.job']) { sysLine(g, 'ripen.husk'); return false; }
@@ -877,6 +995,7 @@ export const statsSystem = {
   /** 숙성 확정. cost: {type:'memory', id} | {type:'hp'}. 성공 시 true. UI 없이도 쓸 수 있다(컷신·테스트). */
   confirmRipen(cost) {
     const g = this.game, st = g.state;
+    if (isOpen(g)) return false; // 자유 탐험은 levelUp(stat)만 쓴다(기억·체력 대가 없음)
     if (st.ripen >= RIPEN_MAX || st.flags['husk.job']) return false;
     const need = this.need();
     if (st.essence < need) return false;

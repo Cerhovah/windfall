@@ -78,6 +78,12 @@ init 순서: playerFx, villages, nature, dialog, npcs, **stats, items, contracts
 ### A10: core/audio.js, audio/*, music, weather, creatures
 ### A11: companions, collect(채집·유품), daily(필수 할당), trust, delivery(유품 전달)
 
+### progress (자유 탐험 전환, docs/OPEN_WORLD.md) `game.sys.progress`
+- `state.mode`: `'open'`(새 게임 기본, 이야기 없음) | `'story'`(10화 이야기, 옛 세이브). 판별은 `import { isOpen, chapterEq } from './progress.js'`.
+- `isOpenWorld()`, `tier()` 1~6, `chapterEq()`, `regionLevel(id)`, `bossesDown()`, `discoverRegion(id)`, `abyssOpen()`, `objectives()`, `ui()`, `xpDrop()`.
+- 시스템은 `state.chapter`·`q.Mxx`를 직접 읽지 않고 이 서비스에 묻는다. 이야기 엔진의 스위치는 `quests.storyOn()` 하나다.
+- 자유 탐험의 성장: `stats.canLevelUp()`, `stats.levelUp(statId)`, `stats.openLevelUp()`. 죽음: `regression`의 짧은 갈래(`death:respawn`).
+
 ## 6. 파일 소유 (자기 파일만 수정. 공용 파일은 "통합 요청"으로 보고)
 | 담당 | 파일 |
 |---|---|

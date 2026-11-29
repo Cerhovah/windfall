@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../core/noise.js';
 import { regionWeights } from './heightfield.js';
 import { REGIONS } from '../data/regions.js';
+import { charLight } from './restore.js';
 
 export const DAY_MINUTES = 24;
 export const DAWN = 4.6; // 04:36
@@ -48,16 +49,16 @@ export function sunDirection(h, out = { x: 0, y: 0, z: 0 }) {
 
 // Key colors over the day (hour -> colors). Desaturated ash/earth sky; dusk is rust, never candy orange.
 const KEYS = [
-  { h: 0, top: '#07080c', bottom: '#12141a', fog: '#111318', sun: '#5a6478', sunI: 0.12, hemi: 0.2 },
-  { h: 4.0, top: '#090a0f', bottom: '#16181f', fog: '#14161b', sun: '#5a6478', sunI: 0.12, hemi: 0.2 },
+  { h: 0, top: '#07080c', bottom: '#12141a', fog: '#111318', sun: '#8a9cc4', sunI: 0.3, hemi: 0.24 },
+  { h: 4.0, top: '#090a0f', bottom: '#16181f', fog: '#14161b', sun: '#8a9cc4', sunI: 0.3, hemi: 0.24 },
   { h: 4.6, top: '#22252d', bottom: '#4e4642', fog: '#45403c', sun: '#a07a62', sunI: 0.32, hemi: 0.28 },
   { h: 6.0, top: '#4d535c', bottom: '#8f8a82', fog: '#827e77', sun: '#cdbca4', sunI: 0.7, hemi: 0.42 },
   { h: 11.8, top: '#626a74', bottom: '#a9a69e', fog: '#9a978d', sun: '#e3dacb', sunI: 0.85, hemi: 0.52 },
   { h: 16.0, top: '#5c636c', bottom: '#a29c91', fog: '#938d83', sun: '#ddcab0', sunI: 0.8, hemi: 0.48 },
   { h: 17.8, top: '#46434d', bottom: '#7e5a4c', fog: '#6a5850', sun: '#b67456', sunI: 0.55, hemi: 0.36 },
   { h: 19.0, top: '#1d1e26', bottom: '#382c2c', fog: '#2a2628', sun: '#5a6478', sunI: 0.2, hemi: 0.24 },
-  { h: 20.2, top: '#0a0b10', bottom: '#15171e', fog: '#13151a', sun: '#5a6478', sunI: 0.12, hemi: 0.2 },
-  { h: 24, top: '#07080c', bottom: '#12141a', fog: '#111318', sun: '#5a6478', sunI: 0.12, hemi: 0.2 },
+  { h: 20.2, top: '#0a0b10', bottom: '#15171e', fog: '#13151a', sun: '#8a9cc4', sunI: 0.3, hemi: 0.24 },
+  { h: 24, top: '#07080c', bottom: '#12141a', fog: '#111318', sun: '#8a9cc4', sunI: 0.3, hemi: 0.24 },
 ];
 const KC = KEYS.map((k) => ({ ...k, top: new THREE.Color(k.top), bottom: new THREE.Color(k.bottom), fog: new THREE.Color(k.fog), sun: new THREE.Color(k.sun) }));
 
@@ -103,6 +104,10 @@ void main() {
   float lum = dot(col, vec3(0.299,0.587,0.114));
   col = mix(col, vec3(lum) * vec3(0.96, 0.97, 1.0), uGray * 0.35);
   gl_FragColor = vec4(col, 1.0);
+  // same output path as the fogged scene (tone mapping + sRGB): without it the sky is far darker than the fog
+  // and distant hills float brighter than the sky behind them.
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`;
 
 // One draw call for every cloud: camera-facing quads expanded in the vertex shader.
@@ -128,6 +133,8 @@ void main() {
   if (a < 0.01) discard;
   vec3 c = mix(uColor * vShade, uFar, smoothstep(500.0, 2600.0, vDist));
   gl_FragColor = vec4(c, a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`;
 
 const _tmpC = new THREE.Color();
@@ -135,11 +142,17 @@ const _sd = { x: 0, y: 0, z: 0 };
 
 const LIGHT_GAIN = Math.PI; // 조명 보정
 const DAY_VIEW = 430;        // 낮 기본 가시거리(m). 밤과 숲은 따로 짙다
+const EXPOSURE = 0.92;       // 노출(ACES). 그대로 둔다(GDD 3.3)
+// 반구광 색: 해를 등진 면이 검게 죽지 않도록 하늘·땅 반사를 밝게 잡는다(세기 상수는 그대로).
+const HEMI_DAY = ['#b9c0c9', '#8f887b'], HEMI_NIGHT = ['#7f8cab', '#474a58'];
+// 인물 보조광(restore.js patchCharacter): 낮 / 밤 / 등불
+const CHAR_FILL = [0.30, 0.13, 0.20];
+const RIM_DAY = new THREE.Color('#d9d2c0'), RIM_NIGHT = new THREE.Color('#7f93c9'), RIM_LAMP = new THREE.Color('#ffb070');
 export class Sky {
   constructor(scene, renderer) {
     this.scene = scene;
     this.renderer = renderer;
-    if (renderer) renderer.toneMappingExposure = 0.92; // GDD 3.3
+    if (renderer) renderer.toneMappingExposure = EXPOSURE;
     this.hours = 8; // 0..24
     this.day = 1;
     this.secondsPerHour = (DAY_MINUTES * 60) / 24; // 60 s: 24 min per day
@@ -192,8 +205,10 @@ export class Sky {
     this.sunDir = new THREE.Vector3();
     this.colors = { top: new THREE.Color(), bottom: new THREE.Color(), fog: new THREE.Color(), sun: new THREE.Color(), sunI: 0.85, hemi: 0.5 };
     sampleKeys(8, this.colors);
-    this._hemiSky = new THREE.Color('#7d8590');
-    this._hemiGround = new THREE.Color('#2b2622');
+    this._hemiSky = new THREE.Color(HEMI_DAY[0]);
+    this._hemiGround = new THREE.Color(HEMI_DAY[1]);
+    this._hemiSkyN = new THREE.Color(HEMI_NIGHT[0]);
+    this._hemiGroundN = new THREE.Color(HEMI_NIGHT[1]);
     this._regionFog = new THREE.Color();
     this._fogC = new THREE.Color();
 
@@ -344,10 +359,11 @@ export class Sky {
       rMul += (REGIONS[k].fogMul || 1) * w[k];
     }
     const daylight = 1 - night;
-    const fogC = this._fogC.copy(c.fog).lerp(this._regionFog, 0.55 * daylight).lerp(this.fogTint, this.gray * 0.15);
+    const fogC = this._fogC.copy(c.fog).lerp(this._regionFog, 0.55 * daylight).lerp(this.fogTint, this.gray * 0.15 * (0.2 + 0.8 * daylight));
     if (this.extraFogColor) fogC.lerp(this.extraFogColor, this.extraFogColor === this._bloodColor ? 0.55 : 0.5);
 
-    this.uniforms.uTop.value.copy(c.top);
+    // 밤에는 먼 산이 안개 색으로 녹는다. 하늘 위쪽이 그보다 어두우면 산이 하늘보다 밝게 뜨므로 하늘을 안개 색 쪽으로 맞춘다.
+    this.uniforms.uTop.value.copy(c.top).lerp(fogC, 0.6 * night);
     this.uniforms.uBottom.value.copy(fogC); // horizon melts into the fog
     this.uniforms.uSunDir.value.copy(this.sunDir);
     this.uniforms.uSunColor.value.copy(c.sun);
@@ -358,12 +374,19 @@ export class Sky {
     this.dome.position.copy(camera.position);
 
     this.sun.color.copy(c.sun);
-    if (night > 0.5) this.sun.color.lerp(_tmpC.set('#5a6478'), 0.6);
+    if (night > 0.5) this.sun.color.lerp(_tmpC.set('#8a9cc4'), 0.6);
     // three r155+ uses physical light units (diffuse ×1/π): without this gain the ground renders near black at noon.
     this.sun.intensity = c.sunI * (1 - this.dim) * LIGHT_GAIN;
     this.hemi.intensity = c.hemi * LIGHT_GAIN;
-    this.hemi.color.copy(this._hemiSky).lerp(c.top, 0.25);
-    this.hemi.groundColor.copy(this._hemiGround);
+    this.hemi.color.copy(this._hemiSky).lerp(this._hemiSkyN, night).lerp(c.top, 0.12);
+    this.hemi.groundColor.copy(this._hemiGround).lerp(this._hemiGroundN, night);
+    // 인물 보조광: 낮에는 옅은 따뜻한 테두리, 밤에는 달빛 테두리, 등불을 켜면 불빛 쪽으로
+    {
+      const lampOn = (this.lantern || !!this.game?.player?.lantern) ? night : 0;
+      charLight.uCharFill.value = lerp(lerp(CHAR_FILL[0], CHAR_FILL[1], night), CHAR_FILL[2], lampOn);
+      const rim = charLight.uCharRim.value.copy(RIM_DAY).lerp(c.sun, 0.35).lerp(RIM_NIGHT, night).lerp(RIM_LAMP, lampOn * 0.5);
+      rim.multiplyScalar(lerp(0.30, 0.20, night) * (1 - 0.4 * this.dim));
+    }
     const lightDir = this.sunDir.y > -0.03 ? this.sunDir : _tmpV.copy(this.sunDir).negate(); // moon light at night
     const ly = Math.max(0.18, Math.abs(lightDir.y));
     this.sun.position.set(focus.x + lightDir.x * 300, focus.y + ly * 300 + 20, focus.z + lightDir.z * 300);

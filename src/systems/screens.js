@@ -5,8 +5,8 @@
 import { h } from '../ui/ui.js';
 import '../ui/screens.css';
 import { exportSaveCode } from '../core/save.js';
-import { macroData } from '../world/heightfield.js';
-import { restoreMask } from '../world/restore.js';
+import { WorldMap } from './worldMap.js';
+import { regionAt } from '../world/heightfield.js';
 import { REGIONS } from '../data/regions.js';
 import { WEAPONS } from '../data/weapons.js';
 import * as ITEMDATA from '../data/items.js';
@@ -155,15 +155,13 @@ function head(title, sub, ref) {
     h('div.tw-title', {}, h('h2', {}, title), sub ? h('div.tw-sub', {}, sub) : null),
     h('button.tw-x', { title: '닫기 (Esc)', onclick: () => ref.close && ref.close() }, '×'));
 }
-function rgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
-function mix3(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
 
 export const screensSystem = {
   name: 'screens',
   _pauseDepth: 0,
   _pauseOpen: false,
   _book: null,
-  _mapBake: null,
+  _map: null,
 
   init(game) {
     this.game = game;
@@ -199,7 +197,6 @@ export const screensSystem = {
         if (game.mode === 'play' || game.mode === 'paused' || game.mode === 'title') this.openControls();
       }
     });
-    game.events.on('restore:changed', () => { if (this._book?.tab === 'map') this._renderBookTab(); });
     // 대장간·원주민 상점 진입점(염막 상점 / 쇠울음 상점 / 쇠말의 모루). 위치는 villages가 지은 뒤 늦게 읽는다.
     game.events.on('game:ready', () => this._registerShops());
   },
@@ -300,6 +297,7 @@ export const screensSystem = {
       if (this._journal && this._isTop(this._journal.el)) this._journal.close();
       else if (game.mode === 'play' && !game.ui.modalOpen && game.cutsceneDepth === 0) this.openJournal();
     }
+    try { this.map.tick(dt); } catch (e) { if (!this._mapErr) { this._mapErr = true; console.error('[map]', e); } }
     if (this._book && this._book.tab === 'map' && this._mapView) this._updateMapLive();
   },
 
@@ -892,144 +890,170 @@ export const screensSystem = {
       h('div.tw-fine', {}, `현재 칭호: ${st.title || '(없음)'}`), tsec));
   },
 
-  // ---- 지도
-  _bakeMap() {
-    if (this._mapBake) return this._mapBake;
-    const { data, N } = macroData();
-    const S = 512;
-    const base = new Uint8ClampedArray(S * S * 3), reg = new Uint8Array(S * S);
-    const LAND_LO = [52, 48, 41], LAND_HI = [96, 90, 78], ROCK = [70, 66, 62], INK = [12, 11, 10], SHALLOW = [30, 34, 38], DEEP = [14, 16, 19];
-    const Hh = (i, j) => data[clamp(j, 0, N - 1) * N + clamp(i, 0, N - 1)];
-    const rmap = restoreMask.regionMap;
-    let seed = 77;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
-      const hh = Hh(i, j), hl = Hh(i - 1, j), hr = Hh(i + 1, j), hu = Hh(i, j - 1), hd = Hh(i, j + 1);
-      const idx = j * S + i;
-      reg[idx] = rmap ? rmap[(j >> 1) * 256 + (i >> 1)] : 0;
-      let c;
-      if (hh < 0) c = mix3(SHALLOW, DEEP, clamp(-hh / 30, 0, 1));
-      else {
-        const slope = (Math.abs(hr - hl) + Math.abs(hd - hu)) / 8;
-        c = mix3(LAND_LO, LAND_HI, clamp(hh / 300, 0, 1));
-        if (slope > 0.8) c = mix3(c, ROCK, clamp((slope - 0.8) * 1.2, 0, 0.7));
-        const shade = clamp(1 + ((hl - hr) + (hu - hd)) * 0.025, 0.55, 1.35);
-        c = [c[0] * shade, c[1] * shade, c[2] * shade];
-        const b = Math.floor(hh / 40);
-        if (b > 0 && (b !== Math.floor(hr / 40) || b !== Math.floor(hd / 40))) c = mix3(c, INK, 0.35);
-      }
-      if ((hh >= 0) !== (hr >= 0) || (hh >= 0) !== (hd >= 0)) c = mix3(c, [150, 140, 122], 0.6);
-      const n = (rnd() - 0.5) * 7, o = idx * 3;
-      base[o] = c[0] + n; base[o + 1] = c[1] + n; base[o + 2] = c[2] + n;
-    }
-    this._mapBake = { S, base, reg, key: '', canvas: null };
-    return this._mapBake;
-  },
-  _maskKey() {
-    const d = restoreMask.data;
-    let a = 0;
-    for (let k = 0; k < d.length; k += 97) a = (a * 31 + d[k]) >>> 0;
-    const u = restoreMask.uniforms;
-    return `${a}:${u.uHarvestGlobal?.value ?? 0}:${u.uEmberGlobal?.value ?? 0}:${u.uBlightGlobal?.value ?? 0}`;
-  },
-  _mapCanvas() {
-    const bk = this._bakeMap();
-    const key = this._maskKey();
-    if (bk.canvas && bk.key === key) return bk.canvas;
-    const S = bk.S;
-    const cv = bk.canvas || document.createElement('canvas');
-    cv.width = S; cv.height = S;
-    const ctx = cv.getContext('2d');
-    const img = ctx.createImageData(S, S);
-    const d = img.data, m = restoreMask.data;
-    const u = restoreMask.uniforms;
-    // 채널: R = 수확된 땅(파스텔), G = 잿불(희망), B = 시듦. uRestoreGlobal은 이제 G의 옛 이름이다.
-    const gR = u.uHarvestGlobal?.value || 0, gG = u.uEmberGlobal?.value ?? u.uRestoreGlobal?.value ?? 0, gB = u.uBlightGlobal?.value || 0;
-    const pal = REGIONS.map((R) => rgb((R.harvestPalette || R.palette).high || '#e6d4dc'));
-    const EMBER = [255, 122, 42], BLIGHT = [96, 78, 120];
-    for (let p = 0; p < S * S; p++) {
-      const i = p % S, j = (p / S) | 0;
-      const q = (((j >> 1) * 256) + (i >> 1)) * 4;
-      const R = Math.max(m[q] / 255, gR), G = Math.max(m[q + 1] / 255, gG), B = Math.max(m[q + 2] / 255, gB);
-      const o = p * 3, w = p * 4;
-      let c = [bk.base[o], bk.base[o + 1], bk.base[o + 2]];
-      if (R > 0.02) { const pc = mix3(pal[bk.reg[p]] || [230, 212, 220], [240, 232, 236], 0.35); c = mix3(c, pc, R * 0.75); }
-      if (B > 0.02) { const lum = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; c = mix3(c, mix3([lum, lum, lum], BLIGHT, 0.45), B * 0.7); }
-      if (G > 0.02) c = mix3(c, mix3(c, EMBER, 0.55), G * 0.8);
-      d[w] = c[0]; d[w + 1] = c[1]; d[w + 2] = c[2]; d[w + 3] = 255;
-    }
-    ctx.putImageData(img, 0, 0);
-    const g = ctx.createRadialGradient(S / 2, S / 2, S * 0.3, S / 2, S / 2, S * 0.74);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.55)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
-    ctx.strokeStyle = 'rgba(160,150,135,.28)'; ctx.lineWidth = 1; ctx.strokeRect(6.5, 6.5, S - 13, S - 13);
-    bk.canvas = cv; bk.key = key;
-    return cv;
-  },
-  _restSites() {
-    const game = this.game;
-    let src = null;
-    try { src = game.sys.restSites?.mapPoints?.() || null; } catch (_) { src = null; }
-    if (!src) src = game.sys.restSites?.sites;
-    if (src && !Array.isArray(src)) src = Object.entries(src).map(([id, s]) => ({ id, ...s }));
-    const list = (src && src.length ? src : REST_FALLBACK).map((s) => ({
-      id: s.id, name: s.name || s.label || s.id, kind: s.kind || s.type || 'lamp',
-      x: s.x ?? s.pos?.x ?? s.pos?.[0], z: s.z ?? s.pos?.z ?? s.pos?.[2] ?? s.pos?.[1], interior: s.interior != null && s.interior !== false, visitedFlag: typeof s.visited === 'boolean' ? s.visited : undefined,
-    })).filter((s) => Number.isFinite(s.x) && Number.isFinite(s.z) && !s.interior);
-    const visited = new Set(game.state.rest?.visited || []);
-    for (const s of list) s.visited = s.visitedFlag ?? visited.has(s.id);
-    return list;
-  },
+  // ---- 지도 (그림·안개·표식 자료는 systems/worldMap.js)
+  /** 지도 자료(안개, 직접 찍는 표식, 나침반 표식). hud도 game.sys.screens.map 으로 읽는다. */
+  get map() { return this._map || (this._map = new WorldMap(this.game)); },
+  onSave() { try { this._map?.commit(); } catch (_) { /* ignore */ } },
   _renderMap(body) {
-    const game = this.game, st = game.state;
-    const wrap = h('div.tw-map');
-    const view = h('div.tw-map-view');
-    const cv = this._mapCanvas();
-    const img = h('img', { src: cv.toDataURL(), alt: '', draggable: 'false' });
-    view.appendChild(img);
-    const pct = (x, z) => [((x + 1024) / 2048) * 100, ((z + 1024) / 2048) * 100];
-    const place = (el, x, z) => { const [l, t] = pct(x, z); el.style.left = `${l}%`; el.style.top = `${t}%`; return el; };
-    for (const R of REGIONS) if (R.center) view.appendChild(place(h('div.tw-map-label', {}, R.name), R.center[0], R.center[1]));
+    const game = this.game, M = this.map;
+    M.commit();
+    const VS = 600; // 화면 캔버스 한 변(px)
+    const cv = h('canvas', { width: VS, height: VS });
+    const layer = h('div.tw-map-layer');
+    const view = h('div.tw-map-view', {}, cv, layer);
     const tip = h('div.tw-map-tip');
-    const sites = this._restSites();
+    const p0 = game.player.pos;
+    const prev = this._mapState;
+    const V = this._mapState = prev && prev.owner === game.state ? prev : { owner: game.state, cx: 0, cz: 0, zoom: 1, sel: null };
+    const clampView = () => {
+      V.zoom = clamp(V.zoom, 1, 8);
+      const half = 1024 / V.zoom;
+      V.cx = clamp(V.cx, -1024 + half, 1024 - half); V.cz = clamp(V.cz, -1024 + half, 1024 - half);
+    };
+    const toPct = (x, z) => { const span = 2048 / V.zoom; return [((x - (V.cx - span / 2)) / span) * 100, ((z - (V.cz - span / 2)) / span) * 100]; };
+    const toWorld = (ev) => { const r = view.getBoundingClientRect(), span = 2048 / V.zoom; return [V.cx - span / 2 + ((ev.clientX - r.left) / r.width) * span, V.cz - span / 2 + ((ev.clientY - r.top) / r.height) * span]; };
+    const items = []; // {el, x, z}
+    const put = (el, x, z, tipText, onClick) => {
+      items.push({ el, x, z });
+      if (tipText) { el.addEventListener('mouseenter', () => { tip.textContent = typeof tipText === 'function' ? tipText() : tipText; }); el.addEventListener('mouseleave', () => { tip.textContent = ''; }); }
+      if (onClick) el.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(ev); });
+      layer.appendChild(el);
+      return el;
+    };
+    const dist = (x, z) => Math.round(Math.hypot(x - game.player.pos.x, z - game.player.pos.z));
     const canTravel = !!game.sys.restSites?.fastTravel;
-    for (const s of sites) {
-      const el = place(h('button.tw-map-site.' + (s.kind === 'hearth' ? 'hearth' : 'lamp') + (s.visited ? '.visited' : ''), {
-        title: s.name,
-        onmouseenter: () => { tip.textContent = `${s.name}${s.kind === 'hearth' ? ' · 쉼터(화덕)' : ' · 쉼터(흰 등)'}${s.visited ? (canTravel ? ' · 클릭해 이동' : '') : ' · 미방문'}`; },
-        onmouseleave: () => { tip.textContent = ''; },
-        onclick: async () => {
-          if (!s.visited || !canTravel) return;
+    const inFight = () => (game.sys.enemies?.aggroCount | 0) > 0 || !!game.sys.bosses?.active;
+    // 지역 이름(가 보지 않은 곳은 흐리게)과 권장 레벨
+    const rows = M.regionRows();
+    for (const R of rows) if (R.center) put(h('div.tw-map-label' + (R.known ? '' : '.unk'), {}, h('b', {}, R.name), R.level ? h('i', {}, `권장 레벨 ${R.level[0]}~${R.level[1]}`) : null), R.center[0], R.center[1]);
+    // 마을
+    for (const v of M.villages()) if (v.found) put(h('div.tw-map-ic.village', { title: v.name }, h('span', {}, '⌂'), h('em', {}, v.name)), v.x, v.z, () => `${v.name} · 마을 · ${dist(v.x, v.z)} m`);
+    // 봉화탑
+    for (const b of M.beacons()) if (b.found || b.lit) put(h('div.tw-map-ic.beacon' + (b.lit ? '.lit' : ''), {}, h('span', {}, '▲')), b.x, b.z, () => `${b.name}${b.lit ? ' · 불을 올렸다' : ''} · ${dist(b.x, b.z)} m`);
+    // 보스
+    for (const B of M.bosses()) if (B.found) put(h('div.tw-map-ic.boss' + (B.down ? '.done' : ''), {}, h('span', {}, '☠')), B.x, B.z, () => `${B.full}${B.deep ? ' · 깊은목 아래' : ''}${B.down ? ' · 쓰러뜨렸다' : ' · 보스'} · ${dist(B.x, B.z)} m`);
+    // 탐험 장소(발견한 것만)
+    for (const P of M.pois()) {
+      if (!P.found) continue;
+      const el = put(h('div.tw-map-ic.poi' + (P.cleared ? '.done' : ''), {}, h('span', {}, P.icon)), P.x, P.z,
+        () => `${P.name} · ${P.label} · 권장 레벨 ${P.level ?? '?'}${P.cleared ? ' · 끝냈다' : ''}${P.glide && !P.cleared ? ' · 활공으로 닿는다' : ''} · ${dist(P.x, P.z)} m`,
+        () => { M.setWaypoint(P.x, P.z); sfx(game, 'ui'); refreshWp(); });
+      el.style.setProperty('--c', P.color);
+    }
+    // 쉼터: 발견한 곳은 밝게(누르면 빠른 이동), 지도에 드러났지만 가 보지 않은 곳은 흐리게
+    for (const s of M.restSites()) {
+      if (!s.found && !M.seenAt(s.x, s.z)) continue;
+      put(h('button.tw-map-site.' + s.kind + (s.found ? '.visited' : '') + (s.last ? '.last' : '')), s.x, s.z,
+        () => `${s.name} · ${s.kind === 'hearth' ? '쉼터(화덕)' : '쉼터(흰 등)'}${s.found ? (canTravel ? ' · 누르면 빠른 이동' : '') : ' · 아직 가 보지 않았다'} · ${dist(s.x, s.z)} m`,
+        async () => {
+          if (!s.found || !canTravel) return;
+          if (inFight()) { tip.textContent = '싸우는 중에는 빠른 이동을 할 수 없다.'; sfx(game, 'uiDeny'); return; }
           const ok = await this.confirm({ text: `'${s.name}'${toRo(s.name)} 이동한다.`, yes: '이동', no: '취소' });
           if (!ok) return;
           this._closeAll();
           game.sys.restSites.fastTravel(s.id);
-        },
-      }), s.x, s.z);
-      view.appendChild(el);
+        });
     }
-    for (const [n, x, z] of BEACONS) {
-      const lit = !!(game.flag('beacon.' + n) || game.flag('bell.' + n));
-      view.appendChild(place(h('div.tw-map-beacon' + (lit ? '.lit' : ''), { title: `봉화탑 ${n}` }), x, z));
-    }
-    if (st.mark && Number.isFinite(st.mark.x)) view.appendChild(place(h('div.tw-map-mark', { title: '낙과 자국' }), st.mark.x, st.mark.z));
-    for (const [, m] of game.sys.hud?.markers || []) if (Number.isFinite(m.x)) view.appendChild(place(h('div.tw-map-q', { title: m.label || '' }, m.icon || '◆'), m.x, m.z));
+    // 추적 중인 목표(나침반에 올라 있는 표식)
+    for (const [, m] of game.sys.hud?.markers || []) if (Number.isFinite(m.x)) put(h('div.tw-map-q', {}, m.icon || '◆'), m.x, m.z, () => `${m.label || '목표'} · ${dist(m.x, m.z)} m`);
+    // 직접 찍는 표식, 나
+    const wpEl = put(h('div.tw-map-wp', {}, '▼'), 0, 0, () => { const w = M.waypoint; return w ? `표식 · ${dist(w.x, w.z)} m · 누르면 지운다` : ''; }, () => { M.setWaypoint(null); sfx(game, 'ui'); refreshWp(); });
+    const wpItem = items[items.length - 1];
     const me = h('div.tw-map-me');
-    view.appendChild(me);
-    this._mapView = { me, place };
-    this._updateMapLive();
+    layer.appendChild(me);
+    const wpNote = h('div.tw-map-wpnote');
+    const layout = () => {
+      for (const it of items) {
+        const [l, t] = toPct(it.x, it.z);
+        const vis = l > -3 && l < 103 && t > -3 && t < 103;
+        it.el.style.display = vis && it.el !== wpEl ? '' : it.el === wpEl && vis && M.waypoint ? '' : 'none';
+        if (vis) { it.el.style.left = `${l.toFixed(2)}%`; it.el.style.top = `${t.toFixed(2)}%`; }
+      }
+      layer.classList.toggle('far', V.zoom < 1.8);
+    };
+    const refreshWp = () => {
+      const w = M.waypoint;
+      if (w) { wpItem.x = w.x; wpItem.z = w.z; }
+      wpNote.textContent = w ? `표식까지 ${dist(w.x, w.z)} m. 나침반에 ▼로 보인다.` : '지도를 누르면 표식을 찍는다. 표식은 나침반에 보인다.';
+      layout();
+    };
+    const redraw = () => { clampView(); M.draw(cv, V); layout(); this._mapView.ver = M.version; this._mapView.key = ''; this._updateMapLive(); };
+    const zoomAt = (f, wx, wz) => {
+      const z0 = V.zoom; V.zoom = clamp(V.zoom * f, 1, 8);
+      if (wx !== undefined) { const k = z0 / V.zoom; V.cx = wx + (V.cx - wx) * k; V.cz = wz + (V.cz - wz) * k; }
+      redraw();
+    };
+    // 끌어서 옮기기 · 휠로 확대 · 눌러서 표식
+    let drag = null;
+    view.addEventListener('pointerdown', (ev) => { if (ev.button !== 0) return; drag = { x: ev.clientX, y: ev.clientY, cx: V.cx, cz: V.cz, moved: false }; try { view.setPointerCapture(ev.pointerId); } catch (_) { /* ignore */ } });
+    view.addEventListener('pointermove', (ev) => {
+      if (!drag) return;
+      const r = view.getBoundingClientRect(), span = 2048 / V.zoom;
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      drag.moved = true; view.classList.add('drag');
+      V.cx = drag.cx - (dx / r.width) * span; V.cz = drag.cz - (dy / r.height) * span;
+      redraw();
+    });
+    const endDrag = (ev) => {
+      if (!drag) return;
+      const d = drag; drag = null; view.classList.remove('drag');
+      if (d.moved || ev.type !== 'pointerup') return;
+      if (ev.target !== view && ev.target !== cv && ev.target !== layer && !ev.target.classList?.contains('tw-map-label')) return;
+      const [wx, wz] = toWorld(ev);
+      M.setWaypoint(wx, wz); sfx(game, 'ui'); refreshWp();
+    };
+    view.addEventListener('pointerup', endDrag);
+    view.addEventListener('pointercancel', endDrag);
+    view.addEventListener('wheel', (ev) => { ev.preventDefault(); const [wx, wz] = toWorld(ev); zoomAt(ev.deltaY < 0 ? 1.25 : 0.8, wx, wz); }, { passive: false });
+    view.addEventListener('contextmenu', (ev) => { ev.preventDefault(); M.setWaypoint(null); refreshWp(); });
+    const btns = h('div.tw-map-btns', {},
+      h('button.btn.sm.ghost', { title: '확대', onclick: () => zoomAt(1.5, V.cx, V.cz) }, '+'),
+      h('button.btn.sm.ghost', { title: '축소', onclick: () => zoomAt(1 / 1.5, V.cx, V.cz) }, '−'),
+      h('button.btn.sm.ghost', { title: '내 자리로', onclick: () => { V.cx = game.player.pos.x; V.cz = game.player.pos.z; if (V.zoom < 2.5) V.zoom = 2.5; redraw(); } }, '내 자리'),
+      h('button.btn.sm.ghost', { title: '섬 전체', onclick: () => { V.zoom = 1; V.cx = 0; V.cz = 0; redraw(); } }, '전체'));
+    view.appendChild(btns);
+
+    // ---- 오른쪽: 지역 표, 범례
+    const regList = h('div.tw-map-regs');
+    const here = regionAt(p0.x, p0.z);
+    for (const R of rows) {
+      const S = R.sum;
+      const line = !R.known ? '가 보지 않은 곳' : S ? `장소 ${S.found}/${S.total} · 끝낸 곳 ${S.cleared}${S.bossName && S.bossFound ? ` · ${S.bossName}${S.bossDown ? ' 처치' : ''}` : ''}` : `둘러본 땅 ${Math.round(R.seen * 100)}%`;
+      const row = h('button.tw-map-reg' + (R.known ? '' : '.unk') + (here === R.id ? '.here' : ''), {
+        onclick: () => { if (!R.center) return; V.cx = R.center[0]; V.cz = R.center[1]; V.zoom = Math.max(V.zoom, 2.2); redraw(); },
+      }, h('i.sw', { style: { background: R.color } }), h('span.nm', {}, R.name), h('span.lv', {}, R.level ? `권장 ${R.level[0]}~${R.level[1]}` : ''),
+      h('span.ln', {}, line), h('span.bar', {}, h('i', { style: { width: `${Math.round(R.seen * 100)}%` } })));
+      regList.appendChild(row);
+    }
+    const kinds = new Map();
+    for (const P of M.pois()) if (!kinds.has(P.type)) kinds.set(P.type, P);
     const legend = h('div.tw-map-legend', {},
-      h('div', {}, h('i.sw.pastel'), '수확된 땅'), h('div', {}, h('i.sw.blight'), '시듦'), h('div', {}, h('i.sw.ember'), '잿불'),
-      h('div', {}, h('i.dot.lamp'), '쉼터(흰 등)'), h('div', {}, h('i.dot.hearth'), '쉼터(화덕)'), h('div', {}, h('i.dot.beacon'), '봉화탑'), h('div', {}, h('i.dot.mark'), '낙과 자국'),
-      tip);
-    wrap.append(view, legend);
+      h('div', {}, h('i.dot.me'), '나'), h('div', {}, h('i.dot.wp'), '직접 찍은 표식'),
+      h('div', {}, h('i.dot.lamp'), '쉼터(흰 등)'), h('div', {}, h('i.dot.hearth'), '쉼터(화덕)'),
+      h('div', {}, h('i.gl', {}, '⌂'), '마을'), h('div', {}, h('i.gl.boss', {}, '☠'), '보스'), h('div', {}, h('i.gl.beacon', {}, '▲'), '봉화탑'),
+      ...[...kinds.values()].map((P) => h('div', {}, h('i.gl', { style: { color: P.color } }, P.icon), P.label)),
+      h('div', {}, h('i.sw.road'), '길'), h('div', {}, h('i.sw.fog'), '가 보지 않은 곳'));
+    const total = h('div.tw-map-total', {}, `둘러본 땅 ${Math.round(M.explored() * 100)}%`);
+    const side = h('div.tw-map-side', {}, h('h3', {}, '지역'), regList, total, h('h3', {}, '범례'), legend, wpNote, tip,
+      h('div.tw-fine', {}, '끌어서 옮기고, 휠로 확대한다. 쉼터를 누르면 빠른 이동, 빈 곳을 누르면 표식.'));
+    const wrap = h('div.tw-map', {}, view, side);
     body.appendChild(wrap);
+    this._mapView = { me, toPct, redraw, ver: -1, key: '' };
+    if (!prev || prev.owner !== game.state) { V.cx = clamp(p0.x, -600, 600); V.cz = clamp(p0.z, -600, 600); V.zoom = 1.6; }
+    refreshWp();
+    redraw();
   },
   _updateMapLive() {
     const v = this._mapView; if (!v) return;
+    if (v.ver !== this.map.version) { v.redraw(); return; }
     const p = this.game.player;
-    v.place(v.me, p.pos.x, p.pos.z);
-    v.me.style.transform = `translate(-50%, -50%) rotate(${(Math.PI - p.yaw) * 180 / Math.PI}deg)`;
+    const [l, t] = v.toPct(p.pos.x, p.pos.z);
+    const key = `${l.toFixed(1)}|${t.toFixed(1)}|${Math.round((Math.PI - p.yaw) * 30)}`;
+    if (key === v.key) return;
+    v.key = key;
+    v.me.style.left = `${l.toFixed(2)}%`; v.me.style.top = `${t.toFixed(2)}%`;
+    v.me.style.transform = `translate(-50%, -50%) rotate(${((Math.PI - p.yaw) * 180 / Math.PI).toFixed(0)}deg)`;
   },
 
   // ------------------------------------------------------------------ settings

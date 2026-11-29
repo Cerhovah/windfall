@@ -1,5 +1,5 @@
 // 등불 (lantern) — GDD 3.3, 5.4 ('lantern'), 11.2, 12.1, 14.4 (B1).
-// The only dynamic light in the game: one PointLight (r 9 m, #ffb070, 1.4, no shadow) carried at the hip.
+// The only dynamic light in the game: one PointLight (r 9 m, #ffb070, 4.4 = 1.4 x pi for physical light units, no shadow) carried at the hip.
 // L toggles it. Oil (state.items.oil, max 100, refilled by items.refill on 'rest', +50 per 등불 기름) drains
 // while lit (100 = 10 minutes) x stats.derived.oilUseMul; radius + stats.derived.lanternRadiusAdd. The lamp
 // goes out at 0. player.lantern tells enemies (light detection x1.8, handled by enemies), the sky (night sight
@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { GeoBuilder, maleumSay, sfx } from './bells.js';
 
-export const LANTERN = { range: 9, color: '#ffb070', intensity: 1.4, decay: 1, drainPerSec: 100 / 600, oilMax: 100 };
+export const LANTERN = { range: 9, color: '#ffb070', intensity: 4.4, decay: 1, drainPerSec: 100 / 600, oilMax: 100 };
 const _v = new THREE.Vector3();
 const HANG = -0.17; // lantern body centre below the belt hook (socket local)
 

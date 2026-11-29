@@ -328,8 +328,12 @@ export function stageOf(game) { return game.sys.systemUI?.stage ?? game.state?.s
 /** Pick a stage-specific line from [s1, s2, s3]. */
 export function byStage(game, lines) { const s = stageOf(game); return lines[Math.max(0, Math.min(lines.length - 1, s - 1))]; }
 
+/** 자유 탐험(state.mode 'open')인가. 이 파일의 이야기 전용 도우미(마름 목소리·하솔 속삭임·당도·작황 시계)는 자유 탐험에서 아무것도 하지 않는다. */
+export const openMode = (game) => game?.state?.mode === 'open';
+
 /** maleum.say(key, vars) with a plain toast fallback. */
 export function maleumSay(game, key, vars, fallback) {
+  if (openMode(game)) return false;
   const m = game.maleum?.say ? game.maleum : game.sys.systemUI;
   if (m?.say) { try { m.say(key, vars); return true; } catch (e) { console.error('[maleum.say]', key, e); } }
   if (fallback) game.ui?.toast?.(fallback);
@@ -338,6 +342,7 @@ export function maleumSay(game, key, vars, fallback) {
 
 /** maleum.stack(lines) with toast fallback. */
 export function maleumStack(game, lines) {
+  if (openMode(game)) return;
   const m = game.maleum?.stack ? game.maleum : game.sys.systemUI;
   if (m?.stack) { try { m.stack(lines); return; } catch (e) { console.error('[maleum.stack]', e); } }
   for (const l of lines) game.ui?.toast?.(l, '', 3200);
@@ -346,6 +351,7 @@ export function maleumStack(game, lines) {
 /** Hasol's whisper channel (left-edge handwriting). dialog.whisper is the single owner; systemUI.hasol delegates
  *  to it, so it is only a fallback here. Last resort is a subtitle. Returns the whisper promise when there is one. */
 export function hasolWhisper(game, text, seconds = 4) {
+  if (openMode(game)) return undefined;
   const d = game.sys.dialog;
   if (d?.whisper) { try { return d.whisper(text, seconds); } catch (_) { /* fall through */ } }
   const ui = game.sys.systemUI;
@@ -368,6 +374,7 @@ export function sfx(game, name, opts) {
 
 /** stats.addSugar with direct-state fallback. */
 export function addSugar(game, delta, reason) {
+  if (openMode(game)) return;
   const s = game.sys.stats;
   if (s?.addSugar) { try { s.addSugar(delta, reason); return; } catch (e) { console.error('[addSugar]', e); } }
   const st = game.state;
@@ -379,6 +386,7 @@ export function getSugar(game) { return game.sys.stats?.sugar ?? game.state?.sug
 
 /** Change the harvest clock through regression (owner) with a state fallback. */
 export function addClock(game, delta, reason) {
+  if (openMode(game)) return 0;
   const r = game.sys.regression;
   if (r?.addClock) return r.addClock(delta, reason);
   const L = game.state.ledger;
@@ -416,6 +424,8 @@ export const BEACONS = [
   { n: 5, key: 'ashsnow', name: '재눈 봉화탑', region: 4, x: 120, z: -830, village: 'yeommak', need: 3, speaker: 'jaehee', minChapter: 8 },
 ];
 export const BEACON_FULL = { sugar: -8, clock: -1, radius: 240 };
+/** 자유 탐험에서 봉화 하나를 처음 붙였을 때의 보상 */
+export const BEACON_OPEN_REWARD = { xp: 300, coin: 60 };
 
 const COMPANION_LINES = {
   jaehee: ['불은 혼자 붙이는 게 아니다. 손 대라.', '…이 불은 우리 거다. 그쪽 것도 아니고, 저쪽 것도 아니고.'],
@@ -590,6 +600,8 @@ export const bellsSystem = {
     const T = this.towers[n - 1];
     if (!T) return false;
     const g = this.game;
+    // 자유 탐험: 봉화는 지역 목표다. 조건 없이 언제든 붙일 수 있다.
+    if (openMode(g)) return true;
     if (g.flag('beacon.open.' + n) || g.flag('beacon.route')) return true;
     const ch = g.state.chapter || 1;
     if (n === 5) return ch >= T.minChapter;
@@ -608,7 +620,9 @@ export const bellsSystem = {
     if (!T || this.busy) return false;
     const fromQuest = opts.native !== undefined || opts.with !== undefined;
     const lit = this.isLit(n);
-    const companion = opts.companion ?? (opts.native !== undefined ? !!opts.native : this.hasCompanion(n));
+    const open = openMode(g);
+    // 자유 탐험: 혼자서도 온전히 타오른다(신뢰·동행 조건 없음)
+    const companion = open ? true : (opts.companion ?? (opts.native !== undefined ? !!opts.native : this.hasCompanion(n)));
     if (lit && (g.flag('beacon.' + n + '.native') || !companion)) { if (fromQuest) g.setFlag('bell.' + n, true); return false; }
     if (!lit && !opts.force && !fromQuest && !this.canLight(n)) return false;
     this.busy = true;
@@ -627,7 +641,7 @@ export const bellsSystem = {
           return { pos: _v, look: _lk.set(cx, cy + 2.2 + k * 2, cz) };
         },
       });
-      if (companion && T.speaker && !opts.with) {
+      if (companion && T.speaker && !opts.with && !open) {
         const lines = COMPANION_LINES[T.speaker] || [];
         const say = g.sys.dialog?.say;
         if (say) { try { say.call(g.sys.dialog, T.speaker, [lines[rekindle ? 1 : 0] || lines[0]], { auto: true }); } catch (_) { /* ignore */ } }
@@ -656,6 +670,13 @@ export const bellsSystem = {
       g.setFlag('bell.' + n, true);
       if (full) g.setFlag('beacon.' + n + '.native', true);
       if (!fromQuest) g.events.emit('beacon:lit', { n, native: full, rekindle, region: T.region, pos: T.center.clone() });
+      if (open && !rekindle) {
+        // 지역 목표 보상: 경험치와 은화
+        g.sys.stats?.addEssence?.(BEACON_OPEN_REWARD.xp, 'beacon');
+        g.sys.stats?.addSalt?.(BEACON_OPEN_REWARD.coin, 'beacon');
+        let litN = 0; for (let i = 1; i <= this.towers.length; i++) if (g.flag('beacon.' + i)) litN++;
+        g.sys.hud?.loot?.({ tier: 'epic', tag: `봉화 ${litN}/${this.towers.length}`, text: `${T.name}에 불을 붙였다`, sub: `경험치 +${BEACON_OPEN_REWARD.xp} · 은화 +${BEACON_OPEN_REWARD.coin}`, big: true });
+      }
       await this.timeline.wait(1.6);
       maleumStack(g, [byStage(g, ['[경고] 등록되지 않은 불입니다.', '[경고] 미등록 발화. 기록.', '[수확] 그 불을 꺼라.'])]);
       if (!full) hasolWhisper(g, ALONE_LINE, 5);
@@ -672,7 +693,7 @@ export const bellsSystem = {
   _label(T) {
     const n = T.n;
     if (this.isLit(n)) {
-      if (!this.game.flag('beacon.' + n + '.native') && this.hasCompanion(n)) return `${T.name} — 함께 다시 지피기`;
+      if (!openMode(this.game) && !this.game.flag('beacon.' + n + '.native') && this.hasCompanion(n)) return `${T.name} — 함께 다시 지피기`;
       return `${T.name} — 타오르는 중`;
     }
     return this.canLight(n) ? `${T.name} — 불 붙이기` : `${T.name} — 식은 재`;
@@ -681,7 +702,7 @@ export const bellsSystem = {
   _interact(T) {
     const g = this.game, n = T.n;
     if (this.isLit(n)) {
-      if (!g.flag('beacon.' + n + '.native') && this.hasCompanion(n)) { this.light(n); return; }
+      if (!openMode(g) && !g.flag('beacon.' + n + '.native') && this.hasCompanion(n)) { this.light(n); return; }
       g.ui?.subtitle?.('불길이 바람을 거슬러 선다. 멀리서도 보일 것이다.', 3);
       return;
     }

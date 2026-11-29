@@ -3,13 +3,16 @@
 // 끝낸 의뢰는 쉼터에서 쉬면 새 의뢰로 바뀐다. 상태는 state.bounties (systems/bounties.js).
 import { POIS, REGION_LEVEL } from './pois.js';
 
-/** 게시판 자리(마을 광장 가장자리). yaw = 판이 바라보는 쪽. regions = 이 게시판이 다루는 지역(앞의 것이 주 지역). */
+/**
+ * 게시판: 마을마다 이미 서 있는 알림판(villages 시스템의 board)을 그대로 쓴다. 자리는 여기 두지 않는다.
+ * regions = 이 게시판이 다루는 지역(앞의 것이 주 지역).
+ */
 export const BOARDS = [
-  { village: 'binul', name: '빈울 게시판', x: -548, z: 606, yaw: 2.2, regions: [0] },
-  { village: 'yeommak', name: '염막 게시판', x: 654, z: 696, yaw: -1.3, regions: [1] },
-  { village: 'soeul', name: '쇠울음 게시판', x: 508, z: -190, yaw: 2.8, regions: [2] },
-  { village: 'iki', name: '이끼사원 게시판', x: -510, z: -192, yaw: -2.3, regions: [3] },
-  { village: 'bingmak', name: '빙막 게시판', x: -130, z: -632, yaw: 0.9, regions: [4, 5] },
+  { village: 'binul', name: '빈울 게시판', regions: [0] },
+  { village: 'yeommak', name: '염막 게시판', regions: [1] },
+  { village: 'soeul', name: '쇠울음 게시판', regions: [2] },
+  { village: 'iki', name: '이끼사원 게시판', regions: [3] },
+  { village: 'bingmak', name: '빙막 게시판', regions: [4, 5] },
 ];
 export const BOARD_BY_VILLAGE = Object.fromEntries(BOARDS.map((B) => [B.village, B]));
 export const SLOTS = 3;

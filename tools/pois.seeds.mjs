@@ -18,7 +18,7 @@ export const ROAD_PLAN = [
  *   camp   : foes [[종류, 수]…], elite [종류, [접사…]]
  *   chest  : guard [[종류, 수]…] (지키는 적) 또는 glide: true (걸어서는 못 가는 자리. 근처 높은 곳에서 뛰어 활공한다)
  *   ruin   : reward 에 weapon | armor | charm 하나가 꼭 들어간다. guard 는 선택
- *   boss   : boss { kind, name, affixes[2], mul(체력·피해 배율), scale, adds }
+ *   boss   : boss { kind, name, affixes[2], mul(레벨 배율: 체력과 피해), hp(체력만 더 곱한다), scale, adds }
  *   vista  : 없음(주변 장소를 지도에 밝힌다)
  *   shrine : trial { mode: 'waves'(제한 시간 안에 모두 처치) | 'nohit'(한 대도 맞지 않고 모두 처치), time, waves [[[종류, 수]…]…] }
  */
@@ -30,14 +30,14 @@ export const SEEDS = [
   { type: 'camp', name: '북쪽 들머리 야영지', at: [-484, 116], region: 0, foes: [['chaff', 3], ['shell', 1]], elite: ['shell', ['sturdy']], reward: { items: [['herb', 3], ['flaskShard', 1]] } },
   { type: 'camp', name: '남쪽 둔덕 야영지', at: [-88, 644], region: 0, foes: [['chaff', 4], ['unripe', 1]], elite: ['unripe', ['volatile']], reward: { items: [['scrap', 5], ['emberPot', 2]] } },
   { type: 'shrine', name: '들판 도전 제단', at: [-328, 716], region: 0, trial: { mode: 'waves', time: 90, waves: [[['chaff', 4]], [['chaff', 3], ['shell', 1]], [['shell', 2], ['unripe', 1]]] }, reward: { items: [['whetstone', 2], ['coreStone', 1]] } },
-  { type: 'boss', name: '녹슨 선임병의 자리', at: [-592, 248], region: 0, boss: { kind: 'shell', name: '녹슨 선임병', affixes: ['sturdy', 'command'], mul: 2.2, scale: 1.4, adds: [['chaff', 3]] }, reward: { weapon: 'spear', items: [['coreStone', 1]] } },
+  { type: 'boss', name: '녹슨 선임병의 자리', at: [-592, 248], region: 0, boss: { kind: 'shell', name: '녹슨 선임병', affixes: ['sturdy', 'command'], mul: 1.5, hp: 2.8, scale: 1.4, adds: [['chaff', 3]] }, reward: { weapon: 'spear', items: [['coreStone', 1]] } },
   { type: 'ruin', name: '남쪽 물가 옛터', at: [-400, 800], region: 0, reward: { charm: 'rusty_nail', items: [['herb', 3]] } },
   { type: 'chest', name: '서쪽 벼랑 상자', at: [-784, 464], region: 0, guard: [['shell', 2]], reward: { items: [['saltPinch', 4], ['scrap', 3]] } },
   { type: 'vista', name: '서쪽 끝 바위', at: [-844, 224], region: 0 },
   { type: 'chest', name: '바람골 상자', at: [-150, 760], region: 0, guard: [['unripe', 2], ['chaff', 2]], reward: { items: [['flaskShard', 1], ['essenceLump', 1]] } },
   // ------------------------------------------------------------------ 1 소금무덤 해안 (10)
   { type: 'camp', name: '갯바위 야영지', at: [476, 296], region: 1, foes: [['crab', 3], ['chaff', 2]], elite: ['crab', ['swift']], reward: { items: [['herb', 4], ['saltPinch', 4]] } },
-  { type: 'boss', name: '큰집게의 갯벌', at: [200, 500], region: 1, boss: { kind: 'crab', name: '큰집게', affixes: ['sturdy', 'swift'], mul: 2.2, scale: 1.55, adds: [['crab', 2]] }, reward: { armor: 'crabshell', items: [['coreStone', 1]] } },
+  { type: 'boss', name: '큰집게의 갯벌', at: [200, 500], region: 1, boss: { kind: 'crab', name: '큰집게', affixes: ['sturdy', 'swift'], mul: 1.5, hp: 2.8, scale: 1.55, adds: [['crab', 2]] }, reward: { armor: 'crabshell', items: [['coreStone', 1]] } },
   { type: 'camp', name: '동쪽 모래톱 야영지', at: [728, 260], region: 1, foes: [['shell', 2], ['crab', 2]], elite: ['hunter', ['swift']], reward: { items: [['whetstone', 1], ['scrap', 5]] } },
   { type: 'shrine', name: '소금 도전 제단', at: [116, 752], region: 1, trial: { mode: 'nohit', time: 0, waves: [[['crab', 2], ['chaff', 2]], [['unripe', 2], ['crab', 1]]] }, reward: { items: [['coreStone', 1], ['tonic', 2]] } },
   { type: 'chest', name: '갯벌 한가운데 상자', at: [560, 452], region: 1, guard: [['crab', 2], ['unripe', 1]], reward: { weapon: 'harpoon', items: [['saltPinch', 3]] } },
@@ -51,7 +51,7 @@ export const SEEDS = [
   { type: 'camp', name: '벼랑 위 야영지', at: [356, -40], region: 2, foes: [['mole', 2], ['shell', 2]], elite: ['shell', ['plate']], reward: { items: [['whetstone', 2], ['scrap', 4]] } },
   { type: 'shrine', name: '쇠울음 도전 제단', at: [632, -520], region: 2, trial: { mode: 'waves', time: 110, waves: [[['shell', 3]], [['mole', 2], ['chaff', 3]], [['hunter', 1], ['shell', 2]]] }, reward: { items: [['coreStone', 2], ['whetstone', 1]] } },
   { type: 'ruin', name: '버려진 제련소', at: [236, -256], region: 2, guard: [['shell', 2]], reward: { weapon: 'axe' } },
-  { type: 'boss', name: '단맛패 두목의 천막', at: [500, -436], region: 2, boss: { kind: 'hunter', name: '단맛패 두목', affixes: ['swift', 'leech'], mul: 2.0, scale: 1.25, adds: [['shell', 2]] }, reward: { weapon: 'chain', items: [['coreStone', 1]] } },
+  { type: 'boss', name: '단맛패 두목의 천막', at: [500, -436], region: 2, boss: { kind: 'hunter', name: '단맛패 두목', affixes: ['swift', 'leech'], mul: 1.4, hp: 2.6, scale: 1.25, adds: [['shell', 2]] }, reward: { weapon: 'chain', items: [['coreStone', 1]] } },
   { type: 'vista', name: '동쪽 고원 끝', at: [812, -256], region: 2 },
   { type: 'chest', name: '서쪽 고원 끝 상자', at: [280, -456], region: 2, glide: true, reward: { items: [['coreStone', 1], ['scrap', 4]] } },
   { type: 'chest', name: '틈새골 상자', at: [560, 96], region: 2, glide: true, reward: { items: [['flaskShard', 1], ['emberPot', 2]] } },
@@ -69,14 +69,14 @@ export const SEEDS = [
   { type: 'camp', name: '숲 북쪽 야영지', at: [-364, -544], region: 3, foes: [['pilgrim', 2], ['shell', 2]], elite: ['deer', ['sturdy']], reward: { items: [['coreStone', 1], ['herb', 4]] } },
   { type: 'chest', name: '서쪽 늪 상자', at: [-808, -376], region: 3, guard: [['deer', 1], ['chaff', 2]], reward: { items: [['flaskShard', 1], ['tonic', 2]] } },
   { type: 'ruin', name: '서쪽 끝 돌집', at: [-868, -64], region: 3, reward: { charm: 'moss_pouch', items: [['herb', 4]] } },
-  { type: 'boss', name: '큰뿔의 빈터', at: [-544, -508], region: 3, boss: { kind: 'deer', name: '짓무른 큰뿔', affixes: ['shield', 'swift'], mul: 2.0, scale: 1.5, adds: [['pilgrim', 2]] }, reward: { armor: 'mosshide', items: [['coreStone', 1]] } },
+  { type: 'boss', name: '큰뿔의 빈터', at: [-544, -508], region: 3, boss: { kind: 'deer', name: '짓무른 큰뿔', affixes: ['shield', 'swift'], mul: 1.4, hp: 2.6, scale: 1.5, adds: [['pilgrim', 2]] }, reward: { armor: 'mosshide', items: [['coreStone', 1]] } },
   { type: 'chest', name: '뿌리 밑 상자', at: [-868, 116], region: 3, guard: [['chaff', 3], ['pilgrim', 1]], reward: { items: [['essenceLumpBig', 1], ['herb', 3]] } },
   // ------------------------------------------------------------------ 4 재눈 고원 (9)
   { type: 'camp', name: '고원 서쪽 야영지', at: [-344, -776], region: 4, foes: [['wolf', 3], ['shell', 2]], elite: ['shell', ['command']], reward: { items: [['iceShard', 5], ['coreStone', 1]] } },
   { type: 'vista', name: '얼음 능선', at: [-232, -424], region: null },
   { type: 'chest', name: '눈 처마 상자', at: [120, -592], region: 4, glide: true, reward: { items: [['iceShard', 4], ['flaskShard', 1]] } },
   { type: 'ruin', name: '눈에 묻힌 초소', at: [-184, -712], region: 4, guard: [['wolf', 2]], reward: { charm: 'lamp_wick', items: [['iceShard', 4], ['oilCan', 2]] } },
-  { type: 'boss', name: '흰눈썹의 굴', at: [-24, -824], region: 4, boss: { kind: 'wolf', name: '흰눈썹', affixes: ['command', 'leech'], mul: 2.4, scale: 1.5, adds: [['wolf', 3]] }, reward: { armor: 'wolfpelt', items: [['coreStone', 2]] } },
+  { type: 'boss', name: '흰눈썹의 굴', at: [-24, -824], region: 4, boss: { kind: 'wolf', name: '흰눈썹', affixes: ['command', 'leech'], mul: 1.5, hp: 3.0, scale: 1.5, adds: [['wolf', 3]] }, reward: { armor: 'wolfpelt', items: [['coreStone', 2]] } },
   { type: 'shrine', name: '재눈 도전 제단', at: [40, -600], region: 4, trial: { mode: 'waves', time: 120, waves: [[['wolf', 3]], [['shell', 2], ['wolf', 2]], [['hunter', 1], ['deer', 1], ['wolf', 2]]] }, reward: { items: [['coreStone', 2], ['iceShard', 4]] } },
   { type: 'camp', name: '고원 동쪽 야영지', at: [104, -760], region: 4, foes: [['wolf', 2], ['deer', 1], ['shell', 2]], elite: ['hunter', ['shield']], reward: { items: [['whetstone', 2], ['iceShard', 4]] } },
   { type: 'chest', name: '얼음 틈 상자', at: [-300, -620], region: 4, guard: [['wolf', 3]], reward: { items: [['iceShard', 5], ['tonic', 2]] } },
@@ -85,7 +85,7 @@ export const SEEDS = [
   { type: 'vista', name: '테두리 서쪽 끝', at: [-184, 8], region: 5 },
   { type: 'vista', name: '착지점이 보이는 테두리', at: [-132, 136], region: 5 },
   { type: 'camp', name: '테두리 동쪽 야영지', at: [176, 44], region: 5, flat: 8, foes: [['shell', 3], ['pilgrim', 1]], elite: ['hunter', ['plate']], reward: { items: [['coreStone', 2], ['echoShard', 1]] } },
-  { type: 'boss', name: '이름 없는 거둠이의 자리', at: [-76, -172], region: 5, flat: 8, boss: { kind: 'reaper', name: '이름 없는 거둠이', affixes: ['plate', 'leech'], mul: 1.5, scale: 1.2, adds: [] }, reward: { weapon: 'mace', items: [['coreStone', 2]] } },
+  { type: 'boss', name: '이름 없는 거둠이의 자리', at: [-76, -172], region: 5, flat: 8, boss: { kind: 'reaper', name: '이름 없는 거둠이', affixes: ['plate', 'leech'], mul: 1.15, hp: 1.6, scale: 1.2, adds: [] }, reward: { weapon: 'mace', items: [['coreStone', 2]] } },
   { type: 'shrine', name: '테두리 도전 제단', at: [128, 128], region: 5, flat: 8, trial: { mode: 'waves', time: 120, waves: [[['shell', 3], ['chaff', 3]], [['pilgrim', 2], ['wolf', 2]], [['hunter', 2], ['shell', 2]]] }, reward: { items: [['coreStone', 3], ['echoShard', 1]] } },
   { type: 'chest', name: '테두리 남쪽 상자', at: [-110, 150], region: 5, guard: [['shell', 2], ['wolf', 2]], reward: { items: [['essenceLumpBig', 1], ['coreStone', 1]] } },
 ];

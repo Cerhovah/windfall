@@ -1,12 +1,11 @@
 // 탐험 장소(정예 야영지·봉인 상자·유적·숨은 우두머리·전망 지점·도전 제단) 시스템. 표는 data/pois.js, 설계는 docs/OPEN_WORLD_CONTENT.md.
-// - 구조물: 종류마다 InstancedMesh 1개(6) + 빛기둥 1 + 상자 몸통·뚜껑 2 + 고정물(이정표·길 표지석·게시판) 1 = 그리기 10회.
+// - 구조물: 종류마다 InstancedMesh 1개(6) + 빛기둥 1 + 상자 몸통·뚜껑 2 + 고정물(이정표·길 표지석) 1 = 그리기 10회.
 // - 적은 game.sys.enemies.spawn 으로 그때그때 낸다(쉼터에서 쉬거나 죽으면 enemies 가 모두 거두므로 'enemy:respawn' 에서 무리를 비운다).
 // - 상태: state.pois[id] = { d: 발견, c: 끝냄, o: 물건 보상 받음, r: 끝낸 뒤 쉰 횟수 }  (없으면 아직 모르는 곳)
 // - 이벤트: poi:discover {id, type, name}, poi:clear {id, type, name, first}, poi:trial {id, state:'start'|'wave'|'fail'|'done'}
 // - 조회(지도·의뢰용): list(), typeInfo(type), regionSummary(regionId), get(id), state(id)
 import * as THREE from 'three';
 import { POIS, POI_BY_ID, POI_TYPES, POI_TYPE_ORDER, POI_RULES, REGION_LEVEL, SIGNPOSTS, WAYSTONES, poiPayout } from '../data/pois.js';
-import { BOARDS } from '../data/bounties.js';
 import { AFFIXES, ENEMIES } from '../data/enemies.js';
 import { WEAPONS } from '../data/weapons.js';
 import { ARMOR, CHARMS, itemName } from '../data/items.js';
@@ -195,7 +194,7 @@ function buildChestLid() {
   ];
 }
 
-/** 고정물 한 덩어리: 길 표지석, 이정표, 마을 게시판(모두 자리 고정이라 미리 합친다). */
+/** 고정물 한 덩어리: 길 표지석과 이정표(모두 자리 고정이라 미리 합친다). */
 function buildStatics() {
   const P = [];
   for (let i = 0; i < WAYSTONES.length; i++) {
@@ -210,19 +209,6 @@ function buildStatics() {
     P.push({ geo: cone(0.2, 0.4, 3), color: C.wood, m: xform([S.x + Math.sin(S.yaw) * 1.45, y + 2.6, S.z + Math.cos(S.yaw) * 1.45], [Math.PI / 2, 0, -S.yaw], [1, 1, 0.3]) });
     P.push({ geo: box(1.0, 0.24, 0.07), color: C.hide, m: xform([S.x - Math.sin(S.yaw) * 0.3, y + 2.15, S.z - Math.cos(S.yaw) * 0.3], [0, S.yaw + 0.5, 0]) });
     for (let i = 0; i < 4; i++) { const a = i * 1.6 + S.yaw; P.push({ geo: box(0.4, 0.3, 0.35), color: C.stoneDark, m: xform([S.x + Math.sin(a) * 0.3, y + 0.1, S.z + Math.cos(a) * 0.3], [0, a, 0]) }); }
-  }
-  for (const B of BOARDS) {
-    const y = height(B.x, B.z), cs = Math.cos(B.yaw), sn = Math.sin(B.yaw);
-    const at = (lx, ly, lz) => [B.x + lx * cs + lz * sn, y + ly, B.z - lx * sn + lz * cs];
-    P.push({ geo: cyl(0.09, 0.11, 2.9, 5), color: C.woodDark, m: xform(at(-1.05, 1.25, 0)) });
-    P.push({ geo: cyl(0.09, 0.11, 2.9, 5), color: C.woodDark, m: xform(at(1.05, 1.25, 0)) });
-    P.push({ geo: box(2.2, 1.4, 0.08), color: C.wood, m: xform(at(0, 1.65, 0), [0, B.yaw, 0]) });
-    P.push({ geo: box(2.7, 0.1, 0.7), color: C.woodDark, m: xform(at(0, 2.72, 0.1), [0.25, B.yaw, 0]) });
-    // 붙어 있는 의뢰 쪽지 셋
-    P.push({ geo: box(0.5, 0.62, 0.02), color: C.pale, m: xform(at(-0.65, 1.72, 0.06), [0, B.yaw, 0.05]) });
-    P.push({ geo: box(0.5, 0.62, 0.02), color: '#b8b09a', m: xform(at(0, 1.66, 0.06), [0, B.yaw, -0.04]) });
-    P.push({ geo: box(0.5, 0.62, 0.02), color: C.pale, m: xform(at(0.65, 1.7, 0.06), [0, B.yaw, 0.02]) });
-    P.push({ geo: box(0.1, 0.1, 0.03), color: C.cloth, m: xform(at(0, 2.0, 0.08), [0, B.yaw, 0]) });
   }
   return P;
 }
@@ -362,7 +348,6 @@ export const poisSystem = {
     this.chestBody.instanceMatrix.needsUpdate = true;
     // 고정물
     this.statics = add(new THREE.Mesh(mergeParts(buildStatics()).geometry, mat), 'poi-statics');
-    for (const B of BOARDS) game.physics?.addCollider?.({ type: 'cyl', x: B.x, z: B.z, r: 0.9, y0: height(B.x, B.z) - 1, y1: height(B.x, B.z) + 2.6, surface: 'wood', walkable: false });
     this._refreshChests();
   },
   _setVisible(on) { for (const m of [...Object.values(this.meshes || {}), this.beams, this.chestBody, this.chestLid, this.statics]) if (m) m.visible = on; },
@@ -421,7 +406,7 @@ export const poisSystem = {
     for (const P of POIS) {
       if (CHEST_AT[P.type]) {
         game.addInteractable({
-          pos: this._chestPos?.[P.id] || this._pos[P.id], radius: 2.6, priority: 0.3,
+          pos: this._chestPos?.[P.id] || this._pos[P.id], radius: 2.6, priority: 1.2, // 곁에 쓰러진 적(시체 태우기)보다 상자가 먼저 잡힌다
           enabled: () => free() && !this.state(P.id).o,
           label: () => (this._sealed(P) ? '잠긴 상자 · 지키는 적을 모두 쓰러뜨린다' : P.type === 'ruin' ? '유적 궤짝 연다' : '상자 연다'),
           onInteract: () => this._openChest(P),
@@ -489,12 +474,16 @@ export const poisSystem = {
     const flat = [];
     for (const [kind, n] of (P.foes || P.guard || P.boss?.adds || [])) for (let i = 0; i < n; i++) flat.push(kind);
     const ring = P.type === 'camp' ? [3.5, 7.5] : P.type === 'boss' ? [5, 9] : [2.6, 4.5];
-    flat.forEach((kind, i) => put(kind, i, flat.length, ring[0], ring[1], {}));
+    // 야영지와 우두머리 곁의 적은 처음부터 서 있다(멀리서 수를 셀 수 있게). 상자·유적을 지키는 쭉정이는 땅속에서 기다린다.
+    const stand = P.type === 'camp' || P.type === 'boss';
+    flat.forEach((kind, i) => put(kind, i, flat.length, ring[0], ring[1], { noBurrow: stand }));
     if (P.elite) put(P.elite[0], 0, 1, 1.5, 2.5, { affixes: P.elite[1], levelMul: 1.25, leader: true });
     if (P.boss) {
       const B = P.boss;
       const e = put(B.kind, 0, 1, 0, 0.5, { affixes: B.affixes, levelMul: B.mul, scale: B.scale, leader: true, noBurrow: true });
       if (e) {
+        // 체력만 따로 더 키운다(levelMul 은 피해도 함께 올리므로 낮게 두고, 버티는 힘은 hp 배율로 준다)
+        if (B.hp > 1) { e.hpMax = Math.round(e.hpMax * B.hp); e.hp = e.hpMax; e.poiseMax = Math.round(e.poiseMax * 1.25); }
         e.name = B.name; e.displayName = B.name; e.affixNames = `${B.name} · ${B.affixes.map((id) => AFFIXES[id]?.name || id).join('·')}`;
         e.poiBoss = P.id;
         try { const row = E._eliteRow?.(e.affixNames, POI_TYPES.boss.color); if (row !== undefined) e.eTagRow = row; } catch (_) { /* 이름표는 선택 */ }
@@ -506,6 +495,12 @@ export const poisSystem = {
     return G;
   },
   _valid(rec) { return rec.e && rec.e.inUse && rec.e.id === rec.id; },
+  /** 아직 낙과를 알아채지 못한 지키는 적을 깨운다. */
+  _rouse(G) {
+    const E = this.game.sys.enemies, pos = this.game.player?.pos;
+    if (!E?.alert || !pos) return;
+    for (const rec of G.ents) if (!rec.dead && this._valid(rec) && rec.e.alive && !rec.e.aggro) { try { E.alert(rec.e, pos); } catch (_) { /* 깨우지 못해도 다음 주기에 다시 한다 */ } }
+  },
   _dropGroup(G, despawn) {
     const E = this.game.sys.enemies;
     for (const rec of G.ents) {
@@ -591,6 +586,8 @@ export const poisSystem = {
     const g = this.game, s = this._w(P.id);
     if (s.o) return;
     if (this._sealed(P)) {
+      const G = this.live.get(P.id);
+      if (G) this._rouse(G);
       g.sys.hud?.cue?.('상자가 잠겨 있다. 지키는 적을 모두 쓰러뜨린다.', { key: 'sealed', sec: 3 });
       sfx(g, 'uiDeny', { volume: 0.4 });
       return;
@@ -764,6 +761,8 @@ export const poisSystem = {
         for (const rec of G.ents) { if (!rec.dead && !this._valid(rec)) { rec.dead = true; this._owner.delete(rec.id); } if (!rec.dead) left++; }
         if (left === 0) { if (G.killed > 0) this._groupCleared(G); else this._dropGroup(G, false); }
         else if (G.boss && !this._bossGroup) this._bossGroup = G;
+        // 상자·궤짝 앞까지 오면 숨어 있던 것들이 모두 일어난다(땅속에 남아 상자가 잠긴 채로 있지 않게)
+        else if (CHEST_AT[P.type] && d2 < 49) this._rouse(G);
       }
     }
   },

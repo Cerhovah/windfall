@@ -1,0 +1,417 @@
+// Open-world mode check (docs/OPEN_WORLD.md) with the real modules: Game.newGame / save / load (src/game.js prototype over a
+// headless shell), the real heightfield, physics world, Walker, save schema and the systems that carry the conversion
+// (progress, stats, items, contracts, quests, bosses, regression, restSites, abyss, bells, daily, ranking, loot).
+// Covers: new open game (weapon, glide, lit first site, daytime, no quest) · rest sites discover-to-unlock + fast travel ·
+// every boss startable by proximity with no quest, rewards, rematch · abyss gate at 3 bosses · level up without a memory cost ·
+// death → respawn + XP marker → retrieve · save/load round trip · old-format save loads as story mode · story new game intact ·
+// tier and XP pace tables (printed).
+// Run: node --import ./tools/_nocss.mjs tools/openworld.test.mjs
+import './_seed.mjs';
+import * as THREE from 'three';
+
+// ---------------------------------------------------------------- minimal DOM (same shape as tools/story.test.mjs)
+const ctx2d = () => new Proxy({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) }, { get: (t, k) => (k in t ? t[k] : () => ({ addColorStop() {} })), set: (t, k, v) => { t[k] = v; return true; } });
+class El {
+  constructor(tag) { this.tagName = tag; this.children = []; this.style = { setProperty() {} }; this._cls = new Set(); this._q = new Map(); this.textContent = ''; this.parentNode = null; this.offsetWidth = 0; this.clientHeight = 300; this.scrollHeight = 300; this.scrollTop = 0; this.width = 64; this.height = 64; }
+  get classList() { const c = this._cls; return { add: (...a) => a.forEach((x) => c.add(x)), remove: (...a) => a.forEach((x) => c.delete(x)), toggle: (x, on) => { const v = on === undefined ? !c.has(x) : !!on; if (v) c.add(x); else c.delete(x); return v; }, contains: (x) => c.has(x) }; }
+  set className(v) { this._cls = new Set(String(v).split(/\s+/).filter(Boolean)); }
+  get className() { return [...this._cls].join(' '); }
+  set innerHTML(v) { this._html = v; this._q.clear(); this.children = []; }
+  get innerHTML() { return this._html || ''; }
+  get childElementCount() { return this.children.length; }
+  get firstChild() { return this.children[0] || null; }
+  get nextSibling() { return null; }
+  appendChild(c) { this.children.push(c); c.parentNode = this; return c; }
+  append(...cs) { cs.forEach((c) => this.appendChild(c)); }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  insertBefore(c) { return this.appendChild(c); }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); } }
+  querySelector(s) { if (!this._q.has(s)) this._q.set(s, new El('div')); return this._q.get(s); }
+  querySelectorAll() { return []; }
+  closest() { return null; }
+  addEventListener() {}
+  setAttribute() {}
+  getContext() { return ctx2d(); }
+  toDataURL() { return ''; }
+}
+globalThis.document = { createElement: (t) => new El(t), createElementNS: (n, t) => new El(t), createTextNode: (t) => ({ t }), head: new El('head'), body: new El('body'), documentElement: new El('html'), getElementById: () => new El('div'), addEventListener() {}, exitPointerLock() {} };
+globalThis.window = globalThis;
+globalThis.innerWidth = 1280; globalThis.innerHeight = 720;
+if (!globalThis.location) globalThis.location = { search: '' };
+if (!globalThis.addEventListener) globalThis.addEventListener = () => {};
+
+let checks = 0, fails = 0, errors = 0;
+const ok = (cond, msg) => { checks++; if (!cond) { fails++; console.log('  FAIL', msg); } };
+const section = (s) => console.log('\n== ' + s);
+const origErr = console.error;
+console.error = (...a) => { errors++; origErr('  !! ', ...a); };
+
+const { bake, regionAt } = await import('../src/world/heightfield.js');
+bake();
+const { physics } = await import('../src/world/physicsWorld.js');
+const { restoreMask } = await import('../src/world/restore.js');
+restoreMask.build();
+restoreMask.wave = () => {};
+const { EventBus } = await import('../src/core/events.js');
+const { newState, migrate, readSlot, writeSlot, slotSummaries } = await import('../src/core/save.js');
+const { Walker } = await import('../src/player/walker.js');
+const { Game } = await import('../src/game.js');
+const P = await import('../src/systems/progress.js');
+const { progressSystem } = P;
+const { statsSystem } = await import('../src/systems/stats.js');
+const { itemsSystem, charmSlotsForLevel, openUpgradeCost } = await import('../src/systems/items.js');
+const { contractsSystem, OPEN_SLOT2_LEVEL } = await import('../src/systems/contracts.js');
+const { questsSystem } = await import('../src/systems/quests.js');
+const { bossesSystem: B, OPEN_TRIGGER_R } = await import('../src/systems/bosses.js');
+const { regressionSystem } = await import('../src/systems/regression.js');
+const { restSitesSystem, SITES, DISCOVER_R } = await import('../src/systems/restSites.js');
+const { abyssSystem } = await import('../src/systems/abyss.js');
+const { bellsSystem } = await import('../src/systems/bells.js');
+const { dailySystem } = await import('../src/systems/daily.js');
+const { rankingSystem } = await import('../src/systems/ranking.js');
+const { lootSystem } = await import('../src/systems/loot.js');
+const M = await import('../src/data/memories.js');
+const { BOSSES, BOSS_COMMON } = await import('../src/data/bosses.js');
+const { UPGRADE_COSTS } = await import('../src/data/items.js');
+const { REGIONS } = await import('../src/data/regions.js');
+
+// ---------------------------------------------------------------- headless shell around the real Game prototype
+const events = new EventBus();
+const log = [];
+events.on('*', (e) => log.push(e.type));
+const hudLog = [];
+const game = Object.create(Game.prototype);
+Object.assign(game, {
+  THREE, events, physics, restore: restoreMask, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(60, 1.6, 0.3, 5000),
+  renderer: { domElement: { height: 720 }, compile() {} }, canvas: { style: {} },
+  systems: [], sys: {}, interactables: [], mode: 'title', slot: 1, settings: {}, cutsceneDepth: 0, time: 0, frame: 0, hudVisible: true, interior: null,
+  input: { pressed: () => false, isDown: () => false, enabled: true, releaseLock() {}, requestLock() {}, bindings: {} },
+  audio: { sfx() {}, start() {}, setVolumes() {}, hasSfx: () => false },
+  ui: { root: new El('div'), toast: (t) => log.push('toast:' + t), subtitle: (t) => log.push('sub:' + t), showBanner: (t, s) => log.push('banner:' + t + '|' + s), prompt() {}, fade: async () => {}, modalOpen: false, setScreen() {}, openModal: () => () => {} },
+  rig: { cine: null, playShot(s) { this.cine = { ...s, t: 0 }; }, stopShot() { this.cine = null; }, snap() {}, shake() {}, punchZoom() {}, viewYaw: () => 0 },
+  sky: { hours: 3, day: 1, paused: false, dome: { visible: true }, clouds: { visible: true }, sun: { visible: true }, hemi: { visible: true } },
+  water: { mesh: { visible: true } }, terrain: { group: { visible: true }, buildAll() {} },
+  applySettings() {}, hitstop() {},
+  _warnedStorage: true,
+});
+game.state = newState();
+game.player = new Walker(events);
+game.player.game = game;
+// stand-ins for systems outside this check
+const registered = new Set();
+game.sys.enemies = { register(e) { registered.add(e); }, unregister(e) { registered.delete(e); }, spawn(kind, x, z) { return { kind, alive: true, pos: new THREE.Vector3(x, 0, z) }; }, respawnAll() { log.push('respawnAll'); }, hittables: () => [...registered] };
+game.sys.hud = { loot(e) { hudLog.push(e); }, cue(t) { hudLog.push({ cue: t }); }, setBoss() {}, setQuest(t, x) { this.quest = [t, x]; }, setMarker(id, m) { this.markers[id] = m; }, markers: {}, quest: null };
+const systems = [progressSystem, statsSystem, itemsSystem, contractsSystem, B, lootSystem, regressionSystem, rankingSystem, restSitesSystem, abyssSystem, bellsSystem, questsSystem, dailySystem];
+for (const s of systems) game.addSystem(s);
+for (const s of systems) { try { await s.init(game); } catch (e) { console.error('[init]', s.name, e); } }
+
+const DT = 1 / 60;
+async function tick(sec) {
+  const n = Math.round(sec / DT);
+  for (let i = 0; i < n; i++) {
+    game.time += DT; game.frame++;
+    for (let k = 0; k < 2; k++) { game.player.step(1 / 120); for (const s of systems) s.fixed?.(1 / 120, game); }
+    for (const s of systems) s.update?.(DT, game);
+    if (game.rig.cine) { const c = game.rig.cine; c.t += DT; c.fn?.(Math.min(1, c.t / c.duration), c.t); if (c.t >= c.duration && !c.hold) game.rig.cine = null; }
+    if (regressionSystem.seq) regressionSystem._tick(DT);
+    if (i % 20 === 0) await new Promise((r) => setImmediate(r));
+  }
+}
+/** Await a promise that needs game time to pass (timeline waits inside rest / fast travel). */
+async function during(promise, max = 20) {
+  let done = false, val;
+  promise.then((v) => { done = true; val = v; }, (e) => { done = true; console.error(e); });
+  for (let t = 0; t < max && !done; t += 0.25) await tick(0.25);
+  if (!done) console.error('promise did not settle in ' + max + ' s of game time');
+  return val;
+}
+const place = (x, z, y) => { const p = game.player; p.teleport(x, y ?? physics.groundAt(x, z, 9999).y + 0.05, z, 0); p.iframe = 0; };
+const st = () => game.state;
+
+// ================================================================ 1. new open-world game
+section('새 게임(자유 탐험)');
+game.newGame(1, '', { mode: 'open' });
+game.mode = 'play';
+ok(st().mode === 'open' && progressSystem.isOpenWorld(), 'mode is open');
+ok(st().gear.weapons.length === 1 && st().gear.weapons[0].id === 'pipe' && itemsSystem.currentWeaponId() === 'pipe', 'starting weapon: pipe');
+ok(game.player.abilities.cloak === true && st().flags['ability.cloak'] === true, 'glide from the start');
+contractsSystem._applyAbilities();
+ok(game.player.abilities.cloak === true, 'contracts re-evaluation keeps the glide');
+ok(st().items.flask === 3 && st().items.flaskMax === 3, 'flasks 3/3');
+ok(restSitesSystem.isUnlocked('first') && restSitesSystem.isVisited('first') && st().rest.last === 'first', 'first rest site lit and discovered');
+ok(game.sky.hours >= 7 && game.sky.hours <= 16, 'daytime start: ' + game.sky.hours);
+{
+  const S = restSitesSystem.site('first'), p = game.player.pos;
+  ok(Math.hypot(p.x - S.x, p.z - S.z) < 5, 'spawn at the first rest site');
+  const A = B.arenaOf('scale');
+  ok(Math.hypot(p.x - A.x, p.z - A.z) > OPEN_TRIGGER_R.scale + 5, 'spawn is outside the scale boss trigger');
+}
+ok(questsSystem.active().length === 0 && !st().flags['q.M01'] && questsSystem.storyOn() === false, 'no quest active, story engine off');
+ok(questsSystem.start('M01') === false && !st().flags['q.M01'], 'quests.start is a no-op');
+ok(st().chapter === 1, 'chapter stays 1');
+ok(statsSystem.addSugar(50, 'test') === 0 && st().sugar === 0, 'sugar frozen at 0');
+ok(regressionSystem.addClock(3, 'test') === 0 && st().ledger.clock === 0, 'harvest clock frozen at 0');
+ok(dailySystem.active() === false && dailySystem.start() === null && dailySystem.hudLine() === null, 'no daily quota');
+ok(rankingSystem.revealed() === false, 'ranking off');
+ok(st().name === P.OPEN_PLAYER_NAME, 'no registration: default name ' + st().name);
+await tick(1.2);
+ok(st().progress.regions.includes(regionAt(game.player.pos.x, game.player.pos.z)), 'start region discovered');
+ok(!game.sys.bosses.active, 'no boss fight starts at spawn');
+ok(Array.isArray(game.sys.hud.quest) && game.sys.hud.quest[0] === '목표' && /보스 0\/4/.test(game.sys.hud.quest[1]) && /봉화 0\/5/.test(game.sys.hud.quest[1]) && /최종 던전: 보스 3체 필요/.test(game.sys.hud.quest[1]), 'objective tracker: ' + JSON.stringify(game.sys.hud.quest));
+{
+  const u = progressSystem.ui();
+  ok(u.mode === 'open' && u.level === 1 && u.xp === 0 && u.xpNext === M.levelNeed(1) && u.coins === 0 && u.objectives.length === 3 && u.canLevelUp === false, 'progress.ui() ' + JSON.stringify({ level: u.level, xp: u.xp, xpNext: u.xpNext, coins: u.coins }));
+}
+
+// ================================================================ 2. tier / region level tables
+section('진행 단계와 지역 권장 레벨');
+{
+  const rows = [[1, 0, 1], [5, 0, 2], [8, 1, 3], [12, 2, 4], [16, 3, 5], [20, 3, 6], [21, 4, 6], [40, 4, 6]];
+  console.log('  레벨  보스  지역 → 단계');
+  for (const [L, b, r] of rows) console.log(`  ${String(L).padStart(4)}  ${String(b).padStart(4)}  ${String(r).padStart(4)} → ${P.tierFrom(L, b, r)}`);
+  ok(P.tierFrom(1, 0, 1) === 1 && P.tierFrom(8, 1, 3) === 2 && P.tierFrom(12, 2, 4) === 3 && P.tierFrom(16, 3, 5) === 4 && P.tierFrom(20, 3, 6) === 5 && P.tierFrom(21, 4, 6) === 6, 'tier formula examples');
+  let mono = true;
+  for (let L = 1; L < 40; L++) for (let b = 0; b <= 4; b++) for (let r = 1; r <= 6; r++) if (P.tierFrom(L + 1, b, r) < P.tierFrom(L, b, r)) mono = false;
+  ok(mono, 'tier never drops with level');
+  const lv = REGIONS.map((R, i) => progressSystem.regionLevel(i));
+  console.log('  지역 권장 레벨: ' + REGIONS.map((R, i) => `${R.name} ${lv[i]}`).join(' · '));
+  ok(lv.join() === '1,4,7,10,13,16', 'regionLevel = 1,4,7,10,13,16');
+  ok(progressSystem.tier() === 1 && progressSystem.chapterEq() === 3, 'open game starts at tier 1 (elite rolls allowed: chapterEq 3)');
+}
+
+// ================================================================ 3. rest sites: discover to unlock, fast travel
+section('쉼터: 발견하면 열린다');
+{
+  ok(!restSitesSystem.isUnlocked('gate') && !restSitesSystem.isUnlocked('yeommak') && !restSitesSystem.isUnlocked('binul'), 'other sites start dark');
+  const n0 = hudLog.length;
+  const G = restSitesSystem.site('gate');
+  place(G.x + DISCOVER_R + 20, G.z + 6);
+  await tick(0.8);
+  ok(!restSitesSystem.isUnlocked('gate'), 'not discovered from ' + (DISCOVER_R + 20) + ' m');
+  place(G.x + 9, G.z + 9);
+  await tick(0.8);
+  ok(restSitesSystem.isUnlocked('gate') && restSitesSystem.isVisited('gate') && st().progress.sites.gate === true, 'walking close lights the site');
+  ok(hudLog.slice(n0).some((e) => e.tag === '쉼터 발견'), 'discovery is announced');
+  const Y = restSitesSystem.site('yeommak');
+  place(Y.x + 6, Y.z + 4);
+  await tick(0.8);
+  ok(restSitesSystem.isUnlocked('yeommak') && (st().trust.yeommak | 0) === 0, 'village hearth opens with no trust and no chapter');
+  ok(await during(restSitesSystem.fastTravel('gate')) === true, 'fast travel to a discovered site');
+  ok(Math.hypot(game.player.pos.x - G.x, game.player.pos.z - G.z) < 6, 'arrived at the site');
+  ok(await during(restSitesSystem.fastTravel('moss')) === false, 'no fast travel to an undiscovered site');
+  ok(await restSitesSystem.rest('gate', { instant: true }) === true && st().rest.last === 'gate', 'resting sets the respawn site');
+  ok(itemsSystem.shopList('native', 'yeommak').length >= 5 && itemsSystem.shopList('native', 'yeommak').every((e) => e.price.salt > 0), 'village shop sells for coins from the start');
+  ok(itemsSystem.shopList('native', 'yeommak').some((e) => e.key === 'ow_tonic') && !itemsSystem.shopList('native', 'yeommak').some((e) => e.key === 'ow_ampoule'), 'tier-gated stock (tier 1)');
+}
+
+// ================================================================ 4. bosses without quests, abyss gate
+section('보스: 퀘스트 없이 걸어 들어가면 시작한다');
+const xpBefore = () => st().essence;
+async function fightAndKill(id, how) {
+  const b = B.bosses[id], A = B.arenaOf(id);
+  if (how === 'walk') {
+    place(A.x + 3, A.z + 2, A.interior ? A.y + 0.05 : undefined);
+    await tick(0.6);
+  } else ok(B.rematch(id) === true, `${id}: rematch starts`);
+  const started = B.active === b && b.fighting;
+  ok(started, `${id}: fight started (${how})`);
+  if (!started) return { xp: 0, coin: 0 };
+  await tick(0.5);
+  const xp0 = st().essence, c0 = st().salt;
+  b.defeat('killed');
+  await tick(5);
+  return { xp: st().essence - xp0, coin: st().salt - c0 };
+}
+{
+  for (const id of ['scale', 'neulbom', 'minkyu', 'root']) ok(B.isOpen(id) === true, `${id}: arena armed with no quest`);
+  ok(abyssSystem.isOpen() === false && progressSystem.abyssOpen() === false, 'abyss closed at 0 bosses');
+  // the closed throat spits the player back with a clear message
+  { const n0 = hudLog.length; place(0, 0, 150); abyssSystem._checkThroat?.(); ok(!game.interior && hudLog.slice(n0).some((e) => e.cue && /보스 3체/.test(e.cue)), 'closed abyss: message says 3 bosses'); }
+  let down = 0;
+  for (const id of ['scale', 'neulbom', 'minkyu']) {
+    game.player.hp = game.player.hpMax;
+    const r = await fightAndKill(id, 'walk');
+    down++;
+    ok(r.xp === M.OPEN_BOSS_XP[id] && r.coin === M.OPEN_BOSS_COIN[id], `${id}: first-kill reward xp ${r.xp} coin ${r.coin}`);
+    ok(B.isDead(id) && progressSystem.bossesDown() === down && progressSystem.bossKills(id) === 1, `${id}: recorded (bosses down ${progressSystem.bossesDown()})`);
+    ok(abyssSystem.isOpen() === (down >= 3), `abyss ${down >= 3 ? 'open' : 'closed'} at ${down} bosses`);
+    ok(!B.active, `${id}: fight over`);
+  }
+  ok(B.pendingChoice == null && st().flags['boss.neulbom.choice'], 'B2 choice resolves by itself in open mode');
+  ok(/보스 3\/4/.test(progressSystem.objectives()[0].text) && /열렸다/.test(progressSystem.objectives()[2].text), 'objectives after 3 bosses: ' + progressSystem.objectives().map((o) => o.text).join(' / '));
+  // rematch after a rest: reduced rewards, count unchanged
+  ok(B.canRematch('scale') === false, 'no rematch before a rest');
+  place(-280, 349);
+  await restSitesSystem.rest('first', { instant: true });
+  const A = B.arenaOf('scale');
+  place(A.x + 2, A.z + 2);
+  ok(B.canRematch('scale') === true, 'rematch armed by a rest');
+  const r2 = await fightAndKill('scale', 'rematch');
+  ok(r2.xp === Math.round(M.OPEN_BOSS_XP.scale * M.OPEN_BOSS_REMATCH) && r2.coin === Math.round(M.OPEN_BOSS_COIN.scale * M.OPEN_BOSS_REMATCH), `scale rematch pays the reduced share: xp ${r2.xp} coin ${r2.coin}`);
+  ok(progressSystem.bossesDown() === 3 && progressSystem.bossKills('scale') === 2, 'rematch does not add to the boss count');
+  // final boss in the abyss
+  abyssSystem.enterFloor(3, { teleport: false });
+  game.player.hp = game.player.hpMax;
+  const r4 = await fightAndKill('root', 'walk');
+  ok(r4.xp === M.OPEN_BOSS_XP.root, 'root: reward xp ' + r4.xp);
+  ok(progressSystem.bossesDown() === 4, 'all four bosses down');
+  await tick(6);
+  ok(st().progress.ended === true && st().ending === 'open' && log.includes('progress:ending'), 'open-world ending recorded after the final boss');
+  ok(lootSystem.canNextCycle() === true, 'next cycle available');
+  if (game.interior) { abyssSystem.leave?.(); }
+  place(-280, 349);
+}
+
+// ================================================================ 5. level up: XP only
+section('레벨 업: 경험치만 든다');
+{
+  st().essence = 0; st().ripen = 1; st().perks = { picks: [], pending: 0, offer: null };
+  ok(statsSystem.canLevelUp() === false && statsSystem.levelUp('vit') === false, 'cannot level without XP');
+  const need = statsSystem.need();
+  ok(need === M.levelNeed(1), 'need(1) = ' + need);
+  statsSystem.addEssence(need + 7, 'test');
+  const vit0 = st().stats.vit, hp0 = statsSystem.derived.hpMax, pen0 = st().hp.maxPenalty || 0;
+  ok(statsSystem.canLevelUp() === true, 'can level up');
+  ok(statsSystem.levelUp('vit') === true, 'levelUp(vit)');
+  await tick(0.1);
+  ok(st().ripen === 2 && st().stats.vit === vit0 + 1 && st().essence === 7, 'level 2, vit +1, XP spent');
+  ok(statsSystem.derived.hpMax === hp0 + 8, 'max hp +8');
+  ok(Object.values(st().memories || {}).filter((v) => v === 'burned').length === 0 && (st().origin.burnedLetters || []).length === 0, 'no memory burned');
+  ok((st().hp.maxPenalty || 0) === pen0 && st().sugar === 0, 'no hp cost, no sugar');
+  ok(statsSystem.confirmRipen({ type: 'hp' }) === false, 'story ripen (memory / hp cost) is off');
+  statsSystem.addEssence(M.levelNeed(2), 'test');
+  ok(statsSystem.levelUp('str') === true && st().ripen === 3 && st().perks.pending === 1, 'perk choice at level 3');
+  ok(statsSystem.levelUp('nope') === false, 'unknown stat refused');
+  ok(charmSlotsForLevel(1) === 2 && charmSlotsForLevel(6) === 3 && charmSlotsForLevel(12) === 4, 'charm slots by level 2 → 4');
+  const c = openUpgradeCost(UPGRADE_COSTS[0]);
+  ok(c.essence === 0 && c.salt === 30, 'upgrade +1 costs coins only: ' + c.salt);
+  const info = itemsSystem.upgradeInfo(0);
+  ok(info.cost.essence === 0 && info.reason !== 'essence' && info.reason !== 'trust', 'upgradeInfo: no XP cost, no trust gate');
+  const C = st().contracts;
+  ok(C.open === 1, 'one contract slot at first');
+  st().ripen = OPEN_SLOT2_LEVEL; contractsSystem._syncOpenSlots();
+  ok(C.open === 2, 'second contract slot at level ' + OPEN_SLOT2_LEVEL);
+}
+
+// ================================================================ 6. death: respawn + XP marker
+section('죽음: 마지막 쉼터에서 다시, 경험치는 그 자리에');
+{
+  await restSitesSystem.rest('gate', { instant: true });
+  st().essence = 500;
+  place(-200, 420);
+  const dx = game.player.pos.x, dz = game.player.pos.z;
+  const clock0 = st().ledger.clock, deaths0 = st().ledger.deaths || 0;
+  game.player.die({ kind: 'test' });
+  ok(game.player.state === 'dead' && regressionSystem.isRewinding(), 'dead, respawn sequence running');
+  await tick(4);
+  const G = restSitesSystem.site('gate');
+  ok(game.player.state !== 'dead' && Math.hypot(game.player.pos.x - G.x, game.player.pos.z - G.z) < 6, 'respawned at the last rested site');
+  ok(game.player.hp === game.player.hpMax, 'full health');
+  ok(st().essence === 0 && st().mark && st().mark.essence === 500 && Math.hypot(st().mark.x - dx, st().mark.z - dz) < 3, 'carried XP left at the death spot');
+  ok(st().ledger.clock === clock0 && st().ledger.deaths === deaths0 + 1 && !(st().ledger.due || []).length && !regressionSystem.bill, 'no clock step, no bill');
+  ok(!log.includes('rewind:start') && log.includes('death:respawn') && log.includes('respawnAll'), 'no rewind cutscene; enemies respawn');
+  ok(!regressionSystem.isRewinding(), 'sequence finished');
+  const d = progressSystem.xpDrop();
+  ok(d && d.xp === 500, 'progress.xpDrop() ' + JSON.stringify(d));
+  await tick(0.6);
+  ok(game.sys.hud.markers.xpdrop && game.sys.hud.markers.xpdrop.x === st().mark.x, 'compass marker on the dropped XP');
+  // retrieve
+  place(st().mark.x + 0.5, st().mark.z + 0.5);
+  ok(regressionSystem.markIt.enabled() === true && /되찾기 \(500\)/.test(regressionSystem.markIt.label()), 'marker prompt: ' + regressionSystem.markIt.label());
+  regressionSystem.markIt.onInteract();
+  ok(st().essence === 500 && st().mark === null, 'XP retrieved');
+  // die twice before retrieving: the first drop is lost
+  place(-210, 430); game.player.die({ kind: 'test' }); await tick(4);
+  ok(st().mark?.essence === 500 && st().essence === 0, 'second death drops 500');
+  st().essence = 80;
+  place(-230, 400); game.player.die({ kind: 'test' }); await tick(4);
+  ok(st().mark?.essence === 80, 'dying again before retrieving loses the earlier drop');
+  ok(st().sugar === 0 && st().ledger.clock === 0 && !st().ending?.includes?.('harvest'), 'no sugar, no clock, no harvest ending');
+}
+
+// ================================================================ 7. save / load round trip
+section('저장과 불러오기');
+{
+  const snap = { level: st().ripen, bosses: progressSystem.bossesDown(), sites: restSitesSystem.sites.filter((s) => restSitesSystem.isUnlocked(s)).map((s) => s.id).join(), regions: st().progress.regions.join(), mark: st().mark?.essence };
+  ok(game.save() !== undefined, 'save');
+  const raw = readSlot(1);
+  ok(raw && raw.mode === 'open' && raw.progress && raw.pois && raw.bounties && 'xpDrop' in raw, 'save carries mode, progress, pois, bounties, xpDrop');
+  ok(slotSummaries()[0].mode === 'open' && slotSummaries()[0].bosses === 4, 'slot summary: open mode, bosses 4');
+  game.newGame(2, '', { mode: 'open' });
+  ok(progressSystem.bossesDown() === 0 && st().ripen === 1, 'fresh game in another slot is clean');
+  ok(game.loadSlot(1) === true, 'load slot 1');
+  ok(st().mode === 'open' && st().ripen === snap.level && progressSystem.bossesDown() === snap.bosses && st().progress.regions.join() === snap.regions, 'level, bosses, regions restored');
+  ok(restSitesSystem.sites.filter((s) => restSitesSystem.isUnlocked(s)).map((s) => s.id).join() === snap.sites, 'discovered sites restored: ' + snap.sites);
+  ok(game.player.abilities.cloak === true, 'glide after load');
+  ok(st().mark?.essence === snap.mark, 'XP marker restored');
+  ok(questsSystem.active().length === 0, 'still no quest after load');
+  ok(abyssSystem.isOpen() === true, 'abyss still open after load');
+}
+
+// ================================================================ 8. old saves and the story mode
+section('옛 세이브와 이야기 모드');
+{
+  const old = JSON.parse(JSON.stringify(newState('정다온', 'story')));
+  for (const k of ['mode', 'progress', 'pois', 'bounties', 'xpDrop']) delete old[k];
+  old.chapter = 3; old.flags['q.M01'] = 'done'; old.flags['q.M02'] = 'done'; old.flags['q.M03'] = 'done'; old.ripen = 4; old.sugar = 22; old.ledger.clock = 2;
+  const m = migrate(JSON.parse(JSON.stringify(old)));
+  ok(m.mode === 'story' && m.progress && m.pois && m.bounties, 'old-format save migrates to story mode with the new fields');
+  writeSlot(3, old);
+  ok(game.loadSlot(3) === true && st().mode === 'story' && progressSystem.isOpenWorld() === false, 'old save loads as story mode');
+  ok(st().chapter === 3 && st().ripen === 4 && st().sugar === 22 && st().ledger.clock === 2, 'story values untouched');
+  ok(progressSystem.tier() === 2 && progressSystem.chapterEq() === 3, 'story tier follows the chapter');
+  ok(game.player.abilities.cloak === false, 'no free glide in a story save');
+  ok(restSitesSystem.isUnlocked('binul') === true && restSitesSystem.isUnlocked('moss') === false, 'story rest sites still unlock by chapter');
+  ok(statsSystem.need() === M.ripenNeed(4) && statsSystem.levelUp('vit') === false, 'story growth keeps the ripen rules');
+  ok(statsSystem.addSugar(5, 'debug') === 27, 'story sugar still moves');
+  ok(abyssSystem.isOpen() === false && B.isOpen('minkyu') === false, 'story gates intact');
+  // a new story game starts the quest chain
+  game.newGame(3, '정다온', { mode: 'story' });
+  ok(st().mode === 'story' && st().flags['q.M01'] === 'active' && questsSystem.storyOn() === true, 'new story game: M01 active');
+  ok(game.player.abilities.cloak === false && st().time !== P.OPEN_START_HOUR, 'story game: prologue start, no glide');
+  ok(game.loadSlot(1) === true && st().mode === 'open' && questsSystem.active().length === 0, 'back to the open save: story engine off again');
+}
+
+// ================================================================ 9. XP pace
+section('경험치 곡선');
+{
+  console.log('  레벨  다음까지  누적');
+  for (const L of [1, 2, 3, 5, 8, 10, 12, 15, 18, 20, 22, 25, 30, 40]) console.log(`  ${String(L).padStart(4)}  ${String(L < M.OPEN_LEVEL_MAX ? M.levelNeed(L) : '—').padStart(8)}  ${String(M.levelTotal(L)).padStart(6)}`);
+  const { POIS } = await import('../src/data/pois.js');
+  const poiAll = POIS.reduce((a, p) => a + (p.reward?.xp || 0), 0);
+  const bossXp = Object.values(M.OPEN_BOSS_XP).reduce((a, b) => a + b, 0);
+  const { ENEMIES, REGION_MUL, ESSENCE_REGION_MUL } = await import('../src/data/enemies.js');
+  const common = ['chaff', 'unripe', 'shell', 'crab', 'deer', 'mole', 'pilgrim', 'wolf'].map((k) => ENEMIES[k]?.essence).filter(Boolean);
+  const avg = common.reduce((a, b) => a + b, 0) / common.length;
+  const perKill = REGION_MUL.map((m, i) => avg * m * ESSENCE_REGION_MUL[i]);
+  const kills = (n) => Math.round(perKill.reduce((a, v) => a + v * (n / 6), 0));
+  console.log(`  탐험 장소 경험치 합(기본값) ${poiAll} · 60% = ${Math.round(poiAll * 0.6)} (가정 6,000) · 보스 4체 ${bossXp} · 봉화 5개 ${5 * 300}`);
+  console.log(`  처치 한 번 평균(지역별): ${perKill.map((v) => v.toFixed(0)).join(' / ')}`);
+  // 장소 보상에는 단계 보정이 붙는다(× (1 + 0.12 × (단계 − 1)), 한 판 평균 단계 3 → × 1.24)
+  const poiNow = Math.round(poiAll * 0.6 * 1.24);
+  const scen = [['가정·적게(처치 200)', 6000 * 0.85, 200], ['가정·중간(처치 300)', 6000, 300], ['가정·많이(처치 450)', 6000 * 1.25, 450], ['지금 표·중간(처치 300)', poiNow, 300]];
+  console.log('  경우                    장소   보스   봉화   처치    합계  → 레벨');
+  const levels = [];
+  for (const [name, poi, n] of scen) {
+    const total = Math.round(poi + bossXp + 1500 * 0.6 + kills(n));
+    const L = M.levelForXp(total);
+    levels.push(L);
+    console.log(`  ${name.padEnd(18)} ${String(Math.round(poi)).padStart(5)}  ${String(bossXp).padStart(5)}  ${String(900).padStart(5)}  ${String(kills(n)).padStart(5)}  ${String(total).padStart(6)}  → ${L}`);
+  }
+  ok(levels[1] >= 20 && levels[1] <= 25, 'assumed budget (6,000 from POIs), mid scenario lands at level 20–25: ' + levels[1]);
+  ok(levels[3] >= 20 && levels[3] <= 25, 'current POI table, mid scenario lands at level 20–25: ' + levels[3]);
+  ok(levels[0] >= 18 && levels[2] <= 26, 'low / high scenarios stay near the band: ' + levels[0] + ' / ' + levels[2]);
+  ok(M.levelNeed(1) <= 120 && M.levelTotal(5) < 1200, 'early levels come fast');
+  ok(Math.abs(M.ripenNeed(1) - 100) < 1 && M.RIPEN_CURVE.b === 1.30, 'story curve unchanged');
+}
+
+// ================================================================ 10. beacons free in open mode
+section('봉화');
+{
+  for (let n = 1; n <= 5; n++) ok(bellsSystem.canLight(n) === true && questsSystem.canRing(n) === true, `beacon ${n} can be lit freely`);
+}
+
+console.error = origErr;
+console.log(`\n${fails ? 'FAILED' : 'OK'} — ${checks - fails}/${checks} checks, ${errors} console errors`);
+if (fails || errors) process.exit(1);
+process.exit(0);

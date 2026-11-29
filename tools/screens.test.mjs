@@ -121,7 +121,7 @@ await t('charSetup name rules (§4)', () => {
   assert.equal(validateName('abc').ok, false);
   assert.equal(validateName('ㄱㄴ').ok, false, '완성형만');
   assert.equal(sanitizeName('<b>'), DEFAULT_NAME);
-  const st = applyOrigin(newState('한별이'), { name: '한별이', job: 'grad', age: '30s', skin: 2, hair: 1, cloth: 3 });
+  const st = applyOrigin(newState('한별이', 'story'), { name: '한별이', job: 'grad', age: '30s', skin: 2, hair: 1, cloth: 3 });
   assert.deepEqual(st.origin.nameLetters, ['한', '별', '이']);
   assert.equal(st.origin.job, 'grad');
   assert.equal(st.stats.sen, 14);
@@ -135,7 +135,7 @@ await t('codes S/G', async () => {
   const g = normalizeGhost({ n: '<정>', r: 99, s: -5, t: 'x', b: 2 });
   assert.equal(g.n, '정'); assert.equal(g.r, 30); assert.equal(g.s, 0); assert.equal(g.t, 0);
   assert.equal(ghostScore({ s: 10, r: 4, b: 1 }), 100 + 100 + 100);
-  const st = newState('정다온'); st.chapter = 3; st.ripen = 2;
+  const st = newState('정다온', 'story'); st.chapter = 3; st.ripen = 2;
   const code = await encodeCode('S', st);
   const d = await decodeCode(code);
   assert.equal(d.kind, 'S');

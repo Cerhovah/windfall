@@ -1,9 +1,10 @@
 // 타이틀(GDD §23): 잿빛 섬 원경 + 하늘을 도는 늘봄 사체 실루엣 + 흰 창 하나.
-// 메뉴: 이어하기 / 새 낙과 등록 / 코드 / 설정. 슬롯 요약 {name, chapter, ripen, deaths}.
+// 메뉴: 이어하기 / 새 게임(자유 탐험) / 이야기 모드 (구판) / 코드 / 설정. 슬롯 요약 {name, mode, chapter, ripen, deaths, bosses}.
+// 새 게임은 등록 화면과 프롤로그 없이 첫 쉼터에서 바로 시작한다. 10화 이야기는 '이야기 모드 (구판)'에서 그대로 시작할 수 있다.
 // 늘봄은 whale 시스템이 하늘에 띄워 두면 그쪽을 바라보고, 보이지 않으면 타이틀 전용 실루엣(드로콜 1)을 띄운다.
 import * as THREE from 'three';
 import { h } from './ui.js';
-import { slotSummaries } from '../core/save.js';
+import { slotSummaries, deleteSlot } from '../core/save.js';
 import { height } from '../world/heightfield.js';
 import { chapterTitle } from '../data/maleum.js';
 
@@ -87,10 +88,11 @@ export const titleSystem = {
     const used = slots.filter((s) => !s.empty).sort((a, b) => b.saved - a.saved);
     const latest = used[0];
     const menu = h('div.menu');
-    const meta = (s) => `제${s.chapter}화 ${chapterTitle(s.chapter)} · 숙성 ${s.ripen} · 되감김 ${s.deaths}회`;
+    const meta = (s) => this._meta(s, true);
     if (latest) menu.appendChild(h('button.btn.accent', { onclick: () => this.continueSlot(latest.slot) }, '이어하기', h('span.meta', {}, `${latest.name} — ${meta(latest)}`)));
     if (used.length > 1) menu.appendChild(h('button.btn', { onclick: () => this.loadPicker() }, '기록 고르기'));
-    menu.appendChild(h('button.btn', { onclick: () => this.slotPicker() }, '새 낙과 등록'));
+    menu.appendChild(h('button.btn' + (latest ? '' : '.accent'), { onclick: () => this.slotPicker('open') }, '새 게임', h('span.meta', {}, '자유 탐험')));
+    menu.appendChild(h('button.btn.ghost', { onclick: () => this.slotPicker('story') }, '이야기 모드 (구판)'));
     menu.appendChild(h('button.btn.ghost', { onclick: () => game.sys.codes?.open?.() }, '코드'));
     menu.appendChild(h('button.btn.ghost', { onclick: () => game.sys.settings?.open?.() }, '설정'));
     const el = h('div.title-screen', {},
@@ -104,6 +106,11 @@ export const titleSystem = {
     game.ui.setScreen(el);
   },
   _leave() { if (this.sil) this.sil.visible = false; },
+  /** 슬롯 한 줄 요약. 자유 탐험: 레벨·보스 수, 이야기 모드: 화·숙성·되감김. */
+  _meta(s, long = false) {
+    if (s.mode === 'open') return `자유 탐험 · 레벨 ${s.ripen} · 보스 ${s.bosses || 0}/4`;
+    return long ? `제${s.chapter}화 ${chapterTitle(s.chapter)} · 숙성 ${s.ripen} · 되감김 ${s.deaths}회` : `제${s.chapter}화 · 숙성 ${s.ripen} · 되감김 ${s.deaths}회`;
+  },
   continueSlot(slot) {
     const game = this.game;
     game.audio.start();
@@ -121,31 +128,44 @@ export const titleSystem = {
     for (const s of slotSummaries()) {
       if (s.empty) continue;
       panel.appendChild(h('button.btn.wf-slot', { onclick: () => { close(); this.continueSlot(s.slot); } },
-        h('span', {}, `${s.slot}번 · ${s.name}`), h('span.meta', {}, `제${s.chapter}화 · 숙성 ${s.ripen} · 되감김 ${s.deaths}회`)));
+        h('span', {}, `${s.slot}번 · ${s.name}`), h('span.meta', {}, this._meta(s))));
     }
     panel.appendChild(h('button.btn.ghost', { onclick: () => close() }, '뒤로'));
     close = game.ui.openModal(panel);
   },
-  slotPicker() {
+  /** mode: 'open'(새 게임, 자유 탐험) | 'story'(이야기 모드: 낙과 등록 화면과 프롤로그부터) */
+  slotPicker(mode = 'open') {
     const game = this.game;
     game.audio.start();
-    const panel = h('div.panel.tw.wf-slots', {}, h('h2', { style: { margin: '0 0 .3em', fontFamily: 'var(--serif)', letterSpacing: '.18em' } }, '새 낙과 등록'),
-      h('div.tw-sub', { style: { marginBottom: '.9em' } }, '등록할 칸을 고른다.'));
+    const story = mode === 'story';
+    const panel = h('div.panel.tw.wf-slots', {}, h('h2', { style: { margin: '0 0 .3em', fontFamily: 'var(--serif)', letterSpacing: '.18em' } }, story ? '이야기 모드 (구판)' : '새 게임'),
+      h('div.tw-sub', { style: { marginBottom: '.9em' } }, story ? '10화 이야기를 처음부터 시작한다. 저장할 칸을 고른다.' : '첫 쉼터에서 바로 시작한다. 저장할 칸을 고른다.'));
     let close;
     for (const s of slotSummaries()) {
       panel.appendChild(h('button.btn.wf-slot' + (s.empty ? '' : '.ghost'), { onclick: async () => {
-        if (!s.empty) { const ok = await this._confirm(`${s.slot}번 칸의 '${s.name}' 기록을 지우고 새로 등록한다.`, '지우고 등록'); if (!ok) return; }
-        close(); this.charSetup(s.slot);
-      } }, h('span', {}, `${s.slot}번 칸`), h('span.meta', {}, s.empty ? '비어 있음' : `${s.name} · 제${s.chapter}화 · 숙성 ${s.ripen}`)));
+        if (!s.empty) { const ok = await this._confirm(`${s.slot}번 칸의 '${s.name}' 기록을 지우고 새로 시작한다.`, '지우고 시작'); if (!ok) return; }
+        close();
+        if (story) this.charSetup(s.slot); else this.startOpen(s.slot);
+      } }, h('span', {}, `${s.slot}번 칸`), h('span.meta', {}, s.empty ? '비어 있음' : `${s.name} · ${this._meta(s)}`)));
     }
     panel.appendChild(h('button.btn.ghost', { onclick: () => close() }, '뒤로'));
     close = game.ui.openModal(panel);
   },
+  /** 새 게임(자유 탐험): 등록 화면 없이 바로 시작한다. */
+  startOpen(slot) {
+    const game = this.game;
+    this._leave();
+    deleteSlot(slot);
+    game.newGame(slot, '', { mode: 'open' });
+    game.save();
+    game.startPlay();
+  },
+  /** 이야기 모드: 낙과 등록 화면 → 프롤로그. */
   charSetup(slot) {
     const game = this.game;
     this._leave();
     if (game.sys.charSetup?.open) { game.sys.charSetup.open(slot); return; }
-    game.newGame(slot, '정다온');
+    game.newGame(slot, '정다온', { mode: 'story' });
     game.startPlay();
   },
 };

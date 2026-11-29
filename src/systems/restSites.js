@@ -12,12 +12,17 @@
 //   fastTravel(id), discover(id) / visit(id), unlock(id), isUnlocked(id), isVisited(id), nearSite(pos, r),
 //   placePlayer(id) (handles interior), enterSpace(site) + spawnFor(site) (used by regression before revive),
 //   mapPoints(), restoreHearthBackup(), hasHearthBackup(), openMenu(id)
+//
+// 자유 탐험(state.mode 'open'): 화·신뢰 조건이 없다. 쉼터는 가까이(DISCOVER_R) 가면 불이 켜지고(발견 = 개방),
+// 발견한 쉼터끼리 빠른 이동한다. 메뉴는 쉬기 / 레벨 업 / 계약 / (마을 화덕) 밥·상점·대장간 / 특기 / 무기 기술 / 제작 / 빠른 이동.
+// 마름 상점(최대 체력 결제)·이송 요청·소금 의식·하솔과 대화는 이야기 전용이라 나오지 않는다. 화폐는 은화 하나다.
 import * as THREE from 'three';
 import { height } from '../world/heightfield.js';
 import { h } from '../ui/ui.js';
 import { ARENAS } from '../data/landmarks.js';
 import { josa } from '../data/npcs.js';
 import { FLOORS, floorBase, infoK } from './abyss.js';
+import { isOpen } from './progress.js';
 import {
   GeoBuilder, GlowField, Motes, Timeline, flatMat, injectStyle, HAS_DOM,
   maleumStack, byStage, hasolWhisper, sfx, addSugar, addClock, trustOf, saltOf, spendSalt,
@@ -27,6 +32,10 @@ const interiorY = (k) => floorBase(k) + (k === 2 ? 1.1 : 0);
 /** Ground level for an interior site (the B3 track-end lamp stands on the track, not the platform). */
 const siteFloorY = (S) => S.floorY ?? interiorY(S.interior);
 const ch = (g) => g.state.chapter || 1;
+/** 자유 탐험: 이 거리 안으로 들어오면 쉼터가 켜진다(발견). 높이 차는 DISCOVER_DY 안. */
+export const DISCOVER_R = 28, DISCOVER_DY = 14;
+/** 화덕 id → 상점의 마을 키(items.shopList). 자유 탐험에서는 이끼사원 화덕에서도 상점이 열린다. */
+const SHOP_VILLAGE_OPEN = { yeommak: 'yeommak', smithy: 'soeul', moss: 'iki', lighthouse: 'yeommak' };
 
 /** GDD 14.3. unlock(g) -> bool. food = native meal served at the hearth. */
 export const SITES = [
@@ -237,6 +246,8 @@ export const restSitesSystem = {
     const S = this.site(id);
     if (!S) return false;
     const g = this.game;
+    // 자유 탐험: 발견한 쉼터가 곧 열린 쉼터다
+    if (isOpen(g)) return !!g.state.progress?.sites?.[S.id] || (g.state.rest?.visited || []).includes(S.id);
     if (g.flag('rest.closed.' + S.id)) return false;
     if (g.flag('rest.open.' + S.id)) return true;
     try { return !!S.unlock(g); } catch (_) { return false; }
@@ -250,7 +261,23 @@ export const restSitesSystem = {
     if (!st.rest.visited) st.rest.visited = [];
     if (!st.rest.visited.includes(id) && this.site(id)) {
       st.rest.visited.push(id);
+      if (st.progress) { if (!st.progress.sites) st.progress.sites = {}; st.progress.sites[id] = true; }
+      this._dirty = true;
       this.game.events.emit('rest:discover', { site: id });
+      return true;
+    }
+    return false;
+  },
+  /** 자유 탐험: 가까이 온 쉼터를 켠다(0.5초마다). */
+  _discoverNear() {
+    const g = this.game, p = g.player;
+    if (!p || p.state === 'dead') return;
+    for (const S of SITES) {
+      if (!this._here(S) || this.isUnlocked(S)) continue;
+      if (Math.hypot(S.x - p.pos.x, S.z - p.pos.z) > DISCOVER_R || Math.abs(p.pos.y - S.y) > DISCOVER_DY) continue;
+      if (!this.discover(S.id)) continue;
+      sfx(g, S.kind === 'lamp' ? 'maleumChime' : 'fireCrackle', { stage: 1, volume: 0.6 });
+      g.sys.hud?.loot?.({ tier: 'rare', tag: '쉼터 발견', text: S.name, sub: '쉬면 여기서 다시 시작한다 · 빠른 이동 가능' });
     }
   },
   mapPoints() {
@@ -309,7 +336,8 @@ export const restSitesSystem = {
       g.events.emit('rest', { site: S.id, kind: S.kind });
       sfx(g, S.kind === 'lamp' ? 'maleumChime' : 'fireCrackle', { stage: st.sys?.stage ?? 1, volume: 0.7 });
       if (!opts.instant) { await this.timeline.wait(0.5); g.ui?.fade?.(false, true); }
-      if (st.rest.rests === 1) {
+      if (isOpen(g)) { if (st.rest.rests === 1) g.ui?.toast?.('쉬었다. 체력과 병이 찼고, 쓰러뜨린 적이 돌아왔다.', '', 4200); }
+      else if (st.rest.rests === 1) {
         maleumStack(g, [
           byStage(g, ['[안내] 휴식이 완료되었습니다.', '[통지] 휴식 완료.', '[수확] 쉬어라. 익는다.']),
           byStage(g, ['[경고] 휴식 시 위협 개체가 재배치됩니다.', '[경고] 위협 개체 재배치.', '[수확] 다들 다시 일어났다.']),
@@ -395,6 +423,7 @@ export const restSitesSystem = {
   },
   _interact(S) {
     const g = this.game;
+    if (isOpen(g)) this.discover(S.id);
     if (!this.isUnlocked(S)) {
       if (S.kind === 'lamp') maleumStack(g, [byStage(g, ['[안내] 이 쉼터는 아직 개방되지 않았습니다.', '[통지] 미개방.', '[수확] 아직이다.'])]);
       else g.ui?.subtitle?.('화덕이 식어 있다. 아직 이 불가에 내 자리는 없다.', 3);
@@ -411,9 +440,11 @@ export const restSitesSystem = {
     const lamp = S.kind === 'lamp';
     const note = h('div.note');
     const list = h('div.list');
-    const panel = h(`div.ws-rest.${lamp ? 'lamp' : 'hearth'}`, {},
-      h('h3', {}, lamp ? `[안내] ${S.name}` : S.name, h('span.kind', {}, lamp ? '쉼터 · 흰 등' : '쉼터 · 화덕')),
-      h('div.sub', {}, lamp ? byStage(g, ['마름 쉼터입니다. 편히 쉬십시오.', '마름 쉼터. 휴식 허가.', '쉬어라. 익어라.']) : '불이 낮게 타고 있다. 누군가 장작을 아껴 두었다.'),
+    const open = isOpen(g);
+    const panel = h(`div.ws-rest.${lamp ? 'lamp' : 'hearth'}${open ? '.plain' : ''}`, {},
+      h('h3', {}, lamp && !open ? `[안내] ${S.name}` : S.name, h('span.kind', {}, lamp ? '쉼터 · 흰 등' : '쉼터 · 화덕')),
+      h('div.sub', {}, open ? '쉬면 체력과 병이 차고, 쓰러뜨린 적이 돌아온다. 죽으면 마지막으로 쉰 쉼터에서 다시 시작한다.'
+        : lamp ? byStage(g, ['마름 쉼터입니다. 편히 쉬십시오.', '마름 쉼터. 휴식 허가.', '쉬어라. 익어라.']) : '불이 낮게 타고 있다. 누군가 장작을 아껴 두었다.'),
       list, note);
     const close = g.ui.openModal(panel, { onClose: () => { this.menu = null; } });
     this.menu = { S, panel, list, note, close };
@@ -433,6 +464,7 @@ export const restSitesSystem = {
     const items = [];
     const fight = !!g.sys.bosses?.active;
     items.push(this._btn(M.confirmRest ? '그래도 쉰다' : '쉬기', '', () => this._doRest(), fight));
+    if (isOpen(g)) { this._renderMainOpen(items, fight); return; }
     if (lamp) {
       if (g.sys.stats?.ripen) items.push(this._btn('숙성', '레벨 업', () => this._handOff(() => g.sys.stats.ripen())));
       const C = g.sys.contracts;
@@ -478,6 +510,47 @@ export const restSitesSystem = {
     items.push(this._btn('빠른 이동', ftN ? `${ftN}곳` : '', () => this._renderTravel(), !ftN || !!g.sys.bosses?.active));
     items.push(this._btn('떠나기', '', () => M.close()));
     M.list.replaceChildren(...items);
+  },
+
+  /** 자유 탐험의 쉼터 메뉴(쉬기 다음 줄부터). 흰 등·화덕 공통: 레벨 업, 계약. 화덕: 밥, 흉터 치유, 마을이면 상점·대장간. */
+  _renderMainOpen(items, fight) {
+    const M = this.menu, g = this.game, S = M.S, st = g.state, lamp = S.kind === 'lamp';
+    const ST = g.sys.stats;
+    if (ST?.openLevelUp) {
+      const can = !!ST.canLevelUp?.();
+      const need = ST.need?.() ?? 0, xp = Math.round(st.essence || 0);
+      const tag = (st.ripen || 1) >= (ST.levelMax?.() ?? 99) ? '최고 레벨' : can ? '올릴 수 있다' : `경험치 ${Math.max(0, need - xp).toLocaleString()} 부족`;
+      items.push(this._btn('레벨 업', tag, () => this._handOff(() => ST.openLevelUp())));
+    }
+    const C = g.sys.contracts;
+    if (C?.openSwap) items.push(this._btn('계약', '', () => this._handOff(() => C.openSwap())));
+    if (!lamp) {
+      const day = g.sky?.day ?? 1;
+      const ate = st.rest.meals?.[S.id] === day;
+      items.push(this._btn(ate ? `밥 — ${S.food} (먹었다)` : (M.confirmEat ? `그래도 먹는다 — ${S.food}` : `밥 — ${S.food}`), '체력 25%', () => this._eat(), ate));
+      if (ST?.healScar) items.push(this._btn('흉터 치유', '은화 5', () => this._healScar(), saltOf(g) < 5));
+      const SC = g.sys.screens;
+      if (S.id === 'smithy' && SC?.openSmith) items.push(this._btn('대장간', '은화로 강화', () => this._handOff(() => SC.openSmith())));
+      const shopVillage = SHOP_VILLAGE_OPEN[S.id];
+      if (shopVillage && SC?.openShop) items.push(this._btn('상점', `은화 ${Math.round(st.salt || 0).toLocaleString()}`, () => this._handOff(() => SC.openShop('native', { village: shopVillage }))));
+    }
+    const pend = ST?.perkPending?.() | 0;
+    if (pend > 0 && ST?.openPerkChoice) items.push(this._btn('특기 고르기', `${pend}개 남음`, () => this._handOff(() => ST.openPerkChoice())));
+    if (typeof g.sys.combat?.weaponSkills === 'function' && this._skillRows().length) items.push(this._btn('무기 기술', '둘 중 하나', () => this._renderSkills()));
+    if (g.sys.items?.recipes) {
+      const rs = g.sys.items.recipes();
+      const ready = rs.filter((r) => r.can).length;
+      items.push(this._btn('제작', ready ? `${ready}가지 가능` : '재료 부족', () => this._renderCraft()));
+    }
+    if (g.sys.loot?.canNextCycle?.()) items.push(this._btn(M.confirmCycle ? '확정: 다음 회차를 시작한다' : '다음 회차', '적 ×1.4 · 새 전설 부적', () => {
+      if (!M.confirmCycle) { M.confirmCycle = true; M.note.textContent = '레벨과 장비는 처음으로 돌아간다. 부적과 그 단계, 사냥 기록, 특성은 남는다. 적의 체력과 공격이 1.4배가 되고, 조각이 더 많이 나오고, 보스마다 새 전설 부적이나 전설의 다음 단계를 준다.'; this._renderMain(); return; }
+      this._handOff(() => g.sys.loot.startNextCycle());
+    }, fight));
+    const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length;
+    items.push(this._btn('빠른 이동', ftN ? `${ftN}곳` : '발견한 쉼터 없음', () => this._renderTravel(), !ftN || fight));
+    items.push(this._btn('떠나기', '', () => M.close()));
+    M.list.replaceChildren(...items);
+    if (!M.note.textContent) M.note.textContent = '경험치는 레벨에만 쓰고, 은화는 상점과 대장간에서 쓴다.';
   },
 
   /** 계약 교체 (GDD 10.5 / 16.3): gods met before (signed once, or flagged by the story) into an open slot. */
@@ -617,7 +690,7 @@ export const restSitesSystem = {
     if (!M || !spendSalt(g, 5)) return;
     let ok = false;
     try { ok = g.sys.stats.healScar() !== false; } catch (_) { ok = false; }
-    if (!ok) { g.sys.stats?.addSalt?.(5); M.note.textContent = '씻어 낼 흉터가 없다. 소금은 도로 주머니에 넣었다.'; return; }
+    if (!ok) { g.sys.stats?.addSalt?.(5); M.note.textContent = isOpen(g) ? '씻어 낼 흉터가 없다. 은화는 도로 넣었다.' : '씻어 낼 흉터가 없다. 소금은 도로 주머니에 넣었다.'; return; }
     sfx(g, 'splash', { volume: 0.4 });
     M.note.textContent = '소금물로 흉터를 씻어 낸다. 따갑다. 그래도 조금 옅어졌다.';
     this._renderMain();
@@ -705,6 +778,7 @@ export const restSitesSystem = {
 
   update(dt, game) {
     this.timeline.update(dt);
+    if (isOpen(game) && game.mode === 'play') { this._discT = (this._discT || 0) - dt; if (this._discT <= 0) { this._discT = 0.5; this._discoverNear(); } }
     if (this._dirty || (game.frame % 90) === 0) { this._dirty = false; this._refreshVisuals(); }
     this.glow.update(dt, game);
     this.embers.update(dt, game);
@@ -723,6 +797,8 @@ export const restSitesSystem = {
       .ws-rest .cost{float:right;opacity:.6;font-size:13px}
       .ws-rest .note{margin-top:10px;font-size:13.5px;line-height:1.65;color:#d8c8b0;font-style:italic;min-height:1.6em;word-break:keep-all}
       .ws-rest.lamp .note{color:#a9bcd8;font-style:normal}
+      .ws-rest.plain{font-family:var(--font)}
+      .ws-rest.plain .note{font-style:normal}
       .ws-rest h3 .kind{float:right;font-size:11px;font-weight:400;letter-spacing:1px;opacity:.6;border:1px solid currentColor;padding:1px 6px;margin-top:3px}
       .ws-rest .list{max-height:62vh;overflow-y:auto}
       .ws-rest .sec{font-size:12px;letter-spacing:2px;opacity:.65;margin:10px 0 2px}

@@ -107,8 +107,12 @@ export const hudSystem = {
     // ---- 나침반 / 의뢰 / 락온
     this.questEl = h('div.hud-quest');
     this.quotaEl = h('div.hud-quota');
-    this.compass = h('div.hud-compass', {}, h('div.strip'), h('div.center'));
+    // 나침반: 위 줄은 방위와 표식, 아래 줄은 가운데에 걸린 표식의 이름과 거리
+    this.navNote = h('div.note');
+    this.compass = h('div.hud-compass', {}, h('div.strip'), h('div.center'), this.navNote);
     this.strip = this.compass.querySelector('.strip');
+    this._navEls = new Map(); // 지도 쪽 표식(직접 찍은 표식 · 쉼터 · 근처의 '?') id → {el, tf, op}
+    this._navList = null; this._noteT = 0;
     this.reticle = h('div.hud-lock', {}, h('i'), h('i'), h('i'), h('i'));
     this.dmgLayer = h('div.hud-dmg');
     this.lootEl = h('div.hud-loot');
@@ -136,6 +140,43 @@ export const hudSystem = {
     game.events.on('enemy:call', (p) => this.cue('지원을 부른다', { pos: p?.pos || p?.enemy?.pos, key: 'call', tone: 'warn' }));
     game.events.on('director:ambush', (p) => this.cue('적이 더 온다', { pos: p?.pos, key: 'more', tone: 'warn' }));
     game.events.on('director:reinforce', (p) => this.cue('적이 더 온다', { pos: p?.pos, key: 'more', tone: 'warn' }));
+    // 지역 이름 띠: 나침반 아래에 작게 2.5초. 처음 들어선 지역은 '발견'을 붙이고 소리를 낸다.
+    const onRegion = (e) => this._regionBanner(e);
+    game.events.on('region:enter', onRegion);
+    game.events.on('region:discover', onRegion);
+  },
+  _regionBanner(e) {
+    const game = this.game, ui = game.ui, id = e?.id;
+    if (!ui?.banner || !Number.isFinite(id)) return;
+    let first = false;
+    try { first = (game.sys.screens?.map?.regionSeen?.(id) ?? 9) < 2; } catch (_) { first = false; }
+    if (first) this._regionFirst = id;
+    clearTimeout(this._regionT);
+    // 다른 시스템이 같은 틱에 띠를 띄운 뒤에 손본다
+    this._regionT = setTimeout(() => {
+      const el = ui.banner, title = el.querySelector('.b-title');
+      if (!el.classList.contains('show') || !title) return;
+      const name = e.name || title.textContent;
+      if (this._regionFirst === id) {
+        this._regionFirst = null;
+        title.textContent = `발견: ${name}`;
+        try { game.audio?.sfx?.('discover', { volume: 0.35 }); } catch (_) { /* optional sound */ }
+      }
+      clearTimeout(ui._bannerTimer);
+      ui._bannerTimer = setTimeout(() => el.classList.remove('show'), 2500);
+    }, 0);
+  },
+  /** 지도 쪽 표식 목록이 바뀌면 나침반의 DOM을 맞춘다(0.5초에 한 번쯤). */
+  _syncNav(list) {
+    const M = this._navEls, seen = new Set();
+    for (const m of list) {
+      seen.add(m.id);
+      let r = M.get(m.id);
+      if (!r) { r = { el: h('div.mark.nav'), tf: '', op: '', sig: '' }; this.strip.appendChild(r.el); M.set(m.id, r); }
+      const sig = `${m.icon}|${m.color}|${m.cls}`;
+      if (r.sig !== sig) { r.sig = sig; r.el.textContent = m.icon; r.el.style.color = m.color || ''; r.el.className = 'mark nav ' + (m.cls || ''); }
+    }
+    for (const [id, r] of M) if (!seen.has(id)) { r.el.remove(); M.delete(id); }
   },
   onNewGame() { this.setBoss(null); this.setCracked(false); this._clearLoot(); this._clearCue(); },
   onLoad() { this.setBoss(null); this.setCracked(false); this._clearLoot(); this._clearCue(); },
@@ -324,6 +365,10 @@ export const hudSystem = {
     const hudOff = !!st.sys?.hudOff; // 쭉정이 '창 닫기': 몸의 신호만 남는다
     this.root.classList.toggle('hidden', !show);
     this.root.classList.toggle('closed', hudOff);
+    // 자유 탐험: 이야기 전용 표시(당도 막대, 필수 할당 줄)를 가린다
+    let open = st.mode === 'open';
+    try { const o = game.sys.progress?.isOpenWorld?.(); if (typeof o === 'boolean') open = o; } catch (_) { /* optional */ }
+    this._set('open', open, (v) => this.root.classList.toggle('open', v));
     if (this._loot.length && show) this._tickLoot(dt);
     if (show) this._tickCue(dt);
     const p = game.player;
@@ -425,23 +470,47 @@ export const hudSystem = {
       else if (cur < shown) this.bossLag.style.width = `${shown * 100}%`;
     }
 
-    // ---- 나침반
+    // ---- 나침반 (값이 바뀔 때만 DOM을 고친다)
     const dir = game.camera.getWorldDirection(this._v);
     const camYaw = Math.atan2(dir.x, -dir.z) * 180 / Math.PI;
     const W = 420, pxPerDeg = W / 180;
     for (const t of this.ticks) {
       const d = ((t.deg - camYaw + 540) % 360) - 180;
-      t.el.style.transform = `translateX(calc(${(d * pxPerDeg).toFixed(1)}px - 50%))`;
-      t.el.style.display = Math.abs(d) > 95 ? 'none' : '';
+      const on = Math.abs(d) <= 95;
+      if (t.on !== on) { t.on = on; t.el.style.display = on ? '' : 'none'; }
+      if (!on) continue;
+      const x = Math.round(d * pxPerDeg * 2) / 2;
+      if (t.x !== x) { t.x = x; t.el.style.transform = `translateX(calc(${x}px - 50%))`; }
     }
+    let best = null, bestD = 7; // 가운데 ±7° 안에 걸린 표식
+    const place = (r, m) => {
+      const deg = Math.atan2(m.x - p.pos.x, -(m.z - p.pos.z)) * 180 / Math.PI;
+      const d = ((deg - camYaw + 540) % 360) - 180;
+      const x = Math.round(clamp(d, -88, 88) * pxPerDeg * 2) / 2;
+      if (r.x !== x) { r.x = x; r.el.style.transform = `translateX(calc(${x}px - 50%))`; }
+      const op = Math.abs(d) > 88 ? '0.4' : '';
+      if (r.op !== op) { r.op = op; r.el.style.opacity = op; }
+      if (Math.abs(d) < bestD) { bestD = Math.abs(d); best = m; }
+    };
     for (const [id, m] of this.markers) {
       const el = this.markerEls.get(id);
       if (!el) continue;
-      const deg = Math.atan2(m.x - p.pos.x, -(m.z - p.pos.z)) * 180 / Math.PI;
-      const d = ((deg - camYaw + 540) % 360) - 180;
-      const c = clamp(d, -88, 88);
-      el.style.transform = `translateX(calc(${(c * pxPerDeg).toFixed(1)}px - 50%))`;
-      el.style.opacity = Math.abs(d) > 88 ? '0.4' : '0.9';
+      place(el._r || (el._r = { el, x: null, op: null }), m);
+    }
+    let nav = null;
+    try { nav = game.sys.screens?.map?.navMarkers?.(dt) || null; } catch (_) { nav = null; }
+    if (nav && nav !== this._navList) { this._navList = nav; this._syncNav(nav); }
+    if (nav) for (const m of nav) { const r = this._navEls.get(m.id); if (r) place(r, m); }
+    this._noteT -= dt;
+    if (this._noteT <= 0 || dt === 0) {
+      this._noteT = 0.2;
+      let note = '';
+      if (best) {
+        const dist = Math.round(Math.hypot(best.x - p.pos.x, best.z - p.pos.z) / 5) * 5;
+        const nm = best.name ?? best.label ?? '';
+        note = nm ? `${nm} · ${dist} m` : `알 수 없는 곳 · ${dist} m`;
+      }
+      this._set('navNote', note, (v) => { this.navNote.textContent = v; });
     }
 
     // ---- 락온 표식

@@ -1,6 +1,7 @@
 // 낙과 등록(GDD §4 0:00, §10.2, §23): 이름(한글 2~4자, 기본 '정다온'), 나이대, 원래 직업 5종, 원래 얼굴(어두운 색 세트).
 // 이름 글자가 기억 슬롯이 된다는 안내는 하지 않는다. 작은 글씨: '이 정보는 정산 기준이 됩니다.'
-// 흐름: deleteSlot → game.newGame(slot, name) → state.origin·stats·cosmetic 기록 → 'origin:set' → game.startPlay().
+// 이야기 모드(구판) 전용 화면이다. 자유 탐험의 새 게임은 이 화면을 거치지 않는다(ui/title.js startOpen).
+// 흐름: deleteSlot → game.newGame(slot, name, {mode:'story'}) → state.origin·stats·cosmetic 기록 → 'origin:set' → game.startPlay().
 import { h } from '../ui/ui.js';
 import '../ui/screens.css';
 import { deleteSlot } from '../core/save.js';
@@ -138,7 +139,7 @@ export const charSetupSystem = {
     ref.close?.();
     this._open = false;
     deleteSlot(slot);
-    game.newGame(slot, pick.name);
+    game.newGame(slot, pick.name, { mode: 'story' });
     applyOrigin(game.state, pick);
     try { game.sys.stats?.applyOrigin?.(game.state.origin.job, true); } catch (e) { console.error('[charSetup] stats.applyOrigin', e); }
     game.events.emit('origin:set', { origin: game.state.origin });

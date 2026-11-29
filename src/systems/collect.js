@@ -648,6 +648,7 @@ export const collectSystem = {
   },
 
   _checkAchievements() {
+    if (this.game.state?.mode === 'open') return; // 수확 실적(칭호와 당도 보상)은 이야기 전용. 채집·유품·도장은 그대로 돈다
     const C = this._counters();
     const ctx = this._ctx();
     const a = this.game.state.sys.achieve;

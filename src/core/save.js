@@ -4,10 +4,19 @@ import { encodeCode, decodeCode } from './codec.js';
 const KEY = (slot) => `windfall.save.v1.slot${slot}`;
 export const SAVE_VERSION = 1;
 
-export function newState(name = '정다온') {
+/** 게임 모드: 'open' = 자유 탐험(기본, 이야기 없음), 'story' = 10화 이야기(구판). 필드가 없는 옛 세이브는 migrate가 'story'로 읽는다. */
+export const MODES = ['open', 'story'];
+export function newState(name = '정다온', mode = 'open') {
   const letters = Array.from(name || '정다온');
   return {
     v: SAVE_VERSION, seed: 'MORAUN-0047', name, created: Date.now(), playTime: 0,
+    mode: mode === 'story' ? 'story' : 'open',
+    // 자유 탐험 진행도(systems/progress.js): 발견한 지역, 쓰러뜨린 보스(다시 잡은 횟수 포함), 밝힌 쉼터, 본 안내
+    progress: { regions: [], bosses: {}, sites: {}, hints: {}, ended: false },
+    // 탐험 장소(systems/pois.js)와 게시판 의뢰(systems/bounties.js)의 상태. 내용은 각 시스템이 채운다.
+    pois: {}, bounties: {},
+    // 죽은 자리에 남은 경험치(자유 탐험). 실제 값은 mark({x,y,z,essence,space})에 두고, 이 칸은 조회용 사본이다(progress.xpDrop()).
+    xpDrop: null,
     time: 0.78, day: 1,
     player: { pos: [-300, 140, 330], yaw: -0.76, safe: [-300, 140, 330], cosmetic: { face: 0, hair: 0, cloth: 0 } },
     flags: {}, quests: {}, lines: [],
@@ -31,6 +40,8 @@ export function newState(name = '정다온') {
     sys: { stage: 1, refusals: 0, achieve: {}, watch: 0, ripenRefusals: 0, achieveRefusals: 0 },
     ledger: { clock: 0, deaths: 0, deja: {}, echo: {}, bills: [], due: [] },
     mark: null,
+    // 지도(systems/worldMap.js): 가 본 곳 64×64칸 비트(base64), 직접 찍은 표식 {x, z}
+    mapSeen: '', waypoint: null,
     rank: { score: 0, ghosts: [] },
     companions: [], active: 0,
     collect: { keepsakeIds: [], gatherDay: {}, dex: {}, stampIds: [] },
@@ -51,10 +62,12 @@ const migrations = {
 export function migrate(s) {
   let guard = 0;
   while (migrations[s.v] && guard++ < 50) s = migrations[s.v](s);
+  // saves written before the open-world conversion have no mode: they are story saves and keep working as such
+  if (s.mode !== 'open' && s.mode !== 'story') s.mode = 'story';
   // fill missing fields from a fresh state (forward compatible)
-  const fresh = newState(s.name);
+  const fresh = newState(s.name, s.mode);
   for (const k of Object.keys(fresh)) if (s[k] === undefined) s[k] = fresh[k];
-  for (const k of ['inv', 'gear', 'items', 'stats', 'sys', 'ledger', 'collect', 'trust', 'hp', 'contracts', 'skills', 'traits', 'rest', 'quota', 'origin', 'loot', 'perks']) if (s[k] && fresh[k]) for (const kk of Object.keys(fresh[k])) if (s[k][kk] === undefined) s[k][kk] = fresh[k][kk];
+  for (const k of ['inv', 'gear', 'items', 'stats', 'sys', 'ledger', 'collect', 'trust', 'hp', 'contracts', 'skills', 'traits', 'rest', 'quota', 'origin', 'loot', 'perks', 'progress']) if (s[k] && fresh[k]) for (const kk of Object.keys(fresh[k])) if (s[k][kk] === undefined) s[k][kk] = fresh[k][kk];
   return s;
 }
 
@@ -89,7 +102,7 @@ export function slotSummaries() {
   const out = [];
   for (let s = 1; s <= 3; s++) {
     const st = readSlot(s);
-    out.push(st ? { slot: s, name: st.name || '낙과', chapter: st.chapter || 1, ripen: st.ripen || 1, deaths: st.ledger?.deaths || 0, playTime: st.playTime, saved: st.saved || 0 } : { slot: s, empty: true });
+    out.push(st ? { slot: s, name: st.name || '낙과', mode: st.mode || 'story', bosses: ['scale', 'neulbom', 'minkyu', 'root'].filter((b) => st.flags?.['boss.' + b + '.dead']).length, chapter: st.chapter || 1, ripen: st.ripen || 1, deaths: st.ledger?.deaths || 0, playTime: st.playTime, saved: st.saved || 0 } : { slot: s, empty: true });
   }
   return out;
 }

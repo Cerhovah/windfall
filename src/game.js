@@ -190,12 +190,19 @@ export class Game {
     };
   }
 
-  newGame(slot, name = '') {
+  /**
+   * New game. opts.mode: 'open' (free exploration, the default) | 'story' (the 10-chapter story, kept as the old edition).
+   * Called without a mode from inside a running game (next cycle) it keeps the current game's mode.
+   */
+  newGame(slot, name = '', opts = {}) {
+    const mode = opts.mode || (this.mode === 'play' && this.state?.mode ? this.state.mode : 'open');
     this.slot = slot;
-    this.state = newState(name);
+    this.state = newState(name || (mode === 'open' ? '여행자' : ''), mode);
     this._applyStateToWorld(true);
     for (const s of this.systems) if (s.onNewGame) { try { s.onNewGame(this.state, this); } catch (e) { console.error('[onNewGame]', s.name, e); } }
-    this.events.emit('game:new', {});
+    // open world: no prologue; first rest site, daytime, starting weapon, glide (systems/progress.js)
+    if (mode === 'open') { try { this.sys.progress?.startOpenGame?.(); } catch (e) { console.error('[newGame open]', e); } }
+    this.events.emit('game:new', { mode });
     this.save();
   }
 

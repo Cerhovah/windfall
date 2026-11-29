@@ -17,11 +17,16 @@
 //   mark (state.mark), reclaimMark(), echoLevel(id), isRewinding(), payBill(...), harvestRestore()
 // Events: rewind:start{pos,src,deaths}, rewind:done{site}, clock{n,delta,reason}, echo{id,level},
 //   mark:place{x,y,z,essence}, mark:reclaim{essence}, bill{clock}, bill:paid{clock,pay,auto}, ending:harvest{reason}
+//
+// 자유 탐험(state.mode 'open', docs/OPEN_WORLD.md): 죽음은 평범하다. 짧게 어두워졌다가 마지막으로 쉰 쉼터에서 일어난다.
+// 가진 경험치는 죽은 자리에 남고(같은 state.mark 칸), 가서 되찾는다. 되찾기 전에 또 죽으면 앞의 것은 사라진다.
+// 되감김 연출·작황 시계·잔향 전이·고지서·수확 엔딩은 없다. 이벤트는 'death:respawn' {site, deaths, xp}, 'mark:place', 'mark:reclaim'.
 import * as THREE from 'three';
 import { regionAt, height } from '../world/heightfield.js';
 import { h } from '../ui/ui.js';
 import { ECHO_POOL as NPC_ECHO_POOL } from '../data/npcs.js';
 import { BILL } from '../data/letters.js';
+import { isOpen } from './progress.js';
 import {
   GlowField, Motes, Timeline, injectStyle, HAS_DOM,
   maleumSay, maleumStack, byStage, hasolWhisper, sfx, addSugar, getSugar, trustOf,
@@ -33,6 +38,7 @@ const REWIND = 2.5;
 const CLOCK_MAX = 10;
 const BILL_AT = [3, 6, 9];
 const BILL_SECONDS = 30;
+const OPEN_FALL = 1.4;       // 자유 탐험: 쓰러진 뒤 화면이 어두워지기까지
 const BLIGHT_STEP = 30;      // m per clock step from region borders
 /** Echo pool (GDD 16.1-6): ids from data/npcs.js (story owner), levels 0..3. */
 const ECHO_IDS = Array.isArray(NPC_ECHO_POOL) && NPC_ECHO_POOL.length
@@ -73,7 +79,7 @@ export const regressionSystem = {
     this.markMotes.mat.uniforms.uSize.value = 0.25;
     this.markIt = game.addInteractable({
       pos: new THREE.Vector3(0, -9999, 0), radius: 2.4, priority: 0.4,
-      label: () => `낙과 자국 — 진액 회수 (${Math.round(game.state.mark?.essence || 0)})`,
+      label: () => (isOpen(game) ? `떨어뜨린 경험치 — 되찾기 (${Math.round(game.state.mark?.essence || 0)})` : `낙과 자국 — 진액 회수 (${Math.round(game.state.mark?.essence || 0)})`),
       enabled: () => !!game.state.mark && this._markHere() && !this.seq && game.player.state !== 'dead',
       onInteract: () => this.reclaimMark(),
     });
@@ -83,7 +89,7 @@ export const regressionSystem = {
     this._buildOverlays();
 
     game.events.on('player:death', (e) => this._onDeath(e));
-    game.events.on('sugar', (e) => { if ((e?.v ?? getSugar(game)) >= 100) this._harvest('sugar'); });
+    game.events.on('sugar', (e) => { if (!isOpen(game) && (e?.v ?? getSugar(game)) >= 100) this._harvest('sugar'); });
     game.events.on('interior', () => this._syncMark());
   },
 
@@ -97,6 +103,7 @@ export const regressionSystem = {
 
   addClock(delta, reason = '') {
     const g = this.game, L = this._ledger();
+    if (isOpen(g)) { L.clock = 0; return 0; } // 자유 탐험: 작황 시계는 0에 묶여 있다
     const old = L.clock || 0;
     const nv = Math.max(0, Math.min(CLOCK_MAX, Math.round((old + delta) * 2) / 2));
     L.clock = nv;
@@ -125,6 +132,12 @@ export const regressionSystem = {
     this.addClock(-0.5, 'mark');
     g.events.emit('mark:reclaim', { essence: ess });
     sfx(g, 'pickup', { volume: 0.8 });
+    if (isOpen(g)) {
+      g.sys.hud?.loot?.({ tier: 'rare', tag: '되찾음', text: `경험치 ${ess.toLocaleString()}` });
+      this._syncMark();
+      g.save?.();
+      return true;
+    }
     maleumStack(g, [byStage(g, ['[안내] 보관 진액을 반환하였습니다.', '[통지] 보관분 반환.', '[수확] 도로 주워 담는군.'])]);
     this._syncMark();
     return true;
@@ -141,6 +154,14 @@ export const regressionSystem = {
     let region = null;
     try { region = g.interior ? 5 : regionAt(pos.x, pos.z); } catch (_) { region = null; }
     L.lastDeath = { x: Math.round(pos.x), z: Math.round(pos.z), region, day: g.sky?.day ?? 1 };
+    if (isOpen(g)) {
+      // 평범한 죽음: 경험치를 그 자리에 남기고, 짧게 어두워졌다가 마지막 쉼터에서 일어난다
+      const lost = !!g.state.mark && (g.state.mark.essence || 0) > 0;
+      this.seq = { t: 0, phase: 'fall', pos, src: e?.src || null, woke: false, open: true, lostOld: lost };
+      this._placeMark(pos, e?.src);
+      g.events.emit('death:start', { pos: pos.clone(), src: e?.src || null, deaths: L.deaths });
+      return;
+    }
     // sugar 100 → harvest ending instead of a rewind, but only when the harvest actually starts; after another
     // ending (state.ending stays set in post-ending free play) or with the harvest blocked, rewind as usual
     if (getSugar(g) >= 100 && this._harvest('death')) return;
@@ -167,6 +188,7 @@ export const regressionSystem = {
       if (g.sys.stats?.spendEssence) g.sys.stats.spendEssence(ess);
       else { g.state.essence = 0; g.events.emit('essence', { v: 0, delta: -ess }); }
     }
+    if (isOpen(g) && ess <= 0) { g.state.mark = null; this._syncMark(); return; } // 남길 경험치가 없다(앞서 남긴 것도 사라진다)
     const gy = g.physics?.groundAt ? g.physics.groundAt(x, z, y + 0.5).y : y;
     g.state.mark = { x, y: Number.isFinite(gy) && gy > -90000 ? gy : y, z, essence: ess, space, floor: g.interior?.floor ?? null, day: g.sky?.day ?? 1 };
     g.events.emit('mark:place', { ...g.state.mark });
@@ -258,6 +280,37 @@ export const regressionSystem = {
     g.save?.();
   },
 
+  /** 자유 탐험의 부활: 마지막 쉼터, 체력·병 가득, 적 다시 배치. 시계·잔향·고지서 없음. */
+  _wakeOpen() {
+    const g = this.game, p = g.player, S = this.seq;
+    S.woke = true;
+    const rs = g.sys.restSites;
+    const site = rs?.lastSite?.();
+    if (rs?.enterSpace && site) {
+      rs.enterSpace(site);
+      const sp = rs.spawnFor(site);
+      p.revive(sp.x, sp.y, sp.z, sp.yaw);
+    } else {
+      if (g.interior) g.exitInterior?.();
+      p.revive(p.safe.x, p.safe.y + 0.1, p.safe.z, p.yaw);
+    }
+    g.rig?.stopShot?.();
+    g.rig?.snap?.(p);
+    this.trailN = 0;
+    this._noise(false);
+    this._desat(0);
+    try { g.sys.enemies?.respawnAll?.(); } catch (e) { console.error('[regression respawn]', e); }
+    try { g.sys.items?.refill?.('lamp'); } catch (_) { /* items optional */ }
+    const L = this._ledger();
+    const xp = Math.round(g.state.mark?.essence || 0);
+    g.events.emit('death:respawn', { site: site?.id || null, deaths: L.deaths, xp });
+    sfx(g, 'breath', { volume: 0.9 });
+    const name = site?.name ? `${site.name}에서 다시 일어났다.` : '쉼터에서 다시 일어났다.';
+    g.ui?.toast?.(xp > 0 ? `${name} 경험치 ${xp.toLocaleString()}이 쓰러진 자리에 남아 있다.` : name, '', 5200);
+    if (S.lostOld) g.ui?.toast?.('앞서 남겨 둔 경험치는 사라졌다.', '', 4200);
+    g.save?.();
+  },
+
   _endSeq() {
     this.seq = null;
     this._nextBill();
@@ -267,6 +320,12 @@ export const regressionSystem = {
     const g = this.game, S = this.seq;
     if (!S) return;
     S.t += rdt;
+    if (S.open) {
+      if (S.phase === 'fall' && S.t >= OPEN_FALL) { S.phase = 'black'; S.t = 0; g.ui?.fade?.(true, true); }
+      else if (S.phase === 'black' && S.t >= 0.7) { this._wakeOpen(); S.phase = 'wake'; S.t = 0; g.ui?.fade?.(false, true); }
+      else if (S.phase === 'wake' && S.t >= 0.6) this.seq = null;
+      return;
+    }
     if (S.phase === 'freeze' && S.t >= FREEZE) this._startRewind();
     else if (S.phase === 'rewind') {
       if (g.sky && S.hours0 != null) g.sky.hours = ((S.hours0 - Math.min(1, S.t / REWIND) + 24) % 24);
@@ -431,6 +490,7 @@ export const regressionSystem = {
   // ------------------------------------------------------------------ bills (회귀세 고지서)
   _nextBill() {
     const L = this._ledger();
+    if (isOpen(this.game)) { L.due.length = 0; return; }
     if (this.bill || !L.due.length || this.seq) return;
     this._showBill(L.due[0]);
   },

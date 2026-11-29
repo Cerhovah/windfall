@@ -60,21 +60,13 @@ export class CameraRig {
     const gh = (physics.interior ? -1e9 : Math.max(height(desired.x, desired.z), 0)) + 0.6;
     if (desired.y < gh) desired.y = gh;
     this.pos.lerp(desired, 1 - Math.exp(-14 * dt));
-    // line of sight against colliders
-    {
-      const dx = this.pos.x - target.x, dy = this.pos.y - target.y, dz = this.pos.z - target.z;
-      const len = Math.hypot(dx, dy, dz);
-      let hitT = 1;
-      for (let s2 = 0.8; s2 < len; s2 += 0.5) {
-        const k = s2 / len;
-        if (this._blocked(target.x + dx * k, target.y + dy * k, target.z + dz * k, player)) { hitT = Math.max(0.15, (s2 - 0.35) / len); break; }
-      }
-      if (hitT < 1) this.pos.set(target.x + dx * hitT, target.y + dy * hitT, target.z + dz * hitT);
-    }
-    cam.position.copy(this.pos);
+    // line of sight against colliders and terrain: pull in at once, ease back out; never end inside geometry
+    this._place(dt, target, player, 0.35, 0.4);
     const lookAt = this._la || (this._la = new THREE.Vector3());
     if (t) lookAt.set((target.x * 2 + t.pos.x) / 3, (target.y * 2 + t.pos.y + (t.height || 1.6) * 0.6) / 3, (target.z * 2 + t.pos.z) / 3);
     else lookAt.set(target.x + rx * sh * 0.6, target.y, target.z + rz * sh * 0.6);
+    // lifted over the head (no room behind): look past the player, not down at the hair
+    if (this._liftK > 0.01) { const L = this._liftK; lookAt.x += Math.sin(yaw) * 3 * L; lookAt.z += Math.cos(yaw) * 3 * L; lookAt.y -= 0.5 * L; }
     // directional kick (hit direction): a short push of the camera that springs back. Holds during hit-stop (dt = 0).
     const kv = this._kick;
     if (kv && (kv.x || kv.y || kv.z)) {
@@ -107,6 +99,7 @@ export class CameraRig {
     const C = TUNING.camera;
     const d = C.dist;
     this.pos.set(player.pos.x - Math.sin(player.yaw) * d, player.pos.y + 1.4 + Math.sin(0.2) * d + C.height * 0.5, player.pos.z - Math.cos(player.yaw) * d);
+    this._pullK = 1; this._liftK = 0;
     this.camera.position.copy(this.pos);
     this.camera.fov = C.fovMin; this.camera.updateProjectionMatrix();
   }
@@ -191,21 +184,8 @@ export class CameraRig {
     if (off.length() > maxD) this.pos.copy(target).addScaledVector(off.normalize(), maxD);
     const ph = base(this.pos.x, this.pos.z) + 1.0;
     if (this.pos.y < ph) this.pos.y = ph;
-    // line of sight: pull the camera in front of buildings / islands / mushroom caps between it and the player
-    {
-      const dx = this.pos.x - target.x, dy = this.pos.y - target.y, dz = this.pos.z - target.z;
-      const len = Math.hypot(dx, dy, dz);
-      let hitT = 1;
-      const sMax = Math.min(len, maxD); // the camera is never further than maxD; cap the march anyway
-      for (let s = 1.2; s < sMax; s += 0.8) {
-        const k = s / len, x = target.x + dx * k, y = target.y + dy * k, z = target.z + dz * k;
-        if (this._blocked(x, y, z, player)) { hitT = Math.max(0, (s - 0.5) / len); break; }
-      }
-      const want = Math.max(1.2 / Math.max(len, 1e-3), hitT);
-      this._losK = want < (this._losK ?? 1) ? want : (this._losK ?? 1) + (want - (this._losK ?? 1)) * (1 - Math.exp(-3 * dt));
-      if (this._losK < 0.999) this.pos.set(target.x + dx * this._losK, target.y + dy * this._losK, target.z + dz * this._losK);
-    }
-    cam.position.copy(this.pos);
+    // line of sight: pull the camera in front of buildings / islands / mushroom caps / ridges between it and the player
+    this._place(dt, target, player, 0.8, 0.5);
     // look slightly ahead in movement direction
     this.look.copy(target).addScaledVector(player.vel, 0.08);
     if (this.shakeT > 0) {
@@ -219,6 +199,71 @@ export class CameraRig {
     const tf = this.fovOverride ?? lerp(C.fovMin, fovMax, clamp((speed - C.fovSpeedMin) / (C.fovSpeedMax - C.fovSpeedMin), 0, 1));
     cam.fov = lerp(cam.fov, tf, 1 - Math.exp(-3 * dt));
     cam.updateProjectionMatrix();
+  }
+
+  /**
+   * Fraction (0..1) of the way from `target` (the player's head) to (px,py,pz) that is free of colliders and terrain.
+   * Marches in `step` metres; `pad` metres are kept between the camera and the first hit.
+   */
+  _freeFrac(target, px, py, pz, player, step, pad) {
+    const dx = px - target.x, dy = py - target.y, dz = pz - target.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-3) return 1;
+    const outdoor = this._outdoor;
+    for (let s = Math.min(step, len); ; s += step) {
+      const d = Math.min(s, len), k = d / len;
+      const x = target.x + dx * k, y = target.y + dy * k, z = target.z + dz * k;
+      if ((outdoor && y < height(x, z) + 0.3) || this._blocked(x, y, z, player)) return Math.max(0, (d - pad) / len);
+      if (d >= len) break;
+    }
+    return 1;
+  }
+
+  /** True when a camera at (x,y,z) would sit inside a collider or under the ground. */
+  _inside(x, y, z, player) {
+    if (this._outdoor && y < height(x, z) + 0.25) return true;
+    return this._blocked(x, y, z, player);
+  }
+
+  /**
+   * Final camera position from the smoothed `this.pos`: blocked line of sight pulls the camera toward the head
+   * (snap in, ease out). If even the short position is inside geometry (tight alley, shaft, cave mouth), the camera
+   * rises over the player's head and looks down; the avatar hides while the camera is inside its body.
+   * `this.pos` itself stays unconstrained so the camera returns to its place once the way is clear.
+   */
+  _place(dt, target, player, step, pad) {
+    const cam = this.camera, P = this.pos;
+    // terrain only counts while the player is above it (tunnels and pits under the heightfield use colliders)
+    this._outdoor = !physics.interior && target.y > height(target.x, target.z) + 0.4;
+    const want = this._freeFrac(target, P.x, P.y, P.z, player, step, pad);
+    let k = this._pullK ?? 1;
+    k = want < k ? want : k + (want - k) * (1 - Math.exp(-4 * dt));
+    this._pullK = k;
+    const len = Math.hypot(P.x - target.x, P.y - target.y, P.z - target.z);
+    const minK = Math.min(1, 0.55 / Math.max(len, 1e-3));
+    const kk = Math.max(k, minK);
+    let x = target.x + (P.x - target.x) * kk, y = target.y + (P.y - target.y) * kk, z = target.z + (P.z - target.z) * kk;
+    let lift = 0;
+    if (kk > k + 1e-4 || this._inside(x, y, z, player)) {
+      // no room behind the player: go up instead (0.5 .. 1.6 m over the head, a little behind), first free spot wins
+      const hx = len > 1e-3 ? (P.x - target.x) / len : 0, hz = len > 1e-3 ? (P.z - target.z) / len : 0;
+      for (const up of [0.6, 1.0, 1.6]) {
+        const cx = target.x + hx * 0.35, cy = target.y + up, cz = target.z + hz * 0.35;
+        if (!this._inside(cx, cy, cz, player)) { x = cx; y = cy; z = cz; lift = 1; break; }
+      }
+      if (!lift) { x = target.x; y = target.y + 0.12; z = target.z; lift = 1; } // inside the player's own space: always free
+    }
+    // ease the lift so the view does not pop
+    const L = this._liftK = (this._liftK ?? 0) + (lift - (this._liftK ?? 0)) * (1 - Math.exp(-(lift ? 18 : 6) * dt));
+    if (lift) { this._lx = x; this._ly = y; this._lz = z; }
+    if (L > 0.01 && !lift && this._lx !== undefined) { x += (this._lx - x) * L; y += (this._ly - y) * L; z += (this._lz - z) * L; }
+    if (this._outdoor) { const gy = Math.max(height(x, z), 0) + 0.35; if (y < gy) y = gy; }
+    cam.position.set(x, y, z);
+    // the avatar would fill the frame (and its inside is black) when the camera sits in its head
+    const d = Math.hypot(x - target.x, y - target.y, z - target.z);
+    const av = player.game?.avatar;
+    if (av?.tilt && this.mode === 'follow') { const vis = d > 0.5; if (av.tilt.visible !== vis) av.tilt.visible = vis; }
+    this.camDist = d;
   }
 
   _blocked(x, y, z, player) {

@@ -129,7 +129,7 @@ if (tablesOnly) { console.log(`\n${pass} pass, ${fail} fail`); process.exit(fail
 console.log('\n== A5 시스템 스모크 ==');
 function makeGame(name = '정다온', job = 'conv') {
   const events = new EventBus();
-  const state = newState(name);
+  const state = newState(name, 'story'); // 숙성·기억 경제는 이야기 모드 규칙이다(자유 탐험 곡선은 tools/openworld.test.mjs)
   state.origin.job = job;
   const game = {
     events, state, sys: {}, mode: 'play', time: 0,
@@ -719,7 +719,7 @@ console.log('\n== 재료 순환·보스·꾸러미·회차·세이브 ==');
   P.pos.set(30, 0, 0); tickL(g, 1.5);
   ok(L.ground().length === 0 && saved.items.scrap === sc0 + 2 && !had && saved.gear.owned.charms.includes('husk_thorn'), 'auto-collected within 2 m');
   // 옛 세이브(loot·tonic·memStat 없음)도 열린다
-  { const old = JSON.parse(JSON.stringify(newState('정다온'))); delete old.loot; delete old.memStat; delete old.items.tonic; delete old.items.whetstone; old.memories = { name_0: 'burned' }; old.origin.burnedLetters = [0];
+  { const old = JSON.parse(JSON.stringify(newState('정다온', 'story'))); delete old.loot; delete old.memStat; delete old.items.tonic; delete old.items.whetstone; old.memories = { name_0: 'burned' }; old.origin.burnedLetters = [0];
     const m = migrate(old); const g2 = makeLootGame(1); g2.state = m; statsSystem.onLoad(m, g2); itemsSystem.onLoad(m, g2); lootSystem.onLoad(m, g2); tick(g2, 0.1);
     ok(m.loot && m.loot.cycle === 0 && m.items.tonic === 0 && m.memStat.name_0 === 'sen', 'old save migrates (loot defaults, name letter → primary stat)');
     ok(statsSystem.derived.sen === 13 + NAME_LETTER_STAT && statsSystem.derived.str === 11, 'old save: burned name letter now +2 to one stat'); }
@@ -824,7 +824,7 @@ console.log('\n== 고친 것: 연속 타격 단일 출처 · 버프 저장 · �
     give('break_heal'); { P.hp = 50; g.events.emit('enemy:broken', {}); ok(Math.abs(P.hp - 50 - P.hpMax * 0.04) < 1e-6, 'perk 자세 붕괴 시 체력 4%'); }
     give('finish_heal'); { P.hp = 50; g.events.emit('combat:kill', { src: P, dst: {}, kind: 'chaff', execute: false }); const a = P.hp; g.events.emit('combat:kill', { src: P, dst: {}, kind: 'chaff', execute: true }); ok(a === 50 && Math.abs(P.hp - 50 - P.hpMax * 0.08) < 1e-6, 'perk 마무리 일격 시 체력 8%'); }
     // 옛 세이브(perks·skillPick·shards 없음)
-    const old = JSON.parse(JSON.stringify(newState('정다온'))); delete old.perks; delete old.skillPick; delete old.gear.shards; delete old.items.timers; old.ripen = 9;
+    const old = JSON.parse(JSON.stringify(newState('정다온', 'story'))); delete old.perks; delete old.skillPick; delete old.gear.shards; delete old.items.timers; old.ripen = 9;
     const m = migrate(old); const g2 = makeLootGame(1); g2.state = m; statsSystem.onLoad(m, g2); itemsSystem.onLoad(m, g2); lootSystem.onLoad(m, g2); tick(g2, 0.1);
     ok(Array.isArray(m.perks.picks) && m.perks.pending === 0 && m.skillPick && typeof m.skillPick === 'object' && m.gear.shards && itemsSystem.charmRank('husk_thorn') === 1, 'old save loads: perks / skillPick / shards default'); }
   // (11) 다음 회차: 회차 전용 전설, 조각 +1, 프롤로그 건너뛰기, 부적 단계 유지
@@ -839,7 +839,7 @@ console.log('\n== 고친 것: 연속 타격 단일 출처 · 버프 저장 · �
     ok(s1 > s0 * 1.8, 'next cycle: shard income at least ×1.8');
     const g = makeLootGame(26); const st0 = g.state; st0.ending = 'ember'; st0.gear.owned.charms = ['husk_thorn']; st0.gear.shards = { husk_thorn: 9 }; st0.skillPick = { pipe: 1 }; st0.perks = { picks: ['thick_skin'], pending: 0, offer: null }; st0.ripen = 12;
     let jumped = 0, tp = null; g.slot = 3; g.save = () => true; g.startPlay = () => {};
-    g.newGame = (slot, name) => { g.state = newState(name); for (const s of [statsSystem, itemsSystem, lootSystem]) s.onNewGame(g.state, g); };
+    g.newGame = (slot, name) => { g.state = newState(name, 'story'); for (const s of [statsSystem, itemsSystem, lootSystem]) s.onNewGame(g.state, g); };
     g.sys.quests = { debugJumpChapter(n) { jumped = n; g.state.chapter = n; g.state.flags['q.M01'] = 'done'; return 'M02'; } };
     g.sys.restSites = { site: () => ({ x: -280, z: 345 }), unlock() {}, discover() {} };
     g.player.teleport = (x, y, z) => { tp = [x, z]; g.player.pos.set(x, y || 0, z); }; g.player.safe = new THREE.Vector3();

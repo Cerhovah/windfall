@@ -1236,11 +1236,13 @@ section('정예 저장');
   for (const s of E.sites) {
     if (s.elite) continue;
     p.teleport(s.x + 40, undefined, s.z); E._siteT = 0; step(0.6);
-    if (s.realized && s.members.length >= 3 && s.members.some((m) => m.affixes.length)) { found = s; break; }
+    // 굴림으로 접사가 붙은, 지금 때릴 수 있는 보통 적만 센다(원래 정예 종류는 지점 기록 대상이 아니고, 땅에 묻힌 쭉정이는 맞지 않는다).
+    // 길이 깔리면서 지점 순서가 바뀌어 첫 후보가 매복 지점이 되는 일이 있었다.
+    if (s.realized && s.members.length >= 3 && s.members.some((m) => m.affixes.length && !m.def.elite && m.state !== 'buried')) { found = s; break; }
   }
   ok(!!found, '정예가 낀 지점: ' + (found ? found.id + ' ' + found.kind : '-'));
   if (found) {
-    const s = found, el2 = s.members.find((m) => m.affixes.length), n0 = s.members.length;
+    const s = found, el2 = s.members.find((m) => m.affixes.length && !m.def.elite && m.state !== 'buried'), n0 = s.members.length;
     E.applyHit(el2, { dmg: 1e6, kind: 'heavy' });
     ok(s.eliteDead === true, '정예 처치 기록');
     const saved2 = {}; E.onSave(saved2);

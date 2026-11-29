@@ -1,4 +1,4 @@
-// 마을 게시판 의뢰 시스템. 표와 생성 규칙은 data/bounties.js, 게시판 구조물은 pois.js 의 고정물 메시에 들어 있다.
+// 마을 게시판 의뢰 시스템. 표와 생성 규칙은 data/bounties.js. 게시판은 마을마다 이미 서 있는 알림판(villages 시스템의 board)을 쓴다.
 // - 게시판 앞에서 E: 의뢰 3개를 보고 받는다. 받은 의뢰만 진행이 센다. 끝내면 그 자리에서 보상을 받는다.
 // - 끝낸 의뢰는 쉼터에서 쉬면 새 의뢰로 바뀐다.
 // - 상태: state.bounties = { seq: {마을: 번호}, list: {마을: [의뢰 3]}, done: 끝낸 수, track: 추적 중인 의뢰 id }
@@ -9,6 +9,7 @@ import { BOARDS, BOARD_BY_VILLAGE, SLOTS, makeBounty } from '../data/bounties.js
 import { POI_BY_ID, POI_RULES } from '../data/pois.js';
 import { ENEMIES } from '../data/enemies.js';
 import { REGIONS } from '../data/regions.js';
+import { VILLAGE_DEFS, layoutVillages } from '../data/villages.js';
 import { CHARMS, charmRankable, itemName } from '../data/items.js';
 import { charmsFrom } from '../data/loot.js';
 import { height, regionAt } from '../world/heightfield.js';
@@ -32,15 +33,26 @@ export const bountiesSystem = {
     if (game.addInteractable) {
       const free = () => game.mode === 'play' && !game.physics?.interior && !game.ui?.modalOpen;
       for (const B of BOARDS) {
-        const fx = B.x + Math.sin(B.yaw) * 1.0, fz = B.z + Math.cos(B.yaw) * 1.0;
         game.addInteractable({
-          pos: new THREE.Vector3(fx, height(fx, fz) + 1, fz), radius: 3, priority: 0.3,
+          pos: () => this.boardPos(B.village), radius: 3, priority: 0.3,
           enabled: free,
           label: () => { const n = this.board(B.village).filter((b) => b.state === 'open').length; return n ? `게시판 본다 · 새 의뢰 ${n}개` : '게시판 본다'; },
           onInteract: () => this.open(B.village),
         });
       }
     }
+  },
+
+  /** 마을 알림판 자리(villages 시스템이 세운 것). 아직 없으면 마을 한가운데. */
+  boardPos(village) {
+    const c = this._bp || (this._bp = {});
+    if (c[village]) return c[village];
+    const b = this.game.sys.villages?.villages?.[village]?.board;
+    if (b) return (c[village] = new THREE.Vector3(b.x, b.y + 1, b.z));
+    let V = null;
+    try { V = layoutVillages().villages?.[village] || null; } catch (_) { V = null; }
+    const x = V?.board?.x ?? VILLAGE_DEFS[village].center[0], z = V?.board?.z ?? VILLAGE_DEFS[village].center[1];
+    return new THREE.Vector3(x, height(x, z) + 1, z);
   },
 
   // ---------------------------------------------------------------- 상태
