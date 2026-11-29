@@ -201,9 +201,9 @@ function buildDeer() {
 }
 
 function buildMole() {
-  const rust = '#ab6238', patch = '#cf8748', belly = '#6c4633', clawC = '#e3d9c2';
+  const rust = '#b59c7e', patch = '#d9c5a2', belly = '#7b5b45', clawC = '#f0e8d4';
   const body = new Kit(61).ball(0.45, rust, 0, 0, 0, 1, 0.8, 1.4, 1).ball(0.2, patch, 0.2, 0.2, -0.2).ball(0.18, patch, -0.15, 0.25, 0.15).ball(0.3, belly, 0, -0.2, 0, 1, 0.5, 1.2).build();
-  const head = new Kit(62).cone(0.22, 0.45, 6, '#b56c44', 0, 0, 0.18, Math.PI / 2).ball(0.06, '#2a1f1a', 0, 0, 0.42).build();
+  const head = new Kit(62).cone(0.22, 0.45, 6, '#c4a88a', 0, 0, 0.18, Math.PI / 2).ball(0.06, '#2a1f1a', 0, 0, 0.42).build();
   const claw = (s) => { const sx = s ? -1 : 1; return new Kit(63 + s).box(0.26, 0.08, 0.3, belly, sx * 0.08, -0.04, 0.08).cone(0.03, 0.14, 3, clawC, sx * 0.14, -0.05, 0.27, Math.PI / 2).cone(0.03, 0.15, 3, clawC, sx * 0.05, -0.05, 0.28, Math.PI / 2).cone(0.03, 0.13, 3, clawC, sx * -0.04, -0.05, 0.27, Math.PI / 2).build(); };
   return model([
     P('body', null, [0, 0.45, 0], body),

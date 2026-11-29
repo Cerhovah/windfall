@@ -20,7 +20,7 @@ export const REGIONS = [
   },
   {
     id: 2, key: 'canyon', name: '쇠울음골', oldName: '붉은바위 협곡', center: [600, -300], radius: 360,
-    palette: { low: '#7c5138', high: '#985638', accent: '#bd713c', rock: '#4a332a', sand: '#9c7250' },
+    palette: { low: '#76513c', high: '#8e563c', accent: '#b06e42', rock: '#4a352c', sand: '#987254' },
     harvestPalette: { low: '#e0884e', high: '#d9643a', accent: '#f2a65a', rock: '#a9502f', sand: '#efb47a' },
     fog: '#9c8270', harvestFog: '#f5dcc4', fogMul: 0.95, weather: { type: 'gust', chance: 0.4 }, levelMul: 1.6,
     music: 'Am', bellKey: 'bell.3',

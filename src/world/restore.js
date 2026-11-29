@@ -300,7 +300,7 @@ export function patchCharacter(material, opts = {}) {
   float chRim = chF * chF * (0.35 + 0.65 * chF);
   vec3 chCol = uCharRim * ${rim.toFixed(2)};
   ${elite ? `chCol = mix(chCol, vec3(0.95, 0.62, 0.20) * (0.55 + 2.0 * uCharFill), ${elite});
-  chRim = mix(chRim, max(chRim, 0.22 + 0.5 * chF), ${elite});` : ''}
+  chRim = mix(chRim, max(chRim, 0.10 + 0.55 * chF), ${elite});` : ''}
   totalEmissiveRadiance += diffuseColor.rgb * (uCharFill * ${fill.toFixed(2)}) + chCol * chRim;
 }`);
   };
