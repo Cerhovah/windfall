@@ -488,7 +488,7 @@ export const hudSystem = {
       const d = ((deg - camYaw + 540) % 360) - 180;
       const x = Math.round(clamp(d, -88, 88) * pxPerDeg * 2) / 2;
       if (r.x !== x) { r.x = x; r.el.style.transform = `translateX(calc(${x}px - 50%))`; }
-      const op = Math.abs(d) > 88 ? '0.4' : '';
+      const op = Math.abs(d) > 88 ? (m.cls === 'unk' ? '0' : '0.4') : '';
       if (r.op !== op) { r.op = op; r.el.style.opacity = op; }
       if (Math.abs(d) < bestD) { bestD = Math.abs(d); best = m; }
     };

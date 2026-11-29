@@ -1035,12 +1035,14 @@ export const screensSystem = {
       ...[...kinds.values()].map((P) => h('div', {}, h('i.gl', { style: { color: P.color } }, P.icon), P.label)),
       h('div', {}, h('i.sw.road'), '길'), h('div', {}, h('i.sw.fog'), '가 보지 않은 곳'));
     const total = h('div.tw-map-total', {}, `둘러본 땅 ${Math.round(M.explored() * 100)}%`);
-    const side = h('div.tw-map-side', {}, h('h3', {}, '지역'), regList, total, h('h3', {}, '범례'), legend, wpNote, tip,
-      h('div.tw-fine', {}, '끌어서 옮기고, 휠로 확대한다. 쉼터를 누르면 빠른 이동, 빈 곳을 누르면 표식.'));
+    const side = h('div.tw-map-side', {},
+      h('div.col', {}, h('h3', {}, '지역'), regList, total, wpNote, tip),
+      h('div.col.lg', {}, h('h3', {}, '범례'), legend, h('div.tw-fine', {}, '끌어서 옮기고 휠로 확대한다. 쉼터를 누르면 빠른 이동, 빈 곳을 누르면 표식을 찍는다.')));
     const wrap = h('div.tw-map', {}, view, side);
     body.appendChild(wrap);
     this._mapView = { me, toPct, redraw, ver: -1, key: '' };
-    if (!prev || prev.owner !== game.state) { V.cx = clamp(p0.x, -600, 600); V.cz = clamp(p0.z, -600, 600); V.zoom = 1.6; }
+    // 처음 열 때, 그리고 내가 화면 밖에 있을 때는 내 자리를 가운데로
+    { const half = 1024 / V.zoom; if (!prev || prev.owner !== game.state) { V.cx = p0.x; V.cz = p0.z; V.zoom = 1.6; } else if (Math.abs(p0.x - V.cx) > half * 0.9 || Math.abs(p0.z - V.cz) > half * 0.9) { V.cx = p0.x; V.cz = p0.z; } }
     refreshWp();
     redraw();
   },
