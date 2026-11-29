@@ -114,12 +114,15 @@ export const progressSystem = {
     // 깊은목 안: 지금 몇 층인지와 할 일(아래로 내려간다 / 뿌리에 도전한다)
     let fl = 0;
     try { fl = this.game?.interior?.abyss ? (this.game.sys.abyss?.floor | 0) : 0; } catch (_) { fl = 0; }
-    const deep = fl > 0 && !rootDown ? (fl >= 4 ? '뿌리에 도전한다 (B4/4)' : `아래로 내려간다 (B${fl}/4)`) : null;
+    // 층마다 어디로 가는지는 abyss.guide()가 준다(B3: 선로를 따라 터널 끝 구멍으로). 없으면 '아래로 내려간다'.
+    let guide = null;
+    try { guide = fl > 0 ? this.game.sys.abyss?.guide?.() || null : null; } catch (_) { guide = null; }
+    const deep = fl > 0 && (!rootDown || fl < 4) ? (fl >= 4 ? '뿌리에 도전한다 (B4/4)' : `${guide?.text || '아래로 내려간다'} (B${fl}/4)`) : null;
     return [
       { id: 'boss', label: '보스', cur: b, max: MAIN_BOSSES.length, done: b >= MAIN_BOSSES.length, text: `보스 ${b}/${MAIN_BOSSES.length}` },
       { id: 'beacon', label: '봉화', cur: bc, max: BEACON_COUNT, done: bc >= BEACON_COUNT, text: `봉화 ${bc}/${BEACON_COUNT}` },
       { id: 'final', label: '최종 던전', cur: Math.min(b, ABYSS_BOSSES_NEEDED), max: ABYSS_BOSSES_NEEDED, done: rootDown,
-        text: rootDown ? '최종 던전: 끝냈다' : deep ? `최종 던전: ${deep}` : open ? '최종 던전: 열렸다 (섬 한가운데 깊은목)' : `최종 던전: 보스 ${ABYSS_BOSSES_NEEDED}체 필요 (${Math.min(b, ABYSS_BOSSES_NEEDED)}/${ABYSS_BOSSES_NEEDED})` },
+        text: deep ? `최종 던전: ${deep}` : rootDown ? '최종 던전: 끝냈다' : deep ? `최종 던전: ${deep}` : open ? '최종 던전: 열렸다 (섬 한가운데 깊은목)' : `최종 던전: 보스 ${ABYSS_BOSSES_NEEDED}체 필요 (${Math.min(b, ABYSS_BOSSES_NEEDED)}/${ABYSS_BOSSES_NEEDED})` },
     ];
   },
   /** HUD·메뉴가 읽는 묶음(표시 담당용). */
@@ -397,6 +400,17 @@ export const progressSystem = {
     this._xpKey = k;
     hud.setMarker('xpdrop', here ? { x: D.x, z: D.z, icon: '✦', color: '#d9c27a', label: `떨어뜨린 경험치 ${D.xp}` } : null);
   },
+  /** 깊은목 안: 아래층으로 가는 구멍을 나침반에 띄운다(abyss.guide()). */
+  _abyssMarker(game) {
+    const hud = game.sys.hud;
+    if (!hud?.setMarker) return;
+    let G = null;
+    try { G = game.sys.abyss?.guide?.() || null; } catch (_) { G = null; }
+    const k = G ? `${G.k}:${G.x}:${G.z}` : '';
+    if (k === this._abyssKey) return;
+    this._abyssKey = k;
+    hud.setMarker('abyssNext', G ? { x: G.x, z: G.z, icon: '▼', color: '#cfe3ff', label: G.label } : null);
+  },
 
   update(dt, game) {
     if (!isOpen(game)) return;
@@ -424,6 +438,7 @@ export const progressSystem = {
     this._hudRow(game);
     this._tracker(game);
     this._xpMarker(game);
+    this._abyssMarker(game);
   },
 
   _css() {

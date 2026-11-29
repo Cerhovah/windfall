@@ -10,6 +10,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { height, raycastTerrain } from '../world/heightfield.js';
 import { patchRestore } from '../world/restore.js';
 import { mulberry32 } from '../core/noise.js';
+import { REGIONS } from '../data/regions.js';
 import { DEX, DEX_ORDER, CROW, MOTH, MOSS, computeLayout, stepBoids, makeFlock, mothStep, darkness } from '../data/creatures.js';
 
 // ================================================================== 공용 헬퍼
@@ -680,7 +681,8 @@ export const creaturesSystem = {
     const dex = this.game?.state?.collect?.dex || {};
     return DEX_ORDER.map((id) => {
       const d = DEX[id], rec = dex[id];
-      return { id, kind: id, name: d.name, region: d.region, rareText: d.rare, seen: !!rec, rare: !!(rec && (rec.rare || rec === 2)) };
+      // place: 화면에 쓰는 사는 곳 이름. region은 지역 번호(-1 = 어디에나)라 그대로 보이면 안 된다.
+      return { id, kind: id, name: d.name, region: d.region, place: REGIONS[d.region]?.name || '곳곳', rareText: d.rare, seen: !!rec, rare: !!(rec && (rec.rare || rec === 2)) };
     });
   },
 };

@@ -147,6 +147,7 @@ const EXPOSURE = 0.92;       // 노출(ACES). 그대로 둔다(GDD 3.3)
 const HEMI_DAY = ['#b9c0c9', '#8f887b'], HEMI_NIGHT = ['#7f8cab', '#474a58'];
 // 인물 보조광(restore.js patchCharacter): 낮 / 밤 / 등불
 const CHAR_FILL = [0.30, 0.13, 0.20];
+const CHAR_FILL_FIGHT = 0.32; // night fill during an active boss fight (day is 0.30)
 // 건물·유적 보조광(restore.js patchLandmark): 낮 / 밤. 밤에는 자기 색의 일부를 스스로 내고 달빛 색을 조금 얹어 검은 실루엣이 되지 않게 한다.
 const LAND_FILL = [0.06, 0.34], LAND_LIFT = new THREE.Color(0.0045, 0.0055, 0.0085);
 // 실내(깊은목): 시각과 상관없이 같은 조명. 해는 위에서 비추는 약한 찬 빛으로만 쓴다(인물 그림자가 바닥에 붙는다).
@@ -387,9 +388,15 @@ export class Sky {
     // 인물 보조광: 낮에는 옅은 따뜻한 테두리, 밤에는 달빛 테두리, 등불을 켜면 불빛 쪽으로
     {
       const lampOn = (this.lantern || !!this.game?.player?.lantern) ? night : 0;
-      charLight.uCharFill.value = lerp(lerp(CHAR_FILL[0], CHAR_FILL[1], night), CHAR_FILL[2], lampOn);
+      const fill = lerp(lerp(CHAR_FILL[0], CHAR_FILL[1], night), CHAR_FILL[2], lampOn);
+      // 밤의 보스전: 등불 없이는 플레이어와 보스가 땅과 한 덩어리로 보였다. 싸우는 동안에는 인물 보조광과 테두리를 낮 수준까지 올린다(풀은 그대로).
+      const fighting = this.game?.sys?.bosses?.active ? 1 : 0;
+      this._fightK = (this._fightK || 0) + (fighting - (this._fightK || 0)) * Math.min(1, dt * 1.5);
+      const lift = night * this._fightK;
+      charLight.uPlantFill.value = fill;
+      charLight.uCharFill.value = lerp(fill, Math.max(fill, CHAR_FILL_FIGHT), lift);
       const rim = charLight.uCharRim.value.copy(RIM_DAY).lerp(c.sun, 0.35).lerp(RIM_NIGHT, night).lerp(RIM_LAMP, lampOn * 0.5);
-      rim.multiplyScalar(lerp(0.30, 0.20, night) * (1 - 0.4 * this.dim));
+      rim.multiplyScalar(lerp(lerp(0.30, 0.20, night), 0.36, lift) * (1 - 0.4 * this.dim));
     }
     landLight.uLandFill.value = lerp(LAND_FILL[0], LAND_FILL[1], night);
     landLight.uLandLift.value.copy(LAND_LIFT).multiplyScalar(night);
@@ -401,6 +408,7 @@ export class Sky {
       this.hemi.intensity = 0;
       const lamp = this.game?.player?.lantern ? 1 : 0;
       charLight.uCharFill.value = INTERIOR.fill;
+      charLight.uPlantFill.value = INTERIOR.fill;
       charLight.uCharRim.value.copy(INTERIOR.rim).lerp(INTERIOR.rimLamp, lamp * 0.5).multiplyScalar(INTERIOR.rimK);
     }
     const lightDir = inside ? _tmpV.set(0.24, 0.95, 0.18).normalize() : this.sunDir.y > -0.03 ? this.sunDir : _tmpV.copy(this.sunDir).negate(); // moon light at night

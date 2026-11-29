@@ -434,7 +434,7 @@ export const poisSystem = {
         game.addInteractable({
           pos: this._chestPos?.[P.id] || this._pos[P.id], radius: 2.6, priority: 1.2, // 곁에 쓰러진 적(시체 태우기)보다 상자가 먼저 잡힌다
           enabled: () => free() && !this.state(P.id).o,
-          label: () => (this._sealed(P) ? '잠긴 상자 · 지키는 적을 모두 쓰러뜨린다' : P.type === 'ruin' ? '유적 궤짝 연다' : '상자 연다'),
+          label: () => (this._sealed(P) ? '잠긴 상자 · 지키는 적을 모두 쓰러뜨린다' : P.type === 'ruin' ? '유적 궤짝을 연다' : '상자를 연다'),
           onInteract: () => this._openChest(P),
         });
       } else if (P.type === 'vista') {

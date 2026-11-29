@@ -347,7 +347,7 @@ export class Walker {
     const W = TUNING.walk, C = TUNING.combat, inp = this.input;
     const g = physics.groundAt(this.pos.x, this.pos.z, this.pos.y + 0.6, W.stepUp + 0.1);
     this.platform = g.platform;
-    const water = !g.platform && g.y < -0.6;
+    const water = !physics.interior && !g.platform && g.y < -0.6; // interiors have no sea: a void under the feet is a fall, not water
     if (water && this.pos.y < 0.05) { this.setState('swim'); this.onWater = true; return; }
     this.onWater = false;
     this.surface = g.surface || 'grass';
@@ -531,7 +531,9 @@ export class Walker {
     this.pos.addScaledVector(this.vel, dt);
     const g = physics.groundAt(this.pos.x, this.pos.z, Math.max(prevY, this.pos.y) + 0.3, 0.6);
     if (this.vel.y > 0) { const ceil = physics.ceilingAt(this.pos.x, this.pos.z, prevY + 1.7); if (this.pos.y + 1.7 > ceil) { this.pos.y = ceil - 1.7; this.vel.y = 0; } }
-    const water = !g.platform && g.y < -0.6;
+    // interiors (abyss floors) have no sea level: over a void the fall continues until the abyss system catches it.
+    // (Without this a fall or glide below y 0 over a gap was snapped up to y 0 and dropped from there.)
+    const water = !physics.interior && !g.platform && g.y < -0.6;
     const gy = water ? 0 : g.y;
     if (this.pos.y > gy) return;
     this.pos.y = gy;
@@ -575,7 +577,7 @@ export class Walker {
     this.pitch = w.pitch; this.bank = w.bank; this.speed = w.speed; this.updraft = w.updraft; this.inJet = w.inJet; this.stalling = w.stalling;
     if (w.state === 'glide' || w.state === 'grapple') return;
     if (w.state === 'air') { this.airTime = 0.2; this.setState('air'); return; } // wings folded
-    if (w.state === 'sink') { this.pos.y = Math.max(this.pos.y, -0.2); this.setState('swim'); return; }
+    if (w.state === 'sink') { if (!physics.interior) this.pos.y = Math.max(this.pos.y, -0.2); this.setState(physics.interior ? 'air' : 'swim'); return; }
     // landed (ground / tumble): back on foot. A glide landing never hurts.
     this.vel.set(this.vel.x * 0.4, 0, this.vel.z * 0.4);
     this.events.emit('player:land', { type: w.state === 'tumble' ? 'tumble' : 'glide', impact: 0, air: 1 });

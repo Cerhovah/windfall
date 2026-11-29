@@ -546,7 +546,7 @@ export class Wingboard {
       if (this.pos.y + 1.6 > ceil) { this.pos.y = ceil - 1.6; this.vel.y = 0; }
     }
     const gg = physics.groundAt(this.pos.x, this.pos.z, this.pos.y + 0.5);
-    const water = !gg.platform && gg.y < 0;
+    const water = !physics.interior && !gg.platform && gg.y < 0;
     if (water && this.pos.y < 0) { this.pos.y = 0; this._release(false); return; }
     if (this.pos.y < gg.y) { this.pos.y = gg.y; if (this.vel.y < 0) this.vel.y = 0; }
   }
@@ -568,7 +568,7 @@ export class Wingboard {
     const prevY = this.pos.y;
     this.pos.addScaledVector(this.vel, dt);
     const g = physics.groundAt(this.pos.x, this.pos.z, Math.max(prevY, this.pos.y), 0.5);
-    const water = !g.platform && g.y < 0;
+    const water = !physics.interior && !g.platform && g.y < 0; // no sea inside interiors (see walker._air)
     const gy = water ? 0 : g.y;
     // ceiling
     if (this.vel.y > 0) {
@@ -637,7 +637,7 @@ export class Wingboard {
     this.pos.addScaledVector(this.vel, dt);
     const g2 = physics.groundAt(this.pos.x, this.pos.z, this.pos.y + 0.6);
     if (this.pos.y - g2.y > 0.6) { this.vel.y = 0; this.airTime = 0; this.setState('air'); return; }
-    if (!g2.platform && g2.y < 0) { this._startSink(); return; }
+    if (!physics.interior && !g2.platform && g2.y < 0) { this._startSink(); return; }
     this.pos.y = g2.y;
     if (this.tumbleT <= 0) this.setState('ground');
   }

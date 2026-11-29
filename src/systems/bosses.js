@@ -92,12 +92,15 @@ function lambert(color, opts = {}) {
 }
 
 // Canvas texture: white 마름 paper with official-document text that scrolls (GDD 3.4 마름 소속).
-let _docTex = null;
-function docTexture() {
-  if (_docTex !== null) return _docTex || null;
-  if (!HAS_DOM) { _docTex = false; return null; }
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const g = c.getContext('2d');
+let _docTex = null, _docCanvas = null, _docOpen = null;
+/**
+ * Paint the paper. Story: the Maleum's office words. 자유 탐험(open): the same ruled sheet with plain ink marks only —
+ * no 당도/작황/숙성/수확/낙과, which mean nothing there. Repainted in place, so every material that maps it follows.
+ */
+function paintDoc(open) {
+  if (!_docCanvas || _docOpen === open) return;
+  _docOpen = open;
+  const g = _docCanvas.getContext('2d');
   g.fillStyle = COL.paper; g.fillRect(0, 0, 256, 256);
   const words = ['수확', '정산', '접수', '선별', '숙성', '당도', '처리 대상', '양호', '정확', '작황', '분류', '이송', '기록', '낙과', '정원', '귀하'];
   g.font = '11px monospace'; g.textBaseline = 'top';
@@ -109,10 +112,22 @@ function docTexture() {
     while (x < 250) {
       const w = words[Math.floor(rnd() * words.length)];
       g.fillStyle = `rgba(58,54,64,${0.22 + rnd() * 0.3})`;
-      g.fillText(w, x, y);
-      x += g.measureText(w).width + 6 + rnd() * 10;
+      const wd = g.measureText(w).width || w.length * 11;
+      if (open) {
+        // neutral marks: a few short strokes where the word was (same rhythm and ink, nothing to read)
+        let sx = x;
+        for (let i = 0; i < w.length && sx < 250; i++) { const sw = 4 + rnd() * 5; g.fillRect(sx, y + 3 + Math.floor(rnd() * 3), sw, 2 + Math.floor(rnd() * 3)); sx += sw + 2; }
+      } else g.fillText(w, x, y);
+      x += wd + 6 + rnd() * 10;
     }
   }
+  if (_docTex) _docTex.needsUpdate = true;
+}
+function docTexture() {
+  if (_docTex !== null) return _docTex || null;
+  if (!HAS_DOM) { _docTex = false; return null; }
+  const c = _docCanvas = document.createElement('canvas'); c.width = c.height = 256;
+  paintDoc(false);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -1154,9 +1169,11 @@ class ScaleBoss extends BossBase {
       const ox = this.pos.x + Math.sin(this.yaw) * 1.1, oz = this.pos.z + Math.cos(this.yaw) * 1.1, oy = this.pos.y + 3.0;
       const base = yawTo(ox, oz, p.x, p.z), dist = Math.max(2, Math.hypot(p.x - ox, p.z - oz));
       const tt = dist / a.speed, vy = clamp((p.y + 1.0 - oy) / tt, -8, 4);
+      // 자유 탐험(open.fanOnce): 한 번 던진 장부 쪽은 한 번만 맞는다(붙어 있으면 여러 장이 같은 순간에 겹쳐 맞던 것)
+      const volley = this.openTune?.fanOnce ? { guardUntil: -1 } : null;
       for (let i = 0; i < a.count; i++) {
         const yy = base + ((i / (a.count - 1)) - 0.5) * a.spreadDeg * D2R;
-        this.sys.paper.spawn({ x: ox, y: oy, z: oz, vx: Math.sin(yy) * a.speed, vy, vz: Math.cos(yy) * a.speed, life: a.life, r: a.radius, a, owner: this, id: 'scale.ledger', spin: 9, yHint: this.pos.y });
+        this.sys.paper.spawn({ x: ox, y: oy, z: oz, vx: Math.sin(yy) * a.speed, vy, vz: Math.cos(yy) * a.speed, life: a.life, r: a.radius, a, owner: this, id: 'scale.ledger', spin: 9, yHint: this.pos.y, volley });
       }
     } else if (A.id === 'sweep') {
       snd(this.game, 'swing');
@@ -2685,9 +2702,11 @@ class RootBoss extends BossBase {
         const volley = { guardUntil: -1 };
         for (let i = 0; i < a.count; i++) this.sys.blades.spawn({ x: ox, y: oy, z: oz, vx: Math.sin(aim) * a.speed, vz: Math.cos(aim) * a.speed, life: a.life, r: a.radius, a, owner: this, id: 'root.bladeLine', delay: i * a.gap, spin: 14, yHint: Ar.y, scale: 1, volley });
       } else {
+        // one fan = one hit: all nine leave the same point, so at point-blank five of them used to land in the same tick
+        const volley = { guardUntil: -1 };
         for (let i = 0; i < a.count; i++) {
           const y2 = aim + ((i / (a.count - 1)) - 0.5) * a.spreadDeg * D2R;
-          this.sys.blades.spawn({ x: ox, y: oy, z: oz, vx: Math.sin(y2) * a.speed, vz: Math.cos(y2) * a.speed, life: a.life, r: a.radius, a, owner: this, id: 'root.bladeFan', spin: 10, yHint: Ar.y });
+          this.sys.blades.spawn({ x: ox, y: oy, z: oz, vx: Math.sin(y2) * a.speed, vz: Math.cos(y2) * a.speed, life: a.life, r: a.radius, a, owner: this, id: 'root.bladeFan', spin: 10, yHint: Ar.y, volley });
         }
       }
     } else if (A.id === 'floorFlip') {
@@ -2869,6 +2888,8 @@ export const bossesSystem = {
   init(game) {
     this.game = game;
     this._arena = {};
+    // the document paper (boss cloth, B4 floor panels, paper projectiles) follows the mode of the game being played
+    { const sync = () => paintDoc(isOpen(game)); for (const ev of ['game:new', 'game:loaded', 'game:play']) game.events.on(ev, sync); }
     this.extraMates = []; this._mateCache = new Map(); this._mateBuf = []; this._mateHp = new Map();
     this._zones = {}; this._slows = {}; this._slowApplied = 1;
     this._voiceQ = []; this._burn = null; this._unlockT = 0; this._gateT = 0; this._hudT = 0; this._hudOn = false; this._saveT = 0; this._clinkT = 0;
@@ -3174,8 +3195,10 @@ export const bossesSystem = {
     if (this.shields.count > 0 && this.active?.bossId === 'root' && this.active.phase === 3 && this.consumeShield()) return { result: 'shield', dmg: 0 };
     const owner = src.isPart ? src.owner : src;
     const mul = (owner.dmgMul || 1) * (owner.cycMul || 1) * (extra.mul || 1);
+    // 자유 탐험: 한 번에 들어가는 피해의 상한(data/bosses.js open.hitCap, 권장 레벨 체력의 30% 안팎). 다음 회차 배율은 상한에도 곱한다.
+    const cap = owner.openTune?.hitCap ? owner.openTune.hitCap * (owner.hpMul || 1) : Infinity;
     const atk = {
-      id: atkId, dmg: (a.dmg || 0) * mul, poiseDmg: a.poiseDmg ?? 10, unparryable: !!a.unparryable, knockdown: !!a.knockdown,
+      id: atkId, dmg: Math.min((a.dmg || 0) * mul, cap), poiseDmg: a.poiseDmg ?? 10, unparryable: !!a.unparryable, knockdown: !!a.knockdown,
       kind: a.heavy ? 'bossHeavy' : 'boss', heavy: !!a.heavy, boss: true, proj: !!(extra.proj || extra.projPos),
       // projectile world position: combat.hitPlayer derives hit.dir / hit.facingSrc (parry front test) from it, not the boss
       projPos: extra.proj?.p ?? extra.projPos ?? null,

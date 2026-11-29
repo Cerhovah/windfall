@@ -550,8 +550,8 @@ section('QA 후속: 보스전 저장 · 균형 · 낱말 · 길가 조우');
   const hpOf = (o) => o.hp ?? (o.phaseHp[0] + o.coreHp * BOSSES.root.cores.count + o.phaseHp[2]);
   ok(O.map((o) => o.level).join() === '5,9,13,17', 'recommended levels 5 / 9 / 13 / 17');
   ok(O.every((o, i) => i === 0 || hpOf(o) > hpOf(O[i - 1])) && O.every((o, i) => i === 0 || o.dmg >= O[i - 1].dmg), 'boss HP and damage rise in order: ' + O.map((o) => `${o.name} ${hpOf(o)} ×${o.dmg}`).join(' · '));
-  ok(BOSSES.scale.open.hp <= BOSSES.scale.hp * 0.6 && BOSSES.scale.open.dmg <= 0.75, '저울 is gentler in open mode (story 2400 HP → ' + BOSSES.scale.open.hp + ', damage ×' + BOSSES.scale.open.dmg + ')');
-  ok(BOSSES.root.open.phaseHp[0] > BOSSES.scale.open.hp * 2 && hpOf(BOSSES.root.open) > hpOf(BOSSES.scale.open) * 4, '뿌리 is clearly tougher than 저울');
+  ok(BOSSES.scale.open.hp <= BOSSES.scale.hp * 0.75 && BOSSES.scale.open.dmg <= 0.75, '저울 is gentler in open mode (story 2400 HP → ' + BOSSES.scale.open.hp + ', damage ×' + BOSSES.scale.open.dmg + ')');
+  ok(BOSSES.root.open.phaseHp[0] > BOSSES.scale.open.hp * 1.5 && hpOf(BOSSES.root.open) > hpOf(BOSSES.scale.open) * 4, '뿌리 is clearly tougher than 저울');
   // reference player at the recommended level: weapon +lv, half the points in strength; 0.4 landed hits a second
   const ref = [[5, 'pipe', 1], [9, 'mace', 2], [13, 'mace', 3], [17, 'mace', 4]];
   console.log('  보스           권장  체력   피해   기준 타격  잡는 데(초, 0.4타/초)');
@@ -735,6 +735,197 @@ section('QA 후속: 보스전 저장 · 균형 · 낱말 · 길가 조우');
 section('봉화');
 {
   for (let n = 1; n <= 5; n++) ok(bellsSystem.canLight(n) === true && questsSystem.canRing(n) === true, `beacon ${n} can be lit freely`);
+}
+
+// ================================================================ 11. abyss shafts, B3, floor checkpoints, weather registration
+section('깊은목: 구멍으로 내려가기 · B3 · 층에서 다시 시작 · 날씨 등록');
+{
+  const A = abyssSystem, FL = A.FLOORS, base = (k) => A.floorBase(k), p = game.player;
+  const B3 = { x: 5, z: -127 };
+  const still = () => { p.input.move.x = 0; p.input.move.y = 0; p.input.jumpPressed = false; p.input.jumpHeld = false; };
+  const airAt = (x, y, z) => { p.teleport(x, y, z, 0); p.vel.set(0, 0, 0); p.airTime = 1; p.setState('air'); };
+  const walk = (yaw) => { p.yaw = yaw; p.input.camYaw = yaw; p.input.move.x = 0; p.input.move.y = 1; };
+  const siteOf = (k) => (k >= 3 ? 'b3end' : 'b' + (k + 1));
+
+  game.newGame(2, '', { mode: 'open' });
+  game.mode = 'play';
+  await restSitesSystem.rest('first', { instant: true });
+  ok(st().rest.last === 'first', 'last rest: first (surface)');
+
+  // ---- every shaft, four ways in: the player arrives alive on the next floor's entry within seconds
+  for (const k of [0, 1, 2]) {
+    const S = FL[k].shaft;
+    for (const how of ['walk', 'fall', 'glide', 'steer']) {
+      A.enterFloor(k); still(); await tick(0.2);
+      p.hp = p.hpMax;
+      if (how === 'walk') {
+        const off = k === 0 ? [0, -9] : [0, 9];
+        p.teleport(S.x + off[0], base(k) + 0.05, S.z + off[1], 0);
+        walk(Math.atan2(-off[0], -off[1]));
+      } else {
+        airAt(S.x + 1, base(k) - 3, S.z - 1);
+        if (how !== 'fall') ok(p.startGlide() === true && p.state === 'glide', `B${k + 1} ${how}: gliding`);
+        if (how === 'steer') { p.input.camYaw = 0; p.input.move.x = 1; p.input.move.y = -1; }
+      }
+      let t = 0, maxY = -Infinity, minHp = p.hp;
+      while (t < 20 && !(game.interior?.k === k + 1 && !A.busy && p.state !== 'locked')) { await tick(0.1); t += 0.1; maxY = Math.max(maxY, p.pos.y); minHp = Math.min(minHp, p.hp); }
+      still(); await tick(0.3);
+      const E = A.entry(k + 1);
+      ok(game.interior?.abyss && game.interior.k === k + 1 && p.state !== 'dead' && minHp === p.hpMax, `B${k + 1}→B${k + 2} ${how}: alive on the next floor, no damage (hp ${Math.round(minHp)}/${p.hpMax})`);
+      ok(Math.hypot(p.pos.x - E.x, p.pos.z - E.z) < 1.5 && Math.abs(p.pos.y - E.y) < 0.5, `B${k + 1}→B${k + 2} ${how}: standing at the entry (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+      ok(t <= 15 && maxY < base(k) + 5, `B${k + 1}→B${k + 2} ${how}: ${t.toFixed(1)} s, never thrown upward (max y ${maxY.toFixed(0)})`);
+      ok(st().rest.last === siteOf(k + 1) && restSitesSystem.isUnlocked(siteOf(k + 1)), `B${k + 1}→B${k + 2} ${how}: rest point is ${siteOf(k + 1)} (${st().rest.last})`);
+    }
+  }
+
+  // ---- B3 in open mode: no loop, no train, no trap; a clear line and a marker; walking at the marker reaches B4
+  {
+    A.enterFloor(2); still(); await tick(0.3);
+    ok(A.b3.train === 'left' && A.b3.rep === 0 && !A._blockOn && !A._coverOn && A.self.visible === false, 'open B3: tunnel wall and shaft cover are gone, no train, no figure');
+    const itTrain = game.interactables.find((i) => i.label === '막차에 탄다'), itSelf = game.interactables.find((i) => i.label === '마주 선다');
+    A.b3.train = 'arrived';
+    ok(itTrain && itTrain.enabled() === false, 'open B3: the last-train prompt never shows (even with a train state forced)');
+    A.b3.train = 'left';
+    ok(itSelf && itSelf.enabled() === false, 'open B3: no "마주 선다" prompt');
+    const G = A.guide();
+    ok(G && G.k === 2 && G.x === FL[2].shaft.x && G.z === FL[2].shaft.z && /터널 끝/.test(G.text), 'abyss.guide() on B3: ' + JSON.stringify(G));
+    ok(progressSystem.objectives()[2].text === '최종 던전: 선로를 따라 터널 끝 구멍으로 내려간다 (B3/4)', 'B3 objective: ' + progressSystem.objectives()[2].text);
+    await tick(0.2);
+    ok(game.sys.hud.markers.abyssNext && game.sys.hud.markers.abyssNext.x === FL[2].shaft.x && game.sys.hud.markers.abyssNext.z === FL[2].shaft.z, 'compass marker on the way down');
+    ok(hudLog.some((e) => e.cue && /^B3 · 선로를 따라/.test(e.cue)), 'entering B3 shows the way as a cue line');
+    // standing in the old loop stretch does nothing
+    p.teleport(B3.x - 8, base(2) + 1.15, B3.z - 30, Math.PI); await tick(0.5);
+    ok(A.b3.rep === 0 && Math.abs(p.pos.z - (B3.z - 30)) < 0.5 && A.b3.train === 'left', 'open B3: the platform does not loop');
+    // walk from the entry straight at the marker
+    const E = A.entry(2);
+    p.teleport(E.x, E.y, E.z, E.yaw);
+    let t = 0;
+    while (t < 150 && game.interior?.k === 2) { if (p.state !== 'locked') walk(Math.atan2(G.x - p.pos.x, G.z - p.pos.z)); await tick(0.25); t += 0.25; }
+    still(); await tick(1);
+    ok(game.interior?.k === 3 && p.state !== 'dead' && p.hp === p.hpMax, `open B3: walking at the marker reaches B4 alive (${t.toFixed(0)} s)`);
+    ok(!st().flags['b3.boarded'] && (st().sugar || 0) === 0, 'open B3: nothing boarded, no sugar');
+    ok(game.sys.hud.markers.abyssNext == null && /뿌리에 도전한다 \(B4\/4\)/.test(progressSystem.objectives()[2].text), 'B4: marker cleared, objective is the boss');
+  }
+
+  // ---- death inside the abyss: back at the floor's entry lamp, XP left where the player fell
+  for (const k of [1, 2, 3]) {
+    A.leave(); place(-280, 349);
+    await restSitesSystem.rest('first', { instant: true });
+    A.enterFloor(k); still(); await tick(0.2);
+    ok(st().rest.last === siteOf(k), `entering B${k + 1} makes ${siteOf(k)} the rest point`);
+    const E = A.entry(k);
+    p.teleport(E.x + (k === 2 ? 0 : 3), E.y, E.z + (k === 2 ? -4 : 4), 0);
+    st().essence = 200;
+    const deaths0 = st().ledger.deaths || 0;
+    p.die({ kind: 'test' });
+    await tick(4);
+    const S = restSitesSystem.site(siteOf(k));
+    ok(p.state !== 'dead' && p.hp === p.hpMax && game.interior?.abyss && game.interior.k === S.interior, `died on B${k + 1}: wakes inside the abyss (B${(game.interior?.k ?? -1) + 1}), not on the surface`);
+    ok(Math.hypot(p.pos.x - S.x, p.pos.z - S.z) < 6 && Math.abs(p.pos.y - S.y) < 1.5, `died on B${k + 1}: at ${S.name}`);
+    ok(st().essence === 0 && st().mark?.essence === 200 && st().mark.space === 'abyss' && st().ledger.deaths === deaths0 + 1, `died on B${k + 1}: XP stays at the death spot`);
+  }
+  // a rest on the surface afterwards is the player's own choice: the next death wakes there
+  {
+    A.leave(); place(-280, 349);
+    await restSitesSystem.rest('first', { instant: true });
+    st().essence = 0;
+    place(-270, 360); p.die({ kind: 'test' }); await tick(4);
+    const F = restSitesSystem.site('first');
+    ok(!game.interior && st().rest.last === 'first' && Math.hypot(p.pos.x - F.x, p.pos.z - F.z) < 6, 'rested on the surface after the abyss: wakes on the surface');
+  }
+  // a same-floor lamp the player rested at is kept (B3 track end is not replaced by the B3 entrance)
+  {
+    A.enterFloor(2); await tick(0.1);
+    await restSitesSystem.rest('b3end', { instant: true });
+    A.enterFloor(2); await tick(0.1);
+    ok(st().rest.last === 'b3end', 're-entering a floor keeps the lamp rested at on that floor');
+    A.leave(); place(-280, 349);
+    await restSitesSystem.rest('first', { instant: true });
+  }
+
+  // ---- story mode: shafts are still real falls, the B3 loop still works, but never for someone in the air
+  {
+    // the same character read as a story save. The quest engine is left out of the tick: with the story on it would
+    // start its own scripts (prologue fall, chapter cutscenes) and move the player around under this check.
+    const qi = systems.indexOf(questsSystem);
+    systems.splice(qi, 1);
+    st().mode = 'story';
+    ok(progressSystem.isOpenWorld() === false, 'story rules on');
+    p.abilities.cloak = true;
+    A.enterFloor(1); still(); await tick(0.2);
+    airAt(FL[1].shaft.x, base(1) - 3, FL[1].shaft.z);
+    await tick(1);
+    ok(game.interior.k === 1 && A.busy === false && p.state === 'air' && p.pos.y < base(1) - 6 && st().rest.last !== 'b3', 'story: the shaft is a real fall (no guided descent, no checkpoint)');
+    A.enterFloor(2); still(); await tick(0.2);
+    ok(A._blockOn === true && A.b3.train === 'none' && A.self.visible === true, 'story B3: tunnel wall, figure and loop are in place');
+    // dropping in over the loop stretch: 100 m up, falling. The loop must not turn and nobody is warped to sea level.
+    airAt(B3.x - 8, base(2) + 100, B3.z - 30);
+    let maxY = -Infinity, swam = false;
+    for (let i = 0; i < 20; i++) { await tick(0.1); maxY = Math.max(maxY, p.pos.y); swam = swam || p.state === 'swim'; }
+    ok(A.b3.rep === 0 && A.b3.train === 'none', 'story B3: the loop does not fire for a player in the air (rep ' + A.b3.rep + ')');
+    ok(maxY < base(2) + 101 && !swam, 'story B3: no warp to y 0 / no swimming inside (max y ' + maxY.toFixed(0) + ')');
+    ok(p.pos.z >= B3.z + 62, 'story B3: above the ceiling line the drop stays over the hall under the shaft (z ' + p.pos.z.toFixed(1) + ')');
+    // a glide over the spot where the old bug threw the player to the surface (nothing solid below)
+    airAt(-2, base(2) + 60, -227); p.startGlide();
+    maxY = -Infinity; swam = false;
+    for (let i = 0; i < 30; i++) { await tick(0.1); maxY = Math.max(maxY, p.pos.y); swam = swam || p.state === 'swim'; }
+    ok(maxY < base(2) + 61 && !swam && p.state !== 'dead' && A.b3.rep === 0, 'story B3: gliding in from the shaft is not thrown to y 0 (max y ' + maxY.toFixed(0) + ', ' + p.state + ')');
+    // on the platform the loop works as before
+    still();
+    p.teleport(B3.x - 5.5, base(2) + 1.15, B3.z - 18, Math.PI);
+    walk(Math.PI);
+    await tick(1.5); still();
+    ok(A.b3.rep === 1 && p.pos.z > B3.z - 5, 'story B3: walking the platform still loops (rep ' + A.b3.rep + ', z ' + p.pos.z.toFixed(1) + ')');
+    // free fall out of the B1 tube with sideways speed: kept over the landing net, so the nets do their job
+    {
+      A.enterFloor(0); still(); await tick(0.1);
+      p.hp = p.hpMax;
+      airAt(FL[0].shaft.x, base(0) - 125, FL[0].shaft.z); p.vel.set(0, -20, 6);
+      p.input.camYaw = 0; p.input.move.y = 1;
+      let t = 0, far = 0;
+      while (t < 30 && !(game.interior.k === 1 && p.state !== 'air') && p.state !== 'dead') { await tick(0.1); t += 0.1; if (p.pos.y > base(1) + 5) far = Math.max(far, Math.hypot(p.pos.x - FL[0].shaft.x, p.pos.z - FL[0].shaft.z)); }
+      still();
+      ok(p.state !== 'dead' && game.interior.k === 1 && Math.abs(p.pos.y - base(1)) < 0.5 && far <= 7.3, `story: a drifting free fall from the B1 tube lands on B2 alive (hp ${Math.round(p.hp)}/${p.hpMax}, max drift ${far.toFixed(1)} m)`);
+      p.hp = p.hpMax;
+    }
+    // through a gap under a floor, far from the shaft: back on that floor, on the ground
+    A.enterFloor(0); await tick(0.1);
+    airAt(40, base(0) - 5, 40); await tick(0.3);
+    const E0 = A.entry(0);
+    ok(p.state !== 'dead' && game.interior.k === 0 && Math.hypot(p.pos.x - E0.x, p.pos.z - E0.z) < 1 && Math.abs(p.pos.y - E0.y) < 0.5, 'a fall through a gap under B1 returns to the B1 entry at ground level');
+    A.leave();
+    st().mode = 'open';
+    systems.splice(qi, 0, questsSystem);
+    place(-280, 349); await tick(0.2);
+    ok(progressSystem.isOpenWorld() === true && !game.interior, 'back to open rules');
+  }
+
+  // ---- every system registers under a string name (weather's name(type) method used to shadow its name field)
+  {
+    const { weatherSystem } = await import('../src/systems/weather.js');
+    const { registerSystems } = await import('../src/systems/index.js');
+    const names = [], bad = [];
+    registerSystems({ addSystem(s) { if (typeof s.name === 'string' && s.name) names.push(s.name); else bad.push(String(s.name).slice(0, 40)); } });
+    ok(bad.length === 0, 'every registered system has a string name' + (bad.length ? ': ' + bad.join(' | ') : ''));
+    ok(names.includes('weather') && new Set(names).size === names.length, 'weather is registered once, by name (' + names.length + ' systems)');
+    const shell = Object.create(Game.prototype); shell.systems = []; shell.sys = {};
+    shell.addSystem(weatherSystem);
+    ok(shell.sys.weather === weatherSystem && Object.keys(shell.sys).length === 1, 'game.sys.weather is the weather system');
+    ok(typeof weatherSystem.preview === 'function' && typeof weatherSystem.force === 'function' && weatherSystem.typeName('ashRain') === '재비', 'weather API reachable: preview, force, typeName');
+  }
+
+  // ---- wording that leaked story terms or raw ids
+  {
+    const { plain } = await import('../src/data/strings.js');
+    const { CONSUMABLES, CHARM_SETS, CHARMS } = await import('../src/data/items.js');
+    const { creaturesSystem } = await import('../src/systems/creatures.js');
+    ok(st().mode === 'open' && plain(game, CONSUMABLES.ampoule.desc) === '즉시 체력 60% 회복.', 'ampoule description in open mode: ' + plain(game, CONSUMABLES.ampoule.desc));
+    ok(plain(game, '즉시 체력 60% 회복, 당도 +4. 소지 3.') === '즉시 체력 60% 회복. 소지 3.', 'no 당도 line in the shop row');
+    ok(!/작황/.test(plain(game, CHARM_SETS.find((s) => s.id === 'top_rank').name)) && !/작황/.test(plain(game, CHARMS.hunter_badge.name)), 'set and badge names carry no 작황 in open mode');
+    const dex = creaturesSystem.dexList.call({ game });
+    ok(dex.length >= 3 && dex.every((d) => typeof d.place === 'string' && d.place && !/^-?\d+$/.test(d.place)), 'creature list gives place names, not region ids: ' + dex.map((d) => d.place).join(', '));
+    ok(BOSSES.scale.open.hp === 1700 && BOSSES.scale.open.hitCap > 0 && BOSSES.root.open.hitCap <= 0.31 * 155, 'open bosses: 저울 1700 HP, per-hit caps set (뿌리 ' + BOSSES.root.open.hitCap + ')');
+  }
 }
 
 console.error = origErr;

@@ -104,6 +104,9 @@
 .tw-dlg-text { white-space: pre-line; margin: .3em 0 .6em; line-height: 1.6; }
 .tw-dlg-btns { display: flex; gap: .6em; justify-content: center; margin-top: .9em; }
 .tw-dialog .tw-fine { margin-top: 0; }
+/* a dialog opened over another panel (fast-travel confirm over the book) sits on top of it, centred: as a second flex item it pushed the book off the left edge */
+#modal-layer > .tw-dialog:not(:first-child) { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; animation: twFadeIn .22s ease-out; box-shadow: 0 0 0 200vmax rgba(4, 4, 6, .5), 0 8px 30px rgba(0, 0, 0, .7); }
+@keyframes twFadeIn { from { opacity: 0; } }
 
 /* pause */
 .tw-pause { width: min(420px, 92vw); padding: 1.4em 1.5em 1.1em; }
@@ -179,7 +182,7 @@
 .tw-map-site.lamp { background: #dcebff; filter: drop-shadow(0 0 4px rgba(207, 227, 255, .95)) drop-shadow(0 1px 1px #000); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 .tw-map-site.hearth { background: #ff9a4a; box-shadow: 0 0 7px rgba(255, 122, 42, .95), 0 0 0 1.5px #1a120c; border-radius: 50%; }
 .tw-map-site.last { outline: 1.5px solid #fff; outline-offset: 2px; }
-.tw-map-q { position: absolute; transform: translate(-50%, -50%); font-size: 1em; color: #fff3c9; text-shadow: 0 1px 2px #000, 0 0 5px #000; }
+.tw-map-q { position: absolute; transform: translate(-50%, -50%); cursor: pointer; font-size: 1em; color: #fff3c9; text-shadow: 0 1px 2px #000, 0 0 5px #000; }
 .tw-map-wp { position: absolute; transform: translate(-50%, -95%); font-size: 18px; line-height: 1; color: #ffd27a; text-shadow: 0 1px 2px #000, 0 0 6px rgba(0, 0, 0, .9); cursor: pointer; }
 .tw-map-me { position: absolute; width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 17px solid #fff; filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 3px #000); pointer-events: none; }
 .tw-map-btns { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; }
@@ -200,7 +203,7 @@
 .tw-map-reg .bar i { display: block; height: 100%; background: #b9b08f; }
 .tw-map-reg.unk .nm { color: var(--tw-soft); }
 .tw-map-total { font-size: .9em; color: var(--tw-ink); }
-.tw-map-legend { display: flex; flex-direction: column; gap: .34em; font-size: .92em; color: var(--tw-soft); }
+.tw-map-legend { display: flex; flex-direction: column; gap: .14em; font-size: .92em; color: var(--tw-soft); }
 .tw-map-legend > div { display: flex; align-items: center; gap: .5em; white-space: nowrap; }
 .tw-map-legend .sw { width: 1.1em; height: .5em; display: inline-block; }
 .tw-map-legend .sw.road { height: 0; border-top: 2px dashed #e8dcbc; }

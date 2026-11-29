@@ -98,7 +98,9 @@ export class Game {
 
   addSystem(sys) {
     this.systems.push(sys);
-    if (sys.name) this.sys[sys.name] = sys;
+    // name must be a string field: a method called `name` on the system object shadows it (weather was unreachable that way)
+    if (typeof sys.name === 'string' && sys.name) this.sys[sys.name] = sys;
+    else if (sys.name) console.error('[game] system registered without a string name:', String(sys.name).slice(0, 60));
     return sys;
   }
 
@@ -461,6 +463,7 @@ export class Game {
   _interactables() {
     const p = this.player;
     let best = null, bestD = Infinity, low = null, lowD = Infinity;
+    const reach = this._reach || (this._reach = []); reach.length = 0; // every non-low interactable in reach, with its score
     if (this.mode === 'play' && !this.ui.modalOpen && (p.state === 'ground' || p.speed < 14)) {
       for (const it of this.interactables) {
         if (it.enabled && !it.enabled()) continue;
@@ -468,16 +471,26 @@ export class Game {
         const d = pos.distanceTo(p.pos) - (it.priority || 0);
         if (d >= it.radius) continue;
         // low: last-resort prompts (corpse burning) never outrank a chest, altar, board, rest site or NPC in reach
-        if (it.low) { if (d < lowD) { lowD = d; low = it; } } else if (d < bestD) { bestD = d; best = it; }
+        if (it.low) { if (d < lowD) { lowD = d; low = it; } } else { reach.push({ it, d }); if (d < bestD) { bestD = d; best = it; } }
       }
     }
+    // Several things in arm's reach (a smith, his anvil and the shop counter stand within 2 m of each other): the one
+    // already offered stays until another is clearly nearer (0.5 m), so the prompt does not flip with every step.
+    const cur = this.currentInteractable;
+    if (best && cur && cur !== best && !cur.low) { const c = reach.find((r) => r.it === cur); if (c && c.d < bestD + 0.5) best = cur; }
     if (!best) best = low;
     if (best) {
       // E executes first: while an execute runs or a broken enemy is in reach, the interactable (e.g. corpse burn) waits
       let exec = p.state === 'execute';
       if (!exec) { try { exec = !!this.sys.enemies?.findExecutable?.(p.pos, p.yaw, TUNING.combat.executeRange); } catch (_) { exec = false; } }
       const label = exec ? '마무리 일격' : (typeof best.label === 'function' ? best.label() : best.label);
-      this.ui.prompt(`<span class="key">${this._keyLabel('interact')}</span> ${label}`);
+      // ...and the prompt names what else is in reach, nearest first, so the player knows to step toward it
+      let more = '';
+      if (!exec && reach.length > 1) {
+        const names = reach.filter((r) => r.it !== best).sort((a, b) => a.d - b.d).slice(0, 2).map((r) => { try { return typeof r.it.label === 'function' ? r.it.label() : r.it.label; } catch (_) { return ''; } }).filter(Boolean);
+        if (names.length) more = `<span class="more">가까이 다가서면: ${names.join(' / ')}</span>`;
+      }
+      this.ui.prompt(`<span class="key">${this._keyLabel('interact')}</span> ${label}${more}`);
       // a low prompt that takes over right after another interaction (chest opened, altar started) ignores E for a moment
       if (!exec && this.input.pressed('interact') && !(best.low && this.time - (this._lastHiT ?? -9) < 1.2)) {
         if (!best.low) this._lastHiT = this.time;

@@ -14,10 +14,13 @@
 //   descend(floor=1) / enter(floor) / start(floor)  throat fall cutscene    enterFloor(k, {at})  immediate (k 0..3)
 //   leave()       back outdoors (caller teleports)          enterEchoRoom({reason:'quota'|'request'})
 //   noise (B2 gauge 0..100), b3 {rep, train, self}
+//   자유 탐험: guide() -> {k, floor, text, label, x, z}|null (way down on this floor), shafts are a guided descent
+//   (_shaftDescend) and each floor entered becomes the rest point (_checkpoint). See docs/OPEN_WORLD.md §12.
 // B4: no solid floor inside r 36 at the arena top. bosses builds the flip-panel floor at y and a catch floor at y-2.
 // Listens: 'quota:penalty' {streak, day} -> 잔향의 방 (deferred until the player is free).
 // Events: abyss:enter{k,floor}, abyss:floor{k,floor,code,name}, abyss:arena{k,floor,x,y,z,r}, abyss:reward{floor,id},
-//         abyss:train{arrived|boarded|left}, abyss:self{}, echo:enter{reason}, echo:escape{forced}, echo:caught{n}
+//         abyss:train{arrived|boarded|left}, abyss:self{}, echo:enter{reason}, echo:escape{forced}, echo:caught{n},
+//         abyss:checkpoint{k,floor,site} (open mode)
 import * as THREE from 'three';
 import { height } from '../world/heightfield.js';
 import { mulberry32, hashString } from '../core/noise.js';
@@ -37,11 +40,23 @@ const B3W = (lx, lz) => [B3O.x + lx, B3O.z + lz];
 const MODULE = 40;                        // B3 repeating module length (m)
 const TRAIN_AT = 6;                       // the last train comes on the 6th repeat
 const ENEMY = { pilgrim: 'pilgrim', husk: 'husk' }; // data/enemies.js kind ids (A3)
+const VOID_R = SHAFT_R + 6.3;             // below a floor and farther than this from its shaft axis = fell through a gap, not into the shaft
+const B3_CEIL = 4;                        // B3 platform/tunnel ceiling line above the tracks (the drawn ceiling is at 6.2, wall tops at 9; a jump on the platform stays under 2)
+const NET_KEEP = 7.2;                     // free fall below a tube is kept within this radius of the axis (landing nets are r 8)
+const LOOP_H = 8;                         // B3 platform rules (loop, refusal) only read a player within this height of the tracks
+/** 자유 탐험(state.mode 'open')인가. progress.isOpen과 같은 판정(이 파일은 progress를 import하지 않는다). */
+const openMode = (g) => g?.state?.mode === 'open';
+/** 자유 탐험의 층별 안내(목표 한 줄 · 나침반 표식 이름). B4는 보스 도전이라 progress가 따로 쓴다. */
+const OPEN_GUIDE = [
+  { text: '한가운데 구멍으로 내려간다', label: '아래층으로 내려가는 구멍' },
+  { text: '바닥의 구멍을 찾아 내려간다', label: '아래층으로 내려가는 구멍' },
+  { text: '선로를 따라 터널 끝 구멍으로 내려간다', label: '터널 끝 · 아래층으로 내려가는 구멍' },
+];
 
 export const FLOORS = [
   { k: 0, code: 'B1', name: '빛을 먹는 층', bounds: { type: 'disc', cx: 0, cz: 0, r: 76 }, entry: { x: 0, z: 68, yaw: -Math.PI / 2 }, lamp: { x: 3.4, z: 71 }, shaft: { x: 0, z: 0 }, fog: 0.034, fogDark: 0.06 },
   { k: 1, code: 'B2', name: '말 없는 층', bounds: { type: 'disc', cx: 0, cz: 0, r: 69 }, entry: { x: 0, z: 2, yaw: Math.PI }, lamp: { x: 4.5, z: 5 }, shaft: { x: 0, z: -55 }, fog: 0.05, fogLamp: 0.034 },
-  { k: 2, code: 'B3', name: '잔향의 층', bounds: { type: 'box', x0: B3O.x - 14.2, x1: B3O.x + 4.3, z0: B3O.z - 200, z1: B3O.z + 82 }, entry: { x: 0, z: -55, yaw: Math.PI }, lamp: { x: B3O.x - 11, z: B3O.z + 78 }, shaft: { x: B3O.x, z: B3O.z - 192 }, fog: 0.055, fogLamp: 0.04 },
+  { k: 2, code: 'B3', name: '잔향의 층', bounds: { type: 'box', x0: B3O.x - 14.2, x1: B3O.x + 3.9, z0: B3O.z - 200, z1: B3O.z + 82 }, entry: { x: 0, z: -55, yaw: Math.PI }, lamp: { x: B3O.x - 11, z: B3O.z + 78 }, shaft: { x: B3O.x, z: B3O.z - 192 }, fog: 0.055, fogLamp: 0.04 },
   { k: 3, code: 'B4', name: '뿌리', bounds: { type: 'disc', cx: B3O.x, cz: B3O.z - 166, r: 35 }, entry: { x: B3O.x, z: B3O.z - 192, yaw: 0 }, lamp: null, shaft: null, fog: 0.04, arena: { x: B3O.x, z: B3O.z - 166, r: 36 } },
 ];
 const ECHO = { x0: -6, x1: 6, z0: -4, z1: 4, start: { x: -4.5, z: 3.0, yaw: Math.PI }, exit: { x: 5, z: -3.7 } };
@@ -573,13 +588,13 @@ export const abyssSystem = {
       pos: () => { const pz = g.player.pos.z - B3O.z; const lz = Math.max(-68, Math.min(8, pz)); const [x, z] = B3W(-4.3, Math.round((lz + 30) / 5) * 5 - 30); return _doorPos.set(x, PT + 0.9, z); },
       radius: 2.4, priority: 0.3,
       label: '막차에 탄다',
-      enabled: () => this.zone?.k === 2 && this.b3.train === 'arrived' && !this.busy,
+      enabled: () => this.zone?.k === 2 && this.b3.train === 'arrived' && !this.busy && !openMode(g), // 자유 탐험에는 막차가 오지 않는다
       onInteract: () => this._boardTrain(),
     });
     g.addInteractable({
       pos: this.selfPos, radius: 2.6,
       label: '마주 선다',
-      enabled: () => this.zone?.k === 2 && !this.b3.self && !this.busy,
+      enabled: () => this.zone?.k === 2 && !this.b3.self && !this.busy && !openMode(g),
       onInteract: () => this._meetSelf(),
     });
   },
@@ -842,7 +857,10 @@ export const abyssSystem = {
     const g = this.game, p = g.player, S = this.b3;
     if (S.props !== this._burnedCount()) this._rebuildProps();
     const lx = p.pos.x - B3O.x, lz = p.pos.z - B3O.z;
-    if (S.train === 'none') {
+    // The platform rules only read someone ON the platform level. A player still dropping or gliding in from the B2 shaft
+    // (up to 140 m overhead) must not turn the loop or call the train. 자유 탐험에는 되풀이도 막차도 없다(_resetB3).
+    const onLevel = p.pos.y < floorBase(2) + LOOP_H && this.zone?.part === 'floor' && !openMode(g);
+    if (S.train === 'none' && onLevel) {
       if (lz < -20 && lz > -100 && lx < 4.6 && p.state !== 'dead' && !this.busy) {
         p.pos.z += MODULE; p.safe.z += MODULE;
         if (p.wing?.pos) p.wing.pos.z += MODULE;
@@ -873,7 +891,7 @@ export const abyssSystem = {
       this._placeTrain();
     }
     // walking away past the train = the refusal
-    if (S.train === 'arrived' && lz < -108 && lx > -4.6) {
+    if (S.train === 'arrived' && onLevel && lz < -108 && lx > -4.6) {
       g.setFlag('b3.refused', true);
       g.setFlag('abyss.b3.cleared', true);
       this._setCol('b3TrainCol', '_trainColOn', false);
@@ -967,11 +985,13 @@ export const abyssSystem = {
     this.train.visible = false;
     this.trainLights.setOn(0, 0); this.trainLights.setOn(1, 0);
     this._setCol('b3TrainCol', '_trainColOn', false);
-    const refused = !!g.flag('b3.refused');
+    // 자유 탐험: 되풀이·막차·'자기 자신'은 이야기 전용이다. 터널 벽과 구멍 덮개를 처음부터 치워 선로 끝까지 곧장 걸어간다.
+    const open = openMode(g);
+    const refused = open || !!g.flag('b3.refused');
     this._setCol('b3Block', '_blockOn', !refused);
     this.b3BlockMesh.visible = !refused;
     if (refused) S.train = 'left';
-    S.self = !!g.flag('b3.self');
+    S.self = open || !!g.flag('b3.self');
     this.self.visible = !S.self;
     this._setCol('b3Cover', '_coverOn', !S.self);
     this.b3CoverMesh.visible = !S.self;
@@ -1040,18 +1060,49 @@ export const abyssSystem = {
     if (!z) { this._voidCatch(); return; }
     // horizontal clamp (walls cover walking; this keeps gliding/falling inside the floor or the tube)
     let cx, cz, r = 0, box = null;
-    if (z.part === 'shaft') { const S = FLOORS[z.k].shaft; cx = S.x; cz = S.z; r = SHAFT_R; }
+    if (z.part === 'shaft') {
+      const S = FLOORS[z.k].shaft; cx = S.x; cz = S.z; r = SHAFT_R;
+      // Under the floor but nowhere near the hole: fell through a gap in the floor geometry. Put the player back on
+      // that floor (at ground level) instead of sliding them sideways into the tube.
+      if (Math.hypot(p.pos.x - cx, p.pos.z - cz) > VOID_R) { this._voidReturn(z.k); return; }
+      // 자유 탐험: 구멍에 들어서면(걸어서든, 활공으로든) 짧게 어두워졌다가 아래층 입구에 선다. 떨어져 죽는 일이 없다.
+      if (openMode(game) && !this.busy && p.state !== 'dead') this._shaftDescend(z.k);
+    }
     else {
       const B = FLOORS[z.k].bounds;
       if (B.type === 'disc') { cx = B.cx; cz = B.cz; r = B.r; } else box = B;
     }
     const clampPos = (v) => {
-      if (box) { v.x = Math.max(box.x0, Math.min(box.x1, v.x)); v.z = Math.max(box.z0, Math.min(box.z1, v.z)); return; }
+      if (box) {
+        // B3: the box is the hall; the platform and the tunnel are narrower, and nothing is solid outside their walls
+        let x0 = box.x0, z0 = box.z0;
+        if (z.k === 2) {
+          if (this._blockOn) z0 = B3O.z - 100.4; // the tunnel wall also stops whoever comes in over it
+          // coming down from the B2 shaft: the platform and the tunnel have a ceiling (drawn, not solid), so above it
+          // only the hall under the shaft is open. Without this a glide drifts over the ceiling and never lands inside.
+          if (v.y > floorBase(2) + B3_CEIL) { z0 = B3O.z + 62.8; x0 = B3O.x - 13.6; }
+          v.z = Math.max(z0, Math.min(box.z1, v.z));
+          if (v.z < B3O.z + 61.6) x0 = B3O.x - 12;
+          if (v.z < B3O.z - 100.6) x0 = B3O.x - 4.2;
+        }
+        v.x = Math.max(x0, Math.min(box.x1, v.x)); v.z = Math.max(z0, Math.min(box.z1, v.z));
+        return;
+      }
       const dx = v.x - cx, dz = v.z - cz, d = Math.hypot(dx, dz);
       if (d > r) { v.x = cx + (dx / d) * r; v.z = cz + (dz / d) * r; }
     };
     clampPos(p.pos);
     if (p.state === 'glide' && p.wing?.pos) clampPos(p.wing.pos);
+    // A body in free fall that leaves the bottom of a tube stays over the landing net (r 8) of the floor below: the tube
+    // clamp ends 140 m above that floor, and a little sideways speed used to carry the fall past the net (fatal).
+    // Only a containment: someone who folds their wings far from the axis is not pulled back.
+    if (z.part === 'floor' && z.k > 0 && p.state === 'air' && p.vel.y < -6) {
+      const U = this.shafts[z.k - 1];
+      if (p.pos.y > U.nets[2]) {
+        const dx = p.pos.x - U.x, dz = p.pos.z - U.z, d = Math.hypot(dx, dz);
+        if (d > NET_KEEP && d < NET_KEEP + 2) { p.pos.x = U.x + (dx / d) * NET_KEEP; p.pos.z = U.z + (dz / d) * NET_KEEP; }
+      }
+    }
     // nets slow a free fall
     this._netCool = Math.max(0, this._netCool - dt);
     if (p.state === 'air' && p.vel.y < -6 && this._netCool <= 0) {
@@ -1074,8 +1125,67 @@ export const abyssSystem = {
     const g = this.game, p = g.player;
     if (p.state === 'dead') return;
     const E = this.entry(3);
-    p.applyDamage?.(25, { kind: 'fall' });
+    if (!openMode(g)) p.applyDamage?.(25, { kind: 'fall' });
     if (p.state !== 'dead') { p.teleport(E.x, E.y, E.z, E.yaw); g.rig?.snap?.(p); }
+  },
+
+  /** Fell through a gap under floor k (not the shaft): back to that floor's entry, standing on the ground. */
+  _voidReturn(k) {
+    const g = this.game, p = g.player;
+    if (p.state === 'dead') return;
+    const E = this.entry(k);
+    p.teleport(E.x, E.y, E.z, E.yaw);
+    g.rig?.snap?.(p);
+    this.zone = { k, part: 'floor' };
+  },
+
+  /**
+   * 자유 탐험의 층 내려가기: floor k의 구멍 → floor k+1 입구. 플레이어를 붙잡아 두고(떨어지는 속도가 0이 된다) 화면을 덮은 뒤
+   * 아래층 입구 바닥에 세운다. 그 층의 등불이 다시 시작하는 자리가 된다(_checkpoint). 걸린 시간 2초 안팎.
+   */
+  async _shaftDescend(k) {
+    const g = this.game, p = g.player;
+    if (this.busy || k < 0 || k > 2) return false;
+    this.busy = true;
+    const end = g.beginCutscene?.() || (() => {});
+    try {
+      p.vel.set(0, 0, 0);
+      sfx(g, 'glide', { volume: 0.7 });
+      await g.ui?.fade?.(true, true);
+      this.enterFloor(k + 1);
+      g.events.emit('abyss:enter', { k: k + 1, floor: k + 2, via: 'shaft' });
+      await this.timeline.wait(0.5);
+      g.ui?.fade?.(false, true);
+      sfx(g, 'breath', { volume: 0.6 });
+    } finally { end(); this.busy = false; }
+    g.save?.();
+    return true;
+  },
+
+  /**
+   * 자유 탐험: 지금 층에서 갈 곳. {k, floor, text, label, x, z} 또는 null(깊은목 밖 · 이야기 모드 · B4).
+   * progress가 목표 한 줄과 나침반 표식에 쓴다.
+   */
+  guide() {
+    const g = this.game;
+    if (!openMode(g) || !g.interior?.abyss || this.inEcho) return null;
+    const k = this.zone?.k ?? infoK(g.interior);
+    const G = OPEN_GUIDE[k], S = FLOORS[k]?.shaft;
+    if (!G || !S) return null;
+    return { k, floor: k + 1, text: G.text, label: G.label, x: S.x, z: S.z };
+  },
+
+  /** 자유 탐험: 층에 들어서면 그 층의 등불이 다시 시작하는 자리가 된다(B4는 B3 선로 끝). 같은 층의 등불에서 이미 쉬었으면 그대로 둔다. */
+  _checkpoint(k) {
+    const g = this.game, rs = g.sys.restSites, st = g.state;
+    if (!openMode(g) || !rs?.site || !st) return;
+    const id = k >= 3 ? 'b3end' : 'b' + (k + 1);
+    if (!rs.site(id)) return;
+    rs.discover?.(id);
+    if (!st.rest) st.rest = { last: null, visited: [] };
+    const cur = rs.site(st.rest.last);
+    if (k < 3 && cur && cur.interior === k) return;
+    if (st.rest.last !== id) { st.rest.last = id; g.events.emit('abyss:checkpoint', { k, floor: k + 1, site: id }); }
   },
 
   _checkThroat() {
@@ -1108,6 +1218,11 @@ export const abyssSystem = {
     if (first) g.setFlag(key, true);
     if (k < 3) g.sys.restSites?.discover?.('b' + (k + 1));
     if (k === 2) this._resetB3();
+    if (openMode(g)) {
+      this._checkpoint(k);
+      const G = OPEN_GUIDE[k];
+      if (G) g.sys.hud?.cue?.(`${F.code} · ${G.text}`, { key: 'abyssGuide', sec: 7 });
+    }
     if (first || !quiet) g.ui?.showBanner?.(F.code, F.name, 3);
     g.events.emit('abyss:floor', { k, floor: k + 1, code: F.code, name: F.name, first });
     if (k === 3) { const A = this.arena(4); g.events.emit('abyss:arena', { k: 3, ...A }); }

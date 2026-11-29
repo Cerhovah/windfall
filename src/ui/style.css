@@ -70,6 +70,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 /* interaction prompt */
 #prompt { position: absolute; left: 50%; bottom: 24%; transform: translateX(-50%); background: rgba(12, 12, 14, .82); color: var(--bone); padding: 6px 16px; border: 1px solid #3a3936; font-size: 16px; display: none; }
 #prompt.show { display: block; animation: toastIn .2s; }
+#prompt .more { display: block; margin-top: 3px; font-size: 12px; color: var(--bone-soft); text-align: center; white-space: nowrap; }
 
 /* banner (화 시작·끝) */
 /* 화면 가운데를 가리지 않게 나침반 아래에 작게 띄운다 */
@@ -168,7 +169,8 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-oil.low .hud-bar.oil .fill { animation: exBlink .8s steps(2) infinite; }
 .hud-br2 { position: absolute; right: 28px; bottom: 74px; text-align: right; }
 
-.hud-boss { position: absolute; left: 50%; bottom: 64px; width: min(720px, 70vw); transform: translateX(-50%); opacity: 0; transition: opacity .6s; text-align: left; }
+/* bottom 112px: clear of the bottom-left block (health, flask, skill slots: top edge at 104px) at 1280 wide */
+.hud-boss { position: absolute; left: 50%; bottom: 112px; width: min(720px, 70vw); transform: translateX(-50%); opacity: 0; transition: opacity .6s; text-align: left; }
 .hud-boss.on { opacity: 1; }
 .hud-boss .nm { font-family: var(--serif); font-size: 17px; letter-spacing: 4px; color: var(--bone); text-shadow: 0 1px 4px #000; margin-bottom: 5px; }
 .hud-bar.boss { width: 100%; height: 8px; }

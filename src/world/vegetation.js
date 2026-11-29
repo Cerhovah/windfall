@@ -159,7 +159,7 @@ export function natureMaterial(o = {}) {
     uGlowNight: { value: o.glowNight || 0 },
     // 보조광: 세로로 선 얇은 면(풀잎·마른 줄기)은 해를 거의 못 받아 검게 뭉친다. 인물과 같은 낮/밤 보조광(restore.js charLight)을 제 색에 비례해 더한다.
     uNFill: { value: o.fill || 0 },
-    uCharFill: charLight.uCharFill,
+    uCharFill: charLight.uPlantFill,
   };
   mat.userData.nature = local;
   mat.onBeforeCompile = (shader) => {

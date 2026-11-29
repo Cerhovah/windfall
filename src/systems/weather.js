@@ -13,7 +13,7 @@
 // 공개: weather.current (WEATHER_TYPES 중 하나), weather.rain 0..1, weather.raining, weather.snowing, weather.gust 0..1,
 //   weather.fogK 0..1, weather.windSpeed, weather.windDir, weather.bloodMoon (sky가 기준), weather.bloodMoonMods(),
 //   weather.drawDay(day) / forecast(day), weather.force(type|null), weather.set(type|null, holdHours=6),
-//   weather.preview(type|null), weather.setBloodMoon(true|false|null), weather.name(type)
+//   weather.preview(type|null), weather.setBloodMoon(true|false|null), weather.typeName(type)
 // 듣는 이벤트: 'weather:clear' {hours?} → set('clear') (첫 숙성에서 비가 그침)
 // 이벤트: 'weather' {current, prev, day, region}, 'weather:gust' {strength, dir, duration}
 import * as THREE from 'three';
@@ -300,7 +300,9 @@ export const weatherSystem = {
   _snap() { this._snapNext = true; },
 
   // ------------------------------------------------------------ public helpers
-  name(type) { return WEATHER_NAMES[normType(type)] || WEATHER_NAMES.clear; },
+  // Not `name(type)`: a method called `name` replaces the `name: 'weather'` field above, and game.addSystem then
+  // registers the system under the function's source text instead of game.sys.weather.
+  typeName(type) { return WEATHER_NAMES[normType(type)] || WEATHER_NAMES.clear; },
   drawDay(day) { return drawDay(this.game?.state?.seed, day ?? this.game?.sky?.day ?? 1); },
   forecast(day) {
     const d = this.drawDay(day);

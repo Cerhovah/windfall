@@ -277,7 +277,8 @@ export function patchRestore(material, opts = {}) {
 // they already use, so there are no extra draw calls. The sky drives the two uniforms from the clock:
 //   uCharFill  = fraction of the albedo added as self light (day 0.30, night 0.13, lantern lifts it)
 //   uCharRim   = rim colour x strength (day: pale warm, night: moon blue, lantern: ember)
-export const charLight = { uCharFill: { value: 0.3 }, uCharRim: { value: new THREE.Color(0.2, 0.19, 0.17) } };
+// uPlantFill: the same clock-driven fill for thin upright plants (vegetation.js). It does not take the boss-fight lift.
+export const charLight = { uCharFill: { value: 0.3 }, uCharRim: { value: new THREE.Color(0.2, 0.19, 0.17) }, uPlantFill: { value: 0.3 } };
 
 /**
  * Add the character fill + rim to a Lambert material. Composes with an earlier onBeforeCompile (enemy fx, restore).

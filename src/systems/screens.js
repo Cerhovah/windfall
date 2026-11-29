@@ -495,7 +495,7 @@ export const screensSystem = {
     const dexSec = dex && dex.length ? h('div.tw-sec', {}, h('h3', {}, '본 것', h('span.tw-count', {}, `${dex.filter((d) => d.seen).length} / ${dex.length}`)),
       h('div.tw-grid2', {}, ...dex.map((d) => h('div.tw-card' + (d.seen ? '' : '.locked'), {},
         h('div.nm', {}, d.seen ? d.name : '[ ? ]', d.rare ? h('span.tw-chip', {}, '드문 모습') : null),
-        h('div.tw-sub', {}, d.seen ? (d.region || '') : (d.region ? `${d.region}에서 볼 수 있다` : '')),
+        h('div.tw-sub', {}, d.seen ? d.place : (d.place === '곳곳' ? '곳곳에서 볼 수 있다' : `${d.place}에서 볼 수 있다`)),
         d.seen && d.rare && d.rareText ? h('div.tw-desc', {}, d.rareText) : null)))) : null;
     // 자유 탐험: 이야기·필수 할당 대신 목표(보스·봉화·최종 던전)와 받은 게시판 의뢰를 보인다.
     let openSecs = null;
@@ -684,7 +684,7 @@ export const screensSystem = {
     const eq = (gear.charms || []).filter(Boolean);
     const setRows = sets.filter((S) => S.parts.some((id) => ownedCharms.includes(id))).map((S) => {
       const on = S.parts.every((id) => eq.includes(id));
-      return h('div.tw-row.tw-set' + (on ? '.on' : ''), {}, h('span.lbl', {}, '세트 효과'), h('span.val', {}, `${S.name} — ${S.parts.map((id) => (ownedCharms.includes(id) ? A5.CHARMS[id]?.name : '알 수 없는 부적')).join(' + ')}`),
+      return h('div.tw-row.tw-set' + (on ? '.on' : ''), {}, h('span.lbl', {}, '세트 효과'), h('span.val', {}, `${plain(game, S.name)} — ${S.parts.map((id) => (ownedCharms.includes(id) ? plain(game, A5.CHARMS[id]?.name) : '알 수 없는 부적')).join(' + ')}`),
         h('span.tw-sub', {}, on ? `${S.text} (발동 중)` : S.text));
     });
     for (const r of setRows) csec.appendChild(r);
@@ -994,7 +994,9 @@ export const screensSystem = {
         });
     }
     // 추적 중인 목표(나침반에 올라 있는 표식)
-    for (const [, m] of game.sys.hud?.markers || []) if (Number.isFinite(m.x)) put(h('div.tw-map-q', m.color ? { style: { color: m.color } } : {}, m.icon || '◆'), m.x, m.z, () => `${m.label || '목표'} · ${dist(m.x, m.z)} m`);
+    // 이 표식은 장소 아이콘 위에 겹쳐 놓인다(가까운 탐험 장소 셋이 늘 그렇다). 누르면 밑의 아이콘과 똑같이 그 자리에 표식을 찍는다.
+    for (const [, m] of game.sys.hud?.markers || []) if (Number.isFinite(m.x)) put(h('div.tw-map-q', m.color ? { style: { color: m.color } } : {}, m.icon || '◆'), m.x, m.z, () => `${m.label || '목표'} · ${dist(m.x, m.z)} m · 누르면 표식을 찍는다`,
+      () => { M.setWaypoint(m.x, m.z); sfx(game, 'ui'); refreshWp(); });
     // 직접 찍는 표식, 나
     const wpEl = put(h('div.tw-map-wp', {}, '▼'), 0, 0, () => { const w = M.waypoint; return w ? `표식 · ${dist(w.x, w.z)} m · 누르면 지운다` : ''; }, () => { M.setWaypoint(null); sfx(game, 'ui'); refreshWp(); });
     const wpItem = items[items.length - 1];

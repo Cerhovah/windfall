@@ -306,7 +306,7 @@ export const regressionSystem = {
     g.events.emit('death:respawn', { site: site?.id || null, deaths: L.deaths, xp });
     sfx(g, 'breath', { volume: 0.9 });
     const name = site?.name ? `${site.name}에서 다시 일어났다.` : '쉼터에서 다시 일어났다.';
-    g.ui?.toast?.(xp > 0 ? `${name} 경험치 ${xp.toLocaleString()}이 쓰러진 자리에 남아 있다.` : name, '', 5200);
+    g.ui?.toast?.(xp > 0 ? `${name} 쓰러진 자리에 남은 경험치: ${xp.toLocaleString()}` : name, '', 5200);
     if (S.lostOld) g.ui?.toast?.('앞서 남겨 둔 경험치는 사라졌다.', '', 4200);
     g.save?.();
   },
