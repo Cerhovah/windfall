@@ -4,9 +4,11 @@ import * as THREE from 'three';
 import {
   ENEMIES, ENEMY_IDS, REGION_MUL, AI, SPAWN_ZONES, SPAWN_EXCLUDE, REST_FALLBACK, VILLAGE_FALLBACK,
   scaleStats, senseCheck, pickAttack, AttackTokens, decayPoise, isNightHour, nightIndex, isBloodMoonNight, buildSpawnSites, clockHpMul,
-  AFFIXES, AFFIX_IDS, TACTICS, rollAffixes, affixAllowed, eliteChance, eliteEssence, assignRoles, habitStyle, pickTrick, attackVariant, moraleRoll, staggerContact, mulberry,
+  AFFIXES, AFFIX_IDS, AFFIX_ROLL, TACTICS, rollAffixes, affixAllowed, eliteChance, eliteEssence, assignRoles, habitStyle, pickTrick, attackVariant, moraleRoll, staggerContact, mulberry,
+  cycleMul, CYCLE_MUL, tableRole,
 } from '../src/data/enemies.js';
-import { enemiesSystem as E } from '../src/systems/enemies.js';
+import { enemiesSystem as E, FLASH_LEAD } from '../src/systems/enemies.js';
+import { dejaSystem } from '../src/systems/deja.js';
 import { DirectorCore, directorSystem as DIR, difficultyOf, DIRECTOR } from '../src/systems/director.js';
 import * as ST from '../src/systems/steer.js';
 import { EventBus } from '../src/core/events.js';
@@ -38,6 +40,18 @@ ok(ENEMIES.deer.attackById.charge.windup === 0.9 && ENEMIES.deer.attackById.char
 ok(ENEMIES.mole.attackById.erupt.windup === 0.8 && ENEMIES.mole.attackById.erupt.tells.redGrain, '두더지 균열 0.8초 붉은 결');
 ok(ENEMIES.chaff.attackById.claw1.windup === 0.5 && ENEMIES.chaff.attackById.claw1.next === 'claw2', '쭉정이 할퀴기 2연 선딜 0.5');
 ok(REGION_MUL.join() === '1,1.25,1.6,1.9,2.2,2.6', '지역 배율');
+
+section('후반 지역 구성');
+for (const r of [4, 5]) {
+  const zs = SPAWN_ZONES.filter((z) => z.region === r && !z.elite);
+  const kinds = new Set(zs.flatMap((z) => z.table.map((t) => t[0])));
+  ok(kinds.size >= 4, `지역 ${r}: ${kinds.size}종 (${[...kinds].join(', ')})`);
+  ok(zs.some((z) => z.table.some((t) => t[3] === 'skirmish' || ENEMIES[t[0]].skittish)), `지역 ${r}: 견제 역할이 하나 이상`);
+  ok([...kinds].every((k) => ENEMIES[k] && ENEMIES[k].regions.includes(r)), `지역 ${r}: 종류 데이터의 regions와 맞는다`);
+  ok(zs.every((z) => z.table.every((t) => t[1] > 0 && t[2] > 0)), `지역 ${r}: 가중치`);
+}
+ok(tableRole(SPAWN_ZONES.find((z) => z.id === 'd5a').table, 'hunter') === 'skirmish' && tableRole(SPAWN_ZONES.find((z) => z.id === 'd5a').table, 'shell') === null, 'tableRole');
+for (const z of SPAWN_ZONES) ok(z.table.every((t) => !!ENEMIES[t[0]]), 'zone ' + z.id + ' 종류');
 
 section('스케일');
 ok(scaleStats(ENEMIES.chaff, 0, 0).hpMax === 40, '들판 시계0 쭉정이 40');
@@ -322,7 +336,12 @@ section('종류별 행동');
   ok(roles.filter((r) => r === 'front').length === 1 && roles.filter((r) => r === 'flank').length === 3, '정면 1 · 측후방 3: ' + roles.join(','));
   E.applyHit(pack[0], { dmg: 9999, kind: 'light' });
   E.update(1 / 60, game);
-  ok(pack.slice(1).every((w) => w.state === 'flee' && !w.aggro), '우두머리 처치 → 흩어짐');
+  // (이미 휘두르는 중인 공격은 끊지 않는다: 판정 구간의 늑대는 그 공격만 마친다)
+  const rest = pack.slice(1), wv = rest.filter((w) => w.state === 'waver');
+  ok(wv.length >= 2 && rest.every((w) => w.aggro && (w.state === 'waver' ? !w.token : w.state === 'attack' && w.atkPhase === 'active')), '우두머리 처치 → 남은 늑대가 주춤한다(달아나지 않는다): ' + rest.map((w) => w.state).join());
+  ok(wv.every((w) => w.poise >= w.poiseMax * TACTICS.waverPoise - 1e-6), '주춤하는 적은 붕괴 게이지가 절반 차 있다(쉽게 무너진다)');
+  step(4.5);
+  ok(pack.slice(1).every((w) => w.state !== 'flee' && w.state !== 'return' && w.aggro), '주춤한 뒤에도 달아나지 않고 다시 싸운다');
   E.despawnAll(); p.hp = p.hpMax;
 }
 // 작황표 사냥꾼: 튕겨내기 25%, 병
@@ -404,7 +423,44 @@ section('연출가(순수 로직)');
   n.step(1, { ...inp, neutral: true });
   ok(n.tokens() === 2 && n.aggression() === 1 && n.wantReinforce() === 0, '보스·연출 중: 중립');
   const d = c.debug();
-  ok(typeof d.intensity === 'number' && d.phase && d.tokens >= 1 && d.heat && d.budget, 'debug() 형식');
+  ok(typeof d.intensity === 'number' && typeof d.strain === 'number' && d.phase && d.tokens >= 1 && d.heat && d.budget && d.gap, 'debug() 형식');
+  // 몰림은 '최근에 실제로 맞았는가'로 본다: 체력만 낮다고 압박이 풀리지 않는다(병을 아끼며 28%로 버티는 구멍)
+  const low = new DirectorCore();
+  const lowInp = { hpPct: 0.28, flasks: 4, flaskMax: 4, aggro: 3, threat: 3, diff: 0.4, neutral: false };
+  let lowStrug = 0, lowTok1 = 0, lowN = 0;
+  for (let t = 0; t < 30; t += 0.1) { if (Math.round(t * 10) % 12 === 0) { low.noteWindup(); low.noteEnemyAttack(); low.noteAvoid('dodge'); } low.step(0.1, lowInp); if (low.phase === 'buildup') { lowN++; if (low.struggling) lowStrug++; if (low.tokens() === 1) lowTok1++; } }
+  ok(lowStrug === 0 && lowTok1 === 0 && lowN > 50, '체력 28% + 병 아낌 + 맞지 않음: 몰림 아님, 공격권 2 유지');
+  ok(low.skill >= DIRECTOR.strongSkill && low.strong, '체력이 낮아도 맞지 않으면 실력은 그대로 읽힌다: ' + low.skill.toFixed(2));
+  { const amb = new DirectorCore(); const ai = { hpPct: 0.28, flasks: 4, flaskMax: 4, aggro: 0, threat: 0, diff: 0.4, neutral: false }; amb.step(0.1, ai); amb.calmT = 500; amb.sinceRest = 500; amb.restBudget = 2;
+    ok(amb.wantAmbush(10, () => 0) >= 2, '병이 남았는데 안 마시는 플레이어: 매복은 그대로 온다');
+    ai.flasks = 0; amb.step(0.1, ai); amb.calmT = 500; ok(amb.wantAmbush(10, () => 0) === 0, '병이 없어 체력을 못 채운 플레이어는 덮치지 않는다'); }
+  // 실제로 맞으면 몰림
+  low.noteDamage(0.2); low.noteDamage(0.2); low.step(0.1, lowInp);
+  ok(low.struggling && low.tokens() === 1, '낮은 체력에서 실제로 맞으면 몰림');
+  // 막기만 하는 플레이어도 맞지 않으면 실력으로 읽는다(예전에는 0.6에 묶였다)
+  const blk = new DirectorCore();
+  for (let t = 0; t < 40; t += 0.1) { if (Math.round(t * 10) % 12 === 0) { blk.noteWindup(); blk.noteEnemyAttack(); blk.noteAvoid('block'); } blk.step(0.1, inp); }
+  ok(blk.skill >= DIRECTOR.strongSkill && blk.skill > 0.6, '막기만: 실력 추정 ' + blk.skill.toFixed(2) + ' (강함 기준 ' + DIRECTOR.strongSkill + ')');
+  // 몰린 플레이어: 간격 ×1.5, 공격 사이 틈, 맞은 뒤 틈. 잘 싸우는 플레이어: 틈 없음.
+  const st2 = new DirectorCore(), nm = new DirectorCore();
+  st2.step(0.1, inp); nm.step(0.1, inp);
+  st2.noteDamage(0.4); st2.noteDamage(0.4); st2.step(0.1, inp);
+  ok(st2.struggling && Math.abs(st2.aggression() / nm.aggression() - 1 / 1.5) < 0.02, `몰리면 압박 배율 ÷1.5: ${nm.aggression().toFixed(2)} → ${st2.aggression().toFixed(2)}`);
+  ok(st2.attackGap() === DIRECTOR.gapStruggle && st2.hitGap() === DIRECTOR.hitGapStruggle && nm.attackGap() === 0 && nm.hitGap() === DIRECTOR.hitGapNormal && low.hitGap() > 0, '공격 사이 틈·맞은 뒤 틈');
+  // 실력 대비 긴장도: 잘 피하는 플레이어는 같은 긴장도를 크게 읽는다
+  const sk = new DirectorCore(); sk.intensity = 0.3; sk.skill = 0.95;
+  const md = new DirectorCore(); md.intensity = 0.3; md.skill = 0.5;
+  ok(Math.abs(sk.strain() - 0.3 / DIRECTOR.skillEase) < 1e-9 && md.strain() === 0.3, `strain: 실력 0.95 → ${sk.strain().toFixed(2)}, 실력 0.5 → ${md.strain().toFixed(2)}`);
+  // 절정의 내용: 잘 싸우는 플레이어의 절정에는 정예나 섞인 무리가 온다
+  const pk = new DirectorCore();
+  for (let t = 0; t < 45; t += 0.1) { if (Math.round(t * 10) % 12 === 0) { pk.noteWindup(); pk.noteEnemyAttack(); pk.noteAvoid('just'); } pk.step(0.1, inp); if (pk.phase === 'peak') break; }
+  const w1 = pk.wantPeakWave(5, () => 0), w2 = pk.wantPeakWave(5, () => 0.99), w3 = pk.wantPeakWave(2, () => 0);
+  ok(pk.phase === 'peak' && pk.peakWave && w1 && w1.elite && w1.n === 2 && w2 && !w2.elite && w2.n >= 2 && w3 && !w3.elite, '강한 플레이어의 절정: 정예(난이도 0.4부터 짝 하나와) 또는 섞인 무리 2~3(정예는 3화부터)');
+  pk.spent('peak', 1);
+  ok(!pk.peakWave && pk.wantPeakWave(5, () => 0) === null && pk.stats.peakWaves === 1, '절정마다 한 번');
+  const pk2 = new DirectorCore();
+  for (let t = 0; t < 60; t += 0.1) { if (Math.round(t * 10) % 12 === 0) { pk2.noteWindup(); pk2.noteEnemyAttack(); if (Math.round(t * 10) % 36 === 0) pk2.noteDamage(0.1); else pk2.noteAvoid('dodge'); } pk2.step(0.1, inp); if (pk2.phase === 'peak') break; }
+  ok(pk2.phase === 'peak' && !pk2.strong && !pk2.peakWave && pk2.wantPeakWave(5, () => 0) === null && pk2.tokens() <= 2, '보통 플레이어의 절정에는 추가 적이 없다(실력 ' + pk2.skill.toFixed(2) + ')');
 }
 
 section('전술 순수 로직');
@@ -445,10 +501,17 @@ section('전술 순수 로직');
   ok(Math.abs(staggerContact(1.0, [1.1], 1) - (1.1 + TACTICS.contactGap)) < 1e-9 && staggerContact(1.0, [2.0], 1) === 1.0, '접촉 시각 벌리기');
   const sc = staggerContact(1.0, [1.1, 1.5], 2);
   ok(Math.abs(sc - 1.1) >= TACTICS.contactGap - 1e-6 && Math.abs(sc - 1.5) >= TACTICS.contactGap - 1e-6, '세 공격도 서로 겹치지 않는다: ' + sc.toFixed(2));
-  ok(moraleRoll(ENEMIES.unripe, 'leader', 2, 1, () => 0) === null && moraleRoll(ENEMIES.chaff, 'leader', 2, 1, () => 0) === 'flee' && moraleRoll(ENEMIES.chaff, 'execute', 3, 1, seq([0.9, 0])) === 'waver', '사기 판정');
+  ok(moraleRoll(ENEMIES.unripe, 'leader', 2, 1, () => 0) === null && moraleRoll(ENEMIES.chaff, 'leader', 2, 1, () => 0) === 'waver' && moraleRoll(ENEMIES.shell, 'execute', 3, 1, () => 0.99) === null && moraleRoll(ENEMIES.chaff, 'execute', 3, 1, seq([0.9, 0])) === 'waver' && moraleRoll(ENEMIES.wolf, 'leader', 3, 1, () => 0.99) === 'waver', '사기 판정');
+  { const mr = mulberry(5); let flee = 0; for (let i = 0; i < 400; i++) for (const id of ENEMY_IDS) if (moraleRoll(ENEMIES[id], i % 2 ? 'leader' : 'execute', 1 + (i % 4), (i % 10) / 10, mr) === 'flee') flee++; ok(flee === 0, '사기 판정은 달아남을 내지 않는다(주춤만)'); }
+  ok(pickTrick(ENEMIES.chaff.tricks, 'dodge', 0.5, seq([0.3]), ENEMIES.chaff.attackById.pounce, null, true) === 'again' && pickTrick(ENEMIES.chaff.tricks, 'dodge', 0.5, seq([0.99]), ENEMIES.chaff.attackById.claw1, null, true) === 'delay', '때가 찬 변형(force): 덮치기 → 한 번 더, 할퀴기 → 늦춤');
+  ok(pickTrick(ENEMIES.shell.tricks, 'parry', 0.8, seq([0.9]), slash, null, true) === 'feint' && pickTrick(ENEMIES.shell.tricks, 'parry', 0.8, seq([0.01]), slash, null, true) === 'red' && pickTrick(ENEMIES.shell.tricks, 'parry', 0.8, seq([0.5]), grab, null, true) === null, '때가 찬 변형(force): 튕겨내기 습관 → 속임·붉은 결, 잡기에는 붙지 않는다');
   // 접사 데이터
-  ok(AFFIX_IDS.length >= 7 && AFFIX_IDS.every((id) => AFFIXES[id].name && AFFIXES[id].color && AFFIXES[id].desc), '접사 7종: 이름·색·설명');
-  ok(['신속', '강인', '흡혈', '폭발', '분열', '보호막', '지휘'].every((nm) => AFFIX_IDS.some((id) => AFFIXES[id].name === nm)), '접사 이름');
+  ok(AFFIX_IDS.length >= 7 && AFFIX_IDS.every((id) => AFFIXES[id].name && AFFIXES[id].color && AFFIXES[id].desc), '접사: 이름·색·설명');
+  ok(['신속', '강인', '폭발', '보호막', '지휘', '결속', '철갑'].every((nm) => AFFIX_ROLL.some((id) => AFFIXES[id].name === nm)) && AFFIX_ROLL.length === 7, '무작위 접사 7종: ' + AFFIX_ROLL.map((id) => AFFIXES[id].name).join('·'));
+  ok(!AFFIX_ROLL.includes('leech') && !AFFIX_ROLL.includes('split'), '흡혈·분열은 무작위 굴림에서 빠졌다');
+  { const rr2 = mulberry(11); let bad2 = 0, seen = new Set(); for (let i = 0; i < 600; i++) for (const id of ['chaff', 'shell', 'wolf', 'deer', 'reaper', 'crab']) for (const a of rollAffixes(ENEMIES[id], 2, rr2)) { seen.add(a); if (a === 'leech' || a === 'split') bad2++; } ok(bad2 === 0 && seen.has('bond') && seen.has('plate'), '600회 굴림: 흡혈·분열 0회, 결속·철갑 등장'); }
+  ok(!affixAllowed(ENEMIES.deer, 'bond') && !affixAllowed(ENEMIES.reaper, 'bond') && affixAllowed(ENEMIES.chaff, 'bond') && !affixAllowed(ENEMIES.chaff, 'bond', null, true), '결속은 짝이 있을 때만(혼자 다니는 종류·혼자 나온 무리 제외)');
+  ok(!affixAllowed(ENEMIES.shell, 'plate') && !affixAllowed(ENEMIES.crab, 'plate') && affixAllowed(ENEMIES.chaff, 'plate') && !affixAllowed(ENEMIES.chaff, 'plate', ['shield']), '철갑은 방패·딱지·보호막과 겹치지 않는다');
   ok(!affixAllowed(ENEMIES.shell, 'shield') && !affixAllowed(ENEMIES.reaper, 'split') && !affixAllowed(ENEMIES.chaff, 'sturdy', ['shield']), '접사 제한');
   const rr = mulberry(7);
   let bad = 0;
@@ -514,9 +577,10 @@ section('무리 전술(FSM)');
   let minGap = 9, flashOk = true;
   contacts.sort((a, b) => a.t - b.t);
   for (let i = 1; i < contacts.length; i++) if (contacts[i].id !== contacts[i - 1].id) minGap = Math.min(minGap, contacts[i].t - contacts[i - 1].t);
-  for (const c of contacts) if (Math.abs(c.dur + c.cd - c.flash - 0.32) > 1e-6 && c.flash > 0) flashOk = false;
+  for (const c of contacts) if (Math.abs(c.dur + c.cd - c.flash - FLASH_LEAD) > 1e-6) flashOk = false;
   ok(contacts.length > 12 && minGap >= 0.2, `공격권 넘기기: 서로 다른 적의 접촉 간격 최소 ${minGap.toFixed(2)}초 (${contacts.length}회)`);
-  ok(flashOk, '예비동작을 늘려도 섬광은 접촉 0.32초 전');
+  ok(FLASH_LEAD === 0.4 && flashOk, '예비동작을 늘려도, 연타 뒷단(선딜 0.30초)이어도 섬광은 접촉 0.40초 전: ' + contacts.length + '회');
+  ok(contacts.every((c) => c.dur >= FLASH_LEAD - 1e-9), '섬광을 다는 공격의 예비동작은 0.40초보다 짧지 않다');
   stub._tok = 2;
   // 호출: 3체 이상 + 연출가 허락 → 하나가 운다. 끊으면 증원 없음.
   E.despawnAll(); E._endFight(); p.pos.set(0, 0, 0); p.hp = p.hpMax;
@@ -557,6 +621,12 @@ section('무리 전술(FSM)');
   stub.phase = 'relief'; E._punishCd = 0;
   ok(E._punish('flask') === null, '이완 중에는 응징하지 않는다');
   stub.phase = 'buildup';
+  // 응징 확률 20~50%, 몰린 플레이어에게는 없음
+  ok(TACTICS.punishChance[0] === 0.2 && TACTICS.punishChance[1] === 0.5, '응징 돌진 확률 20~50%');
+  { const tryP = (diff, r) => { E._punishCd = 0; E._gapT = 0; E._diff = diff; for (const x of [a1, a2]) { if (x.attack || x.token) E._interrupt(x); x.state = 'strafe'; x.pending = null; } E.rng = () => r; const got = E._punish('flask'); E.rng = realRnd; return !!got; };
+    ok(tryP(1, 0.49) && !tryP(1, 0.51) && tryP(0, 0.19) && !tryP(0, 0.21), '난이도 1에서 50%, 난이도 0에서 20%');
+    stub.struggling = true; ok(!tryP(1, 0), '몰린 플레이어에게는 응징 돌진이 없다'); stub.struggling = false;
+    E._diff = 0.5; }
   // 사기: 우두머리가 쓰러지면 약한 적이 주춤하거나 달아난다
   E.despawnAll(); E._endFight(); p.pos.set(0, 0, 0); p.hp = p.hpMax;
   let morale = null; events.on('enemy:morale', (d) => { morale = d; });
@@ -564,10 +634,13 @@ section('무리 전술(FSM)');
   const fol = [];
   for (let i = 0; i < 4; i++) fol.push(E.spawn('chaff', -3 + i * 2, 6, { aggro: true, noBurrow: true, packId: 'm1' }));
   stepH(1.5);
+  E.rng = () => 0.3; // 쭉정이의 첫 굴림(0.42~0.63) 안
   E.applyHit(lead, { dmg: 9999, kind: 'light' });
+  E.rng = realRnd;
   ok(morale && morale.cause === 'leader' && morale.n >= 1, '사기 붕괴 이벤트: ' + (morale ? morale.n : 0) + '체');
-  ok(fol.some((e) => e.state === 'flee' || e.state === 'waver'), '남은 쭉정이가 주춤하거나 달아난다');
-  ok(fol.filter((e) => e.state === 'flee').every((e) => !e.aggro && !e.token), '달아나는 적은 공격권을 놓는다');
+  ok(fol.some((e) => e.state === 'waver') && !fol.some((e) => e.state === 'flee'), '남은 쭉정이가 주춤한다(달아나는 적 없음): ' + fol.map((e) => e.state).join());
+  ok(fol.filter((e) => e.state === 'waver').every((e) => e.aggro && !e.token && !e.attack && e.poise >= e.poiseMax * TACTICS.waverPoise - 1e-6), '주춤하는 적은 공격권을 놓고, 쉽게 무너진다');
+  { const w = fol.find((e) => e.state === 'waver'); const d0 = w.pos.distanceTo(p.pos); let atk = 0; stepH(1.2, () => { if (w.attack) atk++; }); ok(atk === 0 && w.pos.distanceTo(p.pos) - d0 < 1.6, '주춤하는 동안 공격하지 않고, 멀리 가지도 않는다(+' + (w.pos.distanceTo(p.pos) - d0).toFixed(1) + ' m)'); }
   // 꺾기를 봐도 흔들린다. 정예는 흔들리지 않는다.
   E.despawnAll(); E._endFight(); morale = null; E._moraleAt = -99;
   const el = E.spawn('chaff', 2, 5, { aggro: true, noBurrow: true, affixes: ['swift'] });
@@ -585,11 +658,11 @@ section('무리 전술(FSM)');
   const cw = E.spawn('chaff', 0, 4, { aggro: true, noBurrow: true }), cw2 = E.spawn('chaff', 2, 4, { aggro: true, noBurrow: true });
   stepH(1.2);
   cw.hp = cw.hpMax * 0.2;
-  let regroup = false;
-  stepH(6, () => { if (cw.state === 'regroup') regroup = true; });
-  ok(regroup && cw.fled && cw.alive, '체력이 바닥난 쭉정이가 물러난다');
+  let wav = false, ran = false, far = 0;
+  stepH(6, () => { if (cw.state === 'waver') wav = true; if (cw.state === 'regroup' || cw.state === 'flee') ran = true; far = Math.max(far, cw.pos.distanceTo(p.pos)); });
+  ok(wav && !ran && cw.fled && cw.alive, '체력이 바닥난 쭉정이가 한 번 주춤한다(달아나지 않는다)');
   stepH(5);
-  ok(cw.state !== 'regroup' && cw.aggro && (cw.role === 'skirmish' || cw.role === 'front'), '물러났다가 돌아온다: ' + cw.state + '/' + cw.role);
+  ok(cw.state !== 'waver' && cw.aggro && (cw.role === 'skirmish' || cw.role === 'front') && far < 9, '주춤했다가 견제 역할로 돌아온다: ' + cw.state + '/' + cw.role + ' 최대 ' + far.toFixed(1) + ' m');
   E.despawnAll();
 }
 
@@ -621,14 +694,14 @@ section('습관 대응(FSM)');
   ok(E.habit.style === 'dodge' || d.log.some((l) => l.variant), '구르기 습관 인식');
   const dv = d.log.filter((l) => l.variant === 'delay');
   ok(dv.length > 0, '늦춘 휘두름 사용: ' + dv.length + '회');
-  ok(dv.every((l) => l.flash && !l.red && !l.unp && Math.abs(l.dur + l.cd - l.flashAt - 0.32) < 1e-6), '늦춘 휘두름: 흰 섬광, 접촉 0.32초 전');
+  ok(dv.every((l) => l.flash && !l.red && !l.unp && Math.abs(l.dur + l.cd - l.flashAt - FLASH_LEAD) < 1e-6), '늦춘 휘두름: 흰 섬광, 접촉 0.40초 전');
   ok(!d.log.some((l) => l.variant === 'feint' || l.variant === 'red'), '구르기 습관에는 속임·불가 변형을 쓰지 않는다');
   ok(d.e.trick !== 'bait' && d.e2.trick !== 'bait', '적마다 한 계열');
-  const c = run('dodge', 'chaff', 0.3, 14);
-  const av = c.log.filter((l) => l.variant === 'again');
-  ok(av.length > 0 && av.every((l) => l.flash && l.dur >= 0.45), '쭉정이: 한 번 더 휘두르기(예고 포함) ' + av.length + '회');
+  const c = run('dodge', 'chaff', 0.3, 40);
+  const av = c.log.filter((l) => l.variant === 'again' || l.variant === 'delay');
+  ok(av.length > 0 && av.every((l) => l.flash && l.dur >= 0.45), '쭉정이: 늦춘 휘두름·한 번 더(예고 포함) ' + av.length + '회');
   // 튕겨내기 습관 → 속임 동작(섬광 없음, 판정 없음, 뒤이어 정식 예고)
-  const f = run('parry', 'shell', 0.2, 16);
+  const f = run('parry', 'shell', 0.6, 36);
   const fv = f.log.filter((l) => l.variant === 'feint');
   ok(fv.length > 0, '속임 동작 사용: ' + fv.length + '회');
   ok(fv.every((l) => !l.flash && !l.red), '속임 동작에는 섬광·붉은 결이 없다');
@@ -643,7 +716,7 @@ section('습관 대응(FSM)');
   let unpHit = null;
   const hp0 = game.sys.combat.hitPlayer;
   game.sys.combat.hitPlayer = (e, atk) => { if (atk.unparryable) unpHit = atk; return hp0(e, atk); };
-  const r = run('parry', 'shell', 0.01, 14);
+  const r = run('parry', 'shell', 0.01, 24);
   game.sys.combat.hitPlayer = hp0;
   const rv = r.log.filter((l) => l.variant === 'red');
   ok(rv.length > 0, '튕겨내기 불가 변형 사용: ' + rv.length + '회');
@@ -766,6 +839,210 @@ section('정예 접사(FSM)');
   if (typeof offD === 'function') offD();
 }
 
+section('수정 확인: 분열·보호막·풀·호출·불러오기·회차(FSM)');
+{
+  const stub = game.sys.director;
+  E.despawnAll(); E._endFight(); p.pos.set(0, 0, 0); p.yaw = 0; p.hp = p.hpMax; p.lockTarget = null;
+  // [2] 무리 우두머리 정예가 갈라질 때: 분열체는 달아나지도 주춤하지도 않는다
+  const lead = E.spawn('wolf', 0, 3, { aggro: true, leader: true, affixes: ['split'], packId: 'pk' });
+  const w2 = E.spawn('wolf', 2, 3, { aggro: true, packId: 'pk' });
+  stepH(0.2);
+  const deadEv = [];
+  const offDead = events.on('enemy:dead', (d) => deadEv.push(d));
+  E.applyHit(lead, { dmg: 99999, kind: 'heavy' });
+  let kids = E.list.filter((e) => e.alive && e.split);
+  ok(kids.length === 2 && kids.every((k) => k.aggro && k.state !== 'flee' && k.state !== 'waver'), '분열체는 나오자마자 달아나지 않는다: ' + kids.map((k) => k.state + '/' + k.aggro).join(' '));
+  ok((w2.state === 'waver' || (w2.state === 'attack' && w2.atkPhase === 'active')) && w2.aggro, '우두머리를 잃은 늑대는 주춤한다(달아나지 않는다): ' + w2.state);
+  ok(deadEv.length === 1 && deadEv[0].split === false && deadEv[0].summoned === false, 'enemy:dead {split:false, summoned:false} (정예 본체)');
+  E.applyHit(kids[0], { dmg: 99999, kind: 'light' });
+  ok(deadEv.length === 2 && deadEv[1].split === true && deadEv[1].essence === 0 && deadEv[1].summoned === false, 'enemy:dead {split:true} (분열체)');
+  const sm = E.spawn('chaff', 4, 4, { aggro: true, noBurrow: true, essence: 0 }), sm2 = E.spawn('chaff', 5, 4, { aggro: true, noBurrow: true, summoned: true });
+  E.applyHit(sm, { dmg: 99999, kind: 'light' }); E.applyHit(sm2, { dmg: 99999, kind: 'light' });
+  ok(deadEv[2].summoned === true && deadEv[3].summoned === true && deadEv[2].split === false, 'enemy:dead {summoned:true} (진액 없는 스폰·소환)');
+  if (typeof offDead === 'function') offDead();
+  E.despawnAll();
+  // [2] 풀이 꽉 찼을 때: 쓰러지는 정예 자신을 분열체로 재활용하지 않는다
+  const packC = [];
+  for (let i = 0; i < 15; i++) packC.push(E.spawn('chaff', Math.sin(i * 0.42) * (8 + i % 3), Math.cos(i * 0.42) * (8 + i % 3), { aggro: true, affixes: false, passive: true, noBurrow: true }));
+  const sp2 = E.spawn('chaff', 0, 3, { aggro: true, passive: true, noBurrow: true, affixes: ['split'] });
+  ok(packC.every(Boolean) && !!sp2 && E.list.filter((e) => e.kind === 'chaff').length === E.rigs.chaff.pool, '쭉정이 풀 16체 가득');
+  const id0 = sp2.id;
+  E.applyHit(sp2, { dmg: 99999, kind: 'light' });
+  ok(sp2.id === id0 && !sp2.alive && sp2.inUse && sp2.state === 'dying' && !sp2.split, '풀이 꽉 차도 쓰러지는 정예는 그대로 쓰러진다(자기 자신으로 갈라지지 않는다)');
+  ok(E.list.length === new Set(E.list).size && E.list.filter((e) => e.alive && e.split).length === 0, '자리가 없으면 분열체는 나오지 않는다(중복 없음)');
+  E.despawnAll();
+  // [3] 보호막: 반격(hit.counter)에 깨진다
+  const sh1 = E.spawn('chaff', 0, 2, { aggro: true, noBurrow: true, affixes: ['shield'] });
+  const hp0 = sh1.hp;
+  E.applyHit(sh1, { dmg: 20, poiseDmg: 10, kind: 'run', back: false });
+  ok(sh1.shieldUp && Math.abs(hp0 - sh1.hp - 3) < 1e-6, '보호막: 달리기 공격으로는 깨지지 않는다');
+  E.applyHit(sh1, { dmg: 20, poiseDmg: 10, kind: 'light', counter: true, back: false });
+  ok(!sh1.shieldUp && Math.abs(hp0 - 3 - 20 - sh1.hp) < 1e-6, '보호막: 반격(counter:true 약공격)에 깨지고 그 타격은 온전히 들어간다');
+  E.despawnAll();
+  // [4] 풀이 꽉 찼을 때의 교전 스폰: 보이는 지점 개체는 밀어내지 않는다. 밀려난 개체는 죽은 것으로 저장되지 않는다.
+  const site = { id: 'test.evict', zone: 't', region: 0, x: 0, z: 0, elite: false, table: [['shell', 1, 1]], dead: false, alive: 6, members: [], realized: true, gen: 0, killNight: -99, kind: 'shell', n: 6, evicted: 0 };
+  E.sites.push(site); E.siteById.set(site.id, site);
+  const mem = [];
+  for (let i = 0; i < 6; i++) { const e = E.spawn('shell', -5 + i * 2, i < 3 ? 50 : -50, { site, silent: true, affixes: false }); site.members.push(e); mem.push(e); }
+  E.update(1 / 60, game);
+  ok(mem.every((e) => e.alive && !e.aggro) && mem.slice(0, 3).every((e) => !E._unseen(e)) && mem.slice(3).every((e) => E._unseen(e)), '앞쪽 50 m의 셋은 보이고, 등 뒤 50 m의 셋은 보이지 않는다');
+  const ev1 = E.spawn('shell', 0, 5, { aggro: true, affixes: false });
+  ok(!!ev1 && mem.slice(0, 3).every((e) => e.inUse && e.alive) && mem.slice(3).filter((e) => e.site !== site).length === 1 && site.members.length === 5 && site.evicted === 1, '풀이 꽉 차면 보이지 않는 개체 하나만 밀려난다');
+  const sv1 = {}; E.onSave(sv1);
+  ok(!sv1.enemies.partial[site.id] && !sv1.enemies.dead.includes(site.id), '밀려난 개체는 죽은 것으로 저장되지 않는다: ' + JSON.stringify(sv1.enemies.partial[site.id] || null));
+  for (const e of mem.slice(3)) if (e.inUse && e.site === site) E._free(e); // 등 뒤 개체가 모두 사라진 상황(남은 것은 전부 화면 안)
+  const b1 = E.spawn('shell', 3, 5, { aggro: true, affixes: false }), b2 = E.spawn('shell', -3, 5, { aggro: true, affixes: false });
+  const ev2 = E.spawn('shell', 0, 7, { aggro: true, affixes: false });
+  ok(!!b1 && !!b2 && ev2 === null && mem.slice(0, 3).every((e) => e.inUse && e.alive && e.site === site), '보이는 개체뿐이면 밀어내지 않고 스폰을 포기한다');
+  E._unrealize(site, false);
+  ok(site.alive === 4 && site.evicted === 0 && !site.realized, '해제할 때 밀려난 수를 살아 있는 수에 더한다(다시 실체화된다): ' + site.alive);
+  E.sites.pop(); E.siteById.delete(site.id);
+  E.despawnAll();
+  // [7] 호출 담당: 울기 직전에 연출가가 거절하면 울지 않는다. 주춤하면 담당에서 내려온다.
+  E._endFight(); p.pos.set(0, 0, 0); p.hp = p.hpMax;
+  let calls = 0, called = 0;
+  const oc1 = events.on('enemy:call', () => calls++), oc2 = events.on('enemy:called', () => called++);
+  stub.allowCall = () => true; stub.difficulty = 1;
+  let grp = [];
+  for (let i = 0; i < 4; i++) grp.push(E.spawn('chaff', -3 + i * 2, 6, { aggro: true, noBurrow: true }));
+  stepH(3);
+  let caller = grp.find((e) => e.caller);
+  ok(!!caller && E._caller === caller, '호출 담당 지정');
+  stub.allowCall = () => false; // 그 사이 이완·몰림·예산 소진
+  stepH(12);
+  ok(calls === 0 && called === 0 && !E._called && E._caller === null && !grp.some((e) => e.caller || e.state === 'call'), '연출가가 거절하면 울지 않고(헛울음 없음) 담당에서 내린다');
+  stub.allowCall = () => true;
+  stepH(1.2);
+  caller = grp.find((e) => e.caller);
+  ok(!!caller && E._caller === caller, '다시 허락되면 새 담당을 정한다');
+  E._morale(grp.find((e) => e !== caller), 'leader'); // 강제로 주춤시킨다
+  E.rng = () => 0; E._moraleAt = -99;
+  const src = grp.find((e) => e !== caller);
+  E._morale(src, 'leader');
+  E.rng = Math.random;
+  ok(caller.state !== 'waver' || (E._caller === null && !caller.caller), '주춤한 호출 담당은 담당에서 내려온다: ' + caller.state);
+  { const c2 = grp.find((e) => e.alive && e !== src); E._caller = c2; c2.caller = true; E._waver(c2, 2); E._dropCaller(c2); ok(E._caller === null, '_dropCaller'); }
+  if (typeof oc1 === 'function') oc1(); if (typeof oc2 === 'function') oc2();
+  stub.allowCall = () => false; stub.difficulty = 0.5;
+  // [8] 불러오기·새 게임: 교전 기억이 남지 않는다
+  E.despawnAll(); E._endFight();
+  grp = [];
+  for (let i = 0; i < 3; i++) grp.push(E.spawn('chaff', -2 + i * 2, 5, { aggro: true, noBurrow: true }));
+  stepH(1);
+  E.habit.dodge = 6; E.habit.style = 'dodge'; E._called = true; E._caller = grp[0]; grp[0].caller = true; E._punishCd = 3.3; E._trickCd = 1.7; E._gapT = 2; E._trickT = 15; E._trickStyle = 'dodge';
+  E._mark('ambush', { pos: { x: 1, y: 0, z: 1 }, n: 2, kind: 'chaff' });
+  E.onLoad({ enemies: { dead: [], partial: {}, elite: {}, seen: {}, gen: 0 } });
+  ok(E.habit.dodge === 0 && E.habit.style === null && !E._called && E._caller === null && E._punishCd === 0 && E._trickCd === 0 && E._gapT === 0 && E._trickT === 0 && E.tokens.count === 0 && E._fightT === 0 && E.activeMark() === null, 'onLoad: 습관·호출·응징 간격·공격권·틈·표식 초기화');
+  E.habit.parry = 4; E._called = true; E._punishCd = 2; E.trickSeen.delay = 3;
+  E.onNewGame({});
+  ok(E.habit.parry === 0 && !E._called && E._punishCd === 0 && Object.keys(E.trickSeen).length === 0, 'onNewGame: 초기화');
+  // [9] 다음 회차: 스폰 때 체력·피해·붕괴 ×1.4^회차
+  ok(cycleMul(0) === 1 && Math.abs(cycleMul(1) - 1.4) < 1e-9 && Math.abs(cycleMul(2) - 1.96) < 1e-9 && CYCLE_MUL === 1.4 && cycleMul(undefined) === 1, 'cycleMul');
+  const s0 = scaleStats(ENEMIES.shell, 2, 3, 1.3), s1 = scaleStats(ENEMIES.shell, 2, 3, 1.3, 1.4);
+  ok(s1.hpMax === Math.round(110 * 1.6 * 1.3 * 1.06 * 1.4) && Math.abs(s1.dmgMul - s0.dmgMul * 1.4) < 1e-9 && s1.poiseMax === Math.round(60 * (1 + (1.6 * 1.3 - 1) * 0.5) * 1.4) && s1.essence === s0.essence, 'scaleStats 회차 배율: 체력·피해·붕괴만(진액은 그대로)');
+  const n0 = E.spawn('shell', 0, 6, { affixes: false });
+  game.state.loot = { cycle: 1 };
+  const n1 = E.spawn('shell', 2, 6, { affixes: false }), n1e = E.spawn('chaff', 4, 6, { noBurrow: true, affixes: ['swift'] }), tut = E.spawn('chaff', 6, 6, { noBurrow: true, tutorial: true });
+  game.state.loot.cycle = 2;
+  const n2 = E.spawn('shell', -2, 6, { affixes: false });
+  ok(n1.hpMax === Math.round(n0.hpMax * 1.4) && Math.abs(n1.dmgMul - n0.dmgMul * 1.4) < 1e-9 && n1.poiseMax === Math.round(n0.poiseMax * 1.4), `2회차 껍데기 병사: 체력 ${n0.hpMax} → ${n1.hpMax}, 피해 ×${n1.dmgMul.toFixed(2)}, 붕괴 ${n0.poiseMax} → ${n1.poiseMax}`);
+  ok(n2.hpMax === Math.round(n0.hpMax * 1.96) && Math.abs(n2.dmgMul - 1.96) < 1e-9, '3회차: ×1.96');
+  ok(n1e.hpMax === Math.round(40 * 1.3 * 1.4) && Math.abs(tut.dmgMul - 0.8) < 1e-9, '정예에도 곱해지고, 튜토리얼 적에는 곱하지 않는다');
+  // 출혈·계약·아이템처럼 combat:modify를 거치지 않는 피해에도 체력이 그대로 버틴다
+  n1.hp = n1.hpMax; E.applyHit(n1, { dmg: n0.hpMax, dot: true, source: 'contract' });
+  ok(n1.alive && Math.abs(n1.hp - (n1.hpMax - n0.hpMax)) < 1e-6, '1회차라면 죽었을 지속 피해를 2회차 적은 버틴다');
+  delete game.state.loot;
+  E.despawnAll();
+  // [16] 호출·매복·증원 표식
+  E._resetFight();
+  events.emit('director:ambush', { pos: { x: 3, y: 0, z: 9 }, n: 3, kind: 'chaff' });
+  let mk1 = E.activeMark();
+  ok(mk1 && mk1.type === 'ambush' && mk1.n === 3 && mk1.kind === 'chaff' && mk1.x === 3 && mk1.t > 3, '매복 표식: ' + JSON.stringify(mk1 && { type: mk1.type, n: mk1.n, kind: mk1.kind }));
+  const sf = [];
+  const offS = events.on('enemy:sfx', (d) => sf.push(d.name));
+  events.emit('director:reinforce', { pos: { x: -3, y: 0, z: 9 }, n: 1, kind: 'shell', why: 'reinforce' });
+  events.emit('director:reinforce', { pos: { x: -3, y: 0, z: 12 }, n: 1, kind: 'shell', why: 'peak', elite: true });
+  events.emit('enemy:call', { enemy: { kind: 'chaff' }, pos: { x: 0, y: 0, z: 8 }, duration: 1.8, n: 2, kind: 'chaff' });
+  ok(sf.join() === 'thud,roar' && E.marks.filter((m) => m.t > 0).length === 3, '증원·절정 증원·호출: 서로 다른 소리와 표식 (' + sf.join() + ')');
+  if (typeof offS === 'function') offS();
+  stepH(4.2);
+  ok(E.activeMark() === null, '표식은 3.5초 안에 사라진다');
+  E.despawnAll();
+}
+
+section('접사: 결속 · 철갑(FSM)');
+{
+  E._resetFight(); p.pos.set(0, 0, 0); p.yaw = 0; p.hp = p.hpMax;
+  // 철갑: 정면 −70%, 등 뒤·튕겨낸 직후에는 그대로
+  const pl = E.spawn('deer', 0, 3, { aggro: true, passive: true, affixes: ['plate'] });
+  pl.yaw = Math.PI; // 낙과(원점)를 바라본다
+  let h = pl.hp;
+  let r = E.applyHit(pl, { dmg: 20, poiseDmg: 0, kind: 'light', attacker: p });
+  ok(r.plated && Math.abs(h - pl.hp - 6) < 1e-6, '철갑: 정면 피해 30%(−70%)');
+  h = pl.hp; pl.yaw = 0; // 등을 보인다
+  r = E.applyHit(pl, { dmg: 20, poiseDmg: 0, kind: 'light', attacker: p });
+  ok(!r.plated && Math.abs(h - pl.hp - 20) < 1e-6, '철갑: 등 뒤에서는 온전히 들어간다');
+  pl.yaw = Math.PI; h = pl.hp;
+  E.onParried(pl);
+  r = E.applyHit(pl, { dmg: 20, poiseDmg: 0, kind: 'light', attacker: p });
+  ok(!r.plated && Math.abs(h - pl.hp - 20) < 1e-6 && pl.openT > 0, '철갑: 튕겨낸 직후에는 정면도 열린다');
+  pl.openT = 0; pl.stunT = 0; h = pl.hp;
+  r = E.applyHit(pl, { dmg: 20, poiseDmg: 0, kind: 'heavy', attacker: p });
+  ok(r.plated && Math.abs(h - pl.hp - 6) < 1e-6, '철갑: 틈이 닫히면 강공격도 정면에서는 줄어든다');
+  ok(pl.displayName.includes('철갑'), '이름표: ' + pl.displayName);
+  E.despawnAll();
+  // 결속: 곁의 적 하나와 이어지고, 6 m 안에서는 둘 다 피해 절반·공격 간격 단축. 떼어 놓거나 하나를 쓰러뜨리면 풀린다.
+  let bonds = 0; const ob = events.on('enemy:bond', () => bonds++);
+  const bd = E.spawn('chaff', 0, 4, { aggro: true, noBurrow: true, affixes: ['bond'], packId: 'b' });
+  const m1 = E.spawn('chaff', 2, 4, { aggro: true, noBurrow: true, packId: 'b' });
+  const m2 = E.spawn('chaff', 9, 4, { aggro: true, noBurrow: true, packId: 'x' });
+  const hold = (list) => () => { for (const [e, x, z] of list) { e.pos.x = x; e.pos.z = z; e.vel.set(0, 0, 0); } };
+  stepH(0.8, hold([[bd, 0, 4], [m1, 2, 4], [m2, 9, 4]]));
+  ok(bonds === 1 && bd.bondMate === m1 && m1.bondOf === bd && bd.bondT > 0 && m1.bondT > 0 && !(m2.bondT > 0), '결속: 가장 가까운 같은 무리와 짝을 맺는다');
+  h = m1.hp; r = E.applyHit(m1, { dmg: 10, poiseDmg: 0, kind: 'light', attacker: p });
+  ok(r.bonded && Math.abs(h - m1.hp - 5) < 1e-6, '결속: 붙어 있으면 짝도 피해 절반');
+  h = bd.hp; r = E.applyHit(bd, { dmg: 10, poiseDmg: 0, kind: 'light', attacker: p });
+  ok(r.bonded && Math.abs(h - bd.hp - 5) < 1e-6, '결속: 정예 본체도 피해 절반');
+  stepH(1.6, hold([[bd, 0, 4], [m1, 8, 4], [m2, 12, 9]]));
+  ok(!(bd.bondT > 0) && !(m1.bondT > 0) && bd.bondMate === m1, '결속: 6 m 넘게 떼어 놓으면 효과가 꺼진다(짝은 그대로)');
+  h = bd.hp; r = E.applyHit(bd, { dmg: 10, poiseDmg: 0, kind: 'light', attacker: p });
+  ok(!r.bonded && Math.abs(h - bd.hp - 10) < 1e-6, '결속: 떨어져 있으면 온전히 들어간다');
+  stepH(0.8, hold([[bd, 0, 4], [m1, 2, 4], [m2, 12, 9]]));
+  ok(bd.bondT > 0, '결속: 다시 붙으면 켜진다');
+  E.applyHit(m1, { dmg: 99999, kind: 'light', attacker: p });
+  stepH(1.5, hold([[bd, 0, 4], [m2, 2, 4]]));
+  ok(bd.bondMate === null && bd.bondDone && !(bd.bondT > 0) && m2.bondOf === null && bonds === 1, '결속: 짝을 먼저 쓰러뜨리면 끊기고, 다른 짝을 찾지 않는다');
+  if (typeof ob === 'function') ob();
+  E.despawnAll();
+}
+
+section('습관 대응 빈도 · 안내');
+{
+  const stub = game.sys.director;
+  E._resetFight(); E.trickSeen = {}; p.pos.set(0, 0, 0); p.yaw = 0; p.hp = p.hpMax; p.iframe = 0;
+  stub.difficulty = 0.5; stub._tok = 2;
+  const a = E.spawn('shell', 0, 4, { aggro: true, tagName: '이수진' }), b = E.spawn('shell', 2, 5, { aggro: true, tagName: '김도현' }), c3 = E.spawn('chaff', -2, 5, { aggro: true, noBurrow: true });
+  stepH(0.6);
+  const tricks = [], toasts = [];
+  const o1 = events.on('enemy:trick', (d) => tricks.push({ t: E.time, trick: d.trick, cue: d.cue, hint: d.hint }));
+  game.ui = { toast: (t) => toasts.push(t) };
+  let k = 0; const t0 = E.time;
+  stepH(120, () => { if (k++ % 30 === 0) E.habit.dodge = 6; for (const e of [a, b, c3]) { e.hp = e.hpMax; e.trick = null; } });
+  game.ui = null;
+  if (typeof o1 === 'function') o1();
+  const every = (TACTICS.trickEvery[0] + TACTICS.trickEvery[1]) / 2;
+  const gaps = tricks.slice(1).map((x, i) => x.t - tricks[i].t);
+  ok(tricks.length >= 4 && tricks.length <= 6, `구르기만 쓰는 2분 동안 변형 ${tricks.length}회(20~30초에 하나)`);
+  ok(gaps.every((g) => g >= every - 0.6 && g <= every + 9), '변형 간격: ' + gaps.map((g) => g.toFixed(0)).join(', ') + '초');
+  ok(tricks[0].t - t0 < every * 0.5 + 6, '습관을 알아챈 뒤 첫 변형은 일찍 나온다: ' + (tricks[0].t - t0).toFixed(1) + '초');
+  const nd = tricks.filter((x) => x.trick === 'delay');
+  ok(nd.slice(0, 3).every((x) => x.cue) && nd.slice(3).every((x) => !x.cue) && toasts.length === tricks.filter((x) => x.cue).length && toasts.every((t) => typeof t === 'string' && t.length > 8 && !t.includes('!')), '처음 세 번은 표식과 한 줄 안내가 붙는다: ' + toasts.length + '회');
+  const sv = {}; E.onSave(sv);
+  ok(sv.enemies.tricks && sv.enemies.tricks.delay >= 1, '안내 횟수는 저장된다');
+  stub.difficulty = 0.5;
+  E.despawnAll(); E._resetFight();
+}
+
 section('연출가 시스템(증원·매복 규칙)');
 {
   const g2 = { ...game, events: new EventBus(), sys: { enemies: E }, state: { ...game.state, chapter: 5, items: { flask: 3, flaskMax: 3 } }, mode: 'play', physics: { interior: false }, flag: () => false };
@@ -829,8 +1106,76 @@ section('연출가 시스템(증원·매복 규칙)');
   const dbg = D.debug();
   ok(dbg.phase === 'peak' && dbg.struggling === true, 'director.debug()');
   const sv = {}; D.onSave(sv); ok(typeof sv.director.deathHeat === 'number', '저장 형식');
-  p.hp = p.hpMax; E.despawnAll(); E.aggroCount = 0; E.threat = 0; p.pos.set(0, 0, 0);
+  p.hp = p.hpMax; E.despawnAll(); E.aggroCount = 0; E.threat = 0;
+  // [5] 속임 동작은 압박으로 세지 않는다
+  D.core.reset(); g2.state.items.flask = 3;
+  g2.events.emit('enemy:windup', { enemy: {}, feint: true });
+  ok(D.core.pressHeat === 0, '속임 동작(feint) 예비동작은 긴장도에 더하지 않는다');
+  g2.events.emit('enemy:windup', { enemy: {}, feint: false });
+  ok(D.core.pressHeat > 0, '진짜 예비동작은 더한다');
+  // 막고 받은 피해는 실력 추정을 깎지 않는다
+  { const s0 = D.core.skill; g2.events.emit('player:hurt', { dmg: 5, blocked: true }); ok(D.core.skill === s0 && D.core.hurt > 0, '막고 받은 피해: 누적 피해만 오른다'); g2.events.emit('player:hurt', { dmg: 5 }); ok(D.core.skill < s0, '맞으면 실력 추정이 내려간다'); }
+  // 절정의 내용: 정예 하나 / 역할이 섞인 무리
+  p.pos.set(-440, 0, 530);
+  const sendPeak = (rv, chapter) => {
+    E.despawnAll(); rein.length = 0; D.core.reset(); g2.state.chapter = chapter;
+    E.aggroCount = 2; E.threat = 2; D.update(0.016, g2);
+    D.core.skill = 0.95; D.core.strong = true; D.core._setPhase('peak');
+    const r0 = D.rng; let k2 = 0; D.rng = () => (k2++ === 0 ? rv : r0());
+    D.update(0.016, g2); D.rng = r0;
+    return E.list.filter((e) => e.source === 'director');
+  };
+  const pe = sendPeak(0, 5);
+  ok(pe.length === 1 && pe[0].isElite && pe[0].affixes.length === 1 && !pe[0].affixes.includes('bond') && pe[0].state === 'emerge', '절정 증원(정예): ' + (pe[0] ? pe[0].displayName : '-'));
+  ok(rein.length === 1 && rein[0].why === 'peak' && rein[0].elite === true && rein[0].n === 1 && rein[0].kind === pe[0].kind && Number.isFinite(rein[0].pos.x), 'director:reinforce {pos, n, kind, why:peak, elite}');
+  ok(D.core.stats.peakWaves === 1 && !D.core.peakWave, '절정 증원은 절정마다 한 번');
+  D.update(0.016, g2);
+  ok(E.list.filter((e) => e.source === 'director').length === 1, '같은 절정에 다시 보내지 않는다');
+  const pm = sendPeak(0.99, 5);
+  ok(pm.length >= 2 && pm.filter((e) => e.skirmish).length === 1 && pm.every((e) => !e.isElite) && rein[0].elite === false && rein[0].n === pm.length, '절정 증원(섞인 무리): ' + pm.map((e) => e.kind + (e.skirmish ? '(견제)' : '')).join(' + '));
+  ok(new Set(pm.map((e) => e.kind)).size >= 2, '섞인 무리는 서로 다른 종류가 섞인다');
+  const p2c = sendPeak(0, 2);
+  ok(p2c.length >= 2 && p2c.every((e) => !e.isElite), '2화의 절정에는 정예가 오지 않는다');
+  g2.state.chapter = 5;
+  // [6] 닿지 못하는 증원은 거두고 예산을 돌려준다
+  E.despawnAll(); D.core.reset(); E.aggroCount = 1; E.threat = 1; D.update(0.016, g2);
+  D.core.cycleBudget = 2; D.core.fightT = 30; D.core.skill = 0.9; D.core.strong = true; D.core.diff = 0.6; D.core.reinforceCd = 0;
+  let refunds = 0; g2.events.on('director:refund', () => refunds++);
+  const madeR = D._send('reinforce', 1, null);
+  const re = E.list.find((e) => e.source === 'director');
+  ok(madeR === 1 && !!re && D.core.cycleBudget === 1 && D.core.stats.reinforce === 1, '증원 1체');
+  const rx = re.pos.x, rz = re.pos.z;
+  for (let i = 0; i < 60 * 11 && re.alive; i++) { re.pos.x = rx; re.pos.z = rz; re.vel.set(0, 0, 0); p.hp = p.hpMax; E.update(1 / 60, game); E.aggroCount = 1; D._watch(1 / 60, p, E); } // 바위에 박힌 것처럼 제자리
+  ok(!re.alive && refunds === 1 && D.core.cycleBudget === 2 && D.core.stats.refunded === 1 && D.core.stats.spawned === 0, '8초 안에 닿지 못한 증원은 재로 거두고 예산을 돌려준다');
+  let deadByRefund = deaths;
+  step(2);
+  ok(deaths === deadByRefund && !E.list.includes(re), '거둔 증원은 처치로 세지 않는다(진액·enemy:dead 없음)');
+  // 닿은 증원은 그대로 둔다
+  E.despawnAll(); D.core.cycleBudget = 2; D.core.reinforceCd = 0; E.aggroCount = 1;
+  D._send('reinforce', 1, null);
+  const re2 = E.list.find((e) => e.source === 'director');
+  for (let i = 0; i < 60 * 12; i++) { p.hp = p.hpMax; E.update(1 / 60, game); D._watch(1 / 60, p, E); }
+  ok(re2 && re2.alive && refunds === 1 && re2.pos.distanceTo(p.pos) < 8, '걸어와 닿은 증원은 그대로 싸운다');
+  E.despawnAll(); E.aggroCount = 0; E.threat = 0; p.pos.set(0, 0, 0); p.hp = p.hpMax;
   game.sys.director = undefined;
+}
+
+section('기시감 · 속임 동작');
+{
+  const dg = { scene: new THREE.Scene(), events: new EventBus(), state: { ledger: { deja: { shell: { slash1: 2 } } } }, sys: {}, physics: null, mode: 'play', player: p };
+  const DJ = Object.create(dejaSystem);
+  DJ.init(dg);
+  const en = { kind: 'shell', pos: new THREE.Vector3(0, 0, 4), yaw: 0, radius: 0.5, height: 1.9, alive: true };
+  const base = ENEMIES.shell.attackById.slash1;
+  let ghosts = 0; dg.events.on('deja:ghost', () => ghosts++);
+  dg.events.emit('enemy:windup', { enemy: en, attackId: 'slash1', duration: 0.3, attack: attackVariant(base, 'feint'), contactDelay: 0, variant: 'feint', feint: true });
+  ok(ghosts === 0 && !DJ.slots.some((x) => x.on), '속임 동작에는 기시감 유령이 나오지 않는다');
+  dg.events.emit('enemy:windup', { enemy: en, attackId: 'slash1', duration: 0.55, attack: base, contactDelay: 0, feint: false });
+  ok(ghosts === 1 && DJ.slots.filter((x) => x.on).length === 1, '진짜 공격에는 나온다');
+  const tl = DJ.slots.find((x) => x.on).tl;
+  ok(Math.abs(tl.strike - Math.max(0.06, 0.55 - (0.3 + 0.08))) < 1e-9, '유령의 일격은 섬광(0.40초)보다 앞선다: 접촉 ' + (0.55 - tl.strike).toFixed(2) + '초 전');
+  dg.events.emit('enemy:feint', { enemy: en, attackId: 'slash1' });
+  ok(!DJ.slots.some((x) => x.on), 'enemy:feint가 오면 유령을 거둔다');
 }
 
 // ------------------------------------------------------------ spawn sites (실제 지형)
@@ -877,6 +1222,117 @@ E.respawnAll();
 ok(E.sites.every((s) => s.elite || !s.dead), 'respawnAll');
 const saved = {}; E.onSave(saved);
 ok(saved.enemies && Array.isArray(saved.enemies.dead), '저장 형식');
+
+// [1] 쓰러뜨린 정예는 저장 → 불러오기 뒤에도 돌아오지 않는다. 저장 칸 사이에 정예 굴림이 새지 않는다.
+section('정예 저장');
+{
+  game.sky.hours = 12; game.sky.day = 2; game.state.chapter = 6;
+  game.sys.director = { eliteBonus: () => 10, tokens: () => 2, aggression: () => 1 };
+  E.onNewGame({});
+  let found = null;
+  for (const s of E.sites) {
+    if (s.elite) continue;
+    p.teleport(s.x + 40, undefined, s.z); E._siteT = 0; step(0.6);
+    if (s.realized && s.members.length >= 3 && s.members.some((m) => m.affixes.length)) { found = s; break; }
+  }
+  ok(!!found, '정예가 낀 지점: ' + (found ? found.id + ' ' + found.kind : '-'));
+  if (found) {
+    const s = found, el2 = s.members.find((m) => m.affixes.length), n0 = s.members.length;
+    E.applyHit(el2, { dmg: 1e6, kind: 'heavy' });
+    ok(s.eliteDead === true, '정예 처치 기록');
+    const saved2 = {}; E.onSave(saved2);
+    ok(saved2.enemies.partial[s.id] && saved2.enemies.partial[s.id].eliteDead === true && saved2.enemies.partial[s.id].alive === n0 - 1, '저장: partial.eliteDead ' + JSON.stringify(saved2.enemies.partial[s.id]));
+    const json = JSON.parse(JSON.stringify(saved2));
+    // 새 페이지에서 불러오기(지점 객체부터 새로 만든다)
+    E.despawnAll(); E.sites = []; E.ready = false; E._ensureSites(); E.onLoad(json);
+    const sB = E.siteById.get(s.id);
+    p.teleport(sB.x + 40, undefined, sB.z); E._siteT = 0; step(0.7);
+    ok(sB.realized && sB.members.length === n0 - 1 && sB.members.every((m) => !m.affixes.length && !m.isElite), '불러온 뒤: ' + sB.members.length + '체, 정예 ' + sB.members.filter((m) => m.affixes.length).length);
+    // 같은 페이지에서 다른 칸을 불러오면 앞 칸의 굴림·처치 기록이 남지 않는다
+    E.onLoad({ enemies: { dead: [], partial: {}, elite: {}, seen: {}, gen: 0 } });
+    ok(E.sites.every((x) => x.eliteGen === undefined && !x.eliteAfx && !x.eliteDead && !x.evicted), '다른 칸을 불러오면 정예 굴림을 모두 지운다');
+    const sC = E.siteById.get(s.id);
+    p.teleport(sC.x + 40, undefined, sC.z); E._siteT = 0; step(0.7);
+    ok(sC.members.length === n0 && sC.members.filter((m) => m.affixes.length).length === 1, '처치 기록이 없는 칸에서는 정예가 그대로 있다');
+    E.onNewGame({});
+    ok(E.sites.every((x) => x.eliteGen === undefined && !x.eliteAfx && !x.eliteDead), '새 게임도 지운다');
+  }
+  delete game.state.chapter; game.sys.director = undefined;
+  E.despawnAll();
+}
+
+// [6] 연출가 장소 검사(실제 지형 + 콜라이더)
+section('연출가 장소 검사 (지형 bake)');
+{
+  const g3 = { ...game, events: new EventBus(), sys: { enemies: E }, state: { ...game.state, chapter: 5, items: { flask: 3, flaskMax: 3 } }, mode: 'play', physics, flag: () => false };
+  const D = Object.create(DIR);
+  D.init(g3); D.rng = mulberry(9);
+  ok(D.needLand === true, '실제 지형 검사 켜짐');
+  // 표본: 스폰 지점 87곳 둘레의 고리(13~17 m) 점. 통과한 점은 경사·높이 차·물 조건을 모두 지킨다.
+  const rr = mulberry(21);
+  let acc = 0, steep = 0, cliff = 0, wet = 0, total = 0; const why = {};
+  let spotP = null, spotS = null;
+  for (const s of E.sites) {
+    if (!(height(s.x, s.z) > 1.5) || !D._pointOk(s.x, s.z, DIRECTOR.restClear, 12)) continue;
+    const py = height(s.x, s.z);
+    for (let k = 0; k < 36; k++) {
+      const a = rr() * Math.PI * 2, r = 13 + rr() * 4, x = s.x + Math.sin(a) * r, z = s.z + Math.cos(a) * r;
+      total++;
+      const f = D.spotFail(x, z, s.x, py, s.z);
+      if (f) { why[f] = (why[f] || 0) + 1; continue; }
+      acc++;
+      const h = height(x, z);
+      if (normal(x, z, 2).y < 0.7) steep++;
+      if (Math.abs(h - py) > DIRECTOR.maxRise + 1e-6) cliff++;
+      if (!(h > 1.5)) wet++;
+      if (!spotP && normal(s.x, s.z, 2).y > 0.97 && normal(x, z, 2).y > 0.97 && Math.abs(h - py) < 0.6) { spotP = { x: s.x, y: py, z: s.z }; spotS = { x, z, y: h }; }
+    }
+  }
+  console.log('  표본 ' + total + '점: 통과 ' + acc + ', 탈락 ' + JSON.stringify(why));
+  ok(acc > 300 && steep === 0 && cliff === 0 && wet === 0, `통과한 ${acc}점: 경사 0.7 미만 ${steep}, 높이 차 ${DIRECTOR.maxRise} m 초과 ${cliff}, 물 ${wet}`);
+  ok((why.slope || 0) + (why.rise || 0) + (why.path || 0) + (why.los || 0) > 0, '경사·높이 차·길에서 떨어지는 점이 실제로 있다');
+  ok(!!spotP, '평지 표본 한 쌍');
+  if (spotP) {
+    ok(D.spotFail(spotS.x, spotS.z, spotP.x, spotP.y, spotP.z) === null, '평지: 통과');
+    // 바위 안
+    const rock = physics.addCollider({ type: 'cyl', x: spotS.x + 0.5, z: spotS.z, r: 3, y0: spotS.y - 1, y1: spotS.y + 4.6, walkable: false });
+    ok(D.spotFail(spotS.x, spotS.z, spotP.x, spotP.y, spotP.z) === 'collider', '바위 콜라이더 안: 탈락');
+    physics.removeCollider(rock);
+    // 걸어 올라갈 수 있는 낮은 턱(0.4 m)은 통과
+    const step1 = physics.addCollider({ type: 'cyl', x: spotS.x, z: spotS.z, r: 2, y0: spotS.y - 1, y1: spotS.y + 0.4 });
+    ok(D.spotFail(spotS.x, spotS.z, spotP.x, spotP.y, spotP.z) === null, '낮은 턱 위: 통과');
+    physics.removeCollider(step1);
+    // 낙과와의 사이를 두꺼운 바위가 막는다
+    const mx = (spotS.x + spotP.x) / 2, mz = (spotS.z + spotP.z) / 2;
+    const wall = physics.addCollider({ type: 'cyl', x: mx, z: mz, r: 3.2, y0: spotS.y - 2, y1: spotS.y + 5, walkable: false });
+    ok(D.spotFail(spotS.x, spotS.z, spotP.x, spotP.y, spotP.z) === 'path', '사이에 두꺼운 바위: 탈락(길)');
+    physics.removeCollider(wall);
+    // 가는 나무 하나는 돌아갈 수 있다
+    const tree = physics.addCollider({ type: 'cyl', x: mx, z: mz, r: 0.35, y0: spotS.y - 1, y1: spotS.y + 6, walkable: false });
+    ok(D.spotFail(spotS.x, spotS.z, spotP.x, spotP.y, spotP.z) === null, '사이에 가는 나무: 통과');
+    physics.removeCollider(tree);
+    // 높이 차
+    ok(D.spotFail(spotS.x, spotS.z, spotP.x, spotP.y + 7, spotP.z) === 'rise', '낙과보다 7 m 낮은 자리: 탈락');
+    // 실제 _send: 바위가 증원 방향을 막고 있으면 바위 밖에 선다
+    p.teleport(spotP.x, undefined, spotP.z); p.yaw = 0; p.hp = p.hpMax;
+    game.sys.director = { tokens: () => 2, aggression: () => 1, eliteBonus: () => 1 };
+    E.onNewGame({}); E.spawning = false; E.update(1 / 60, game);
+    const rocks = [];
+    for (let i = 0; i < 5; i++) { const a = Math.PI + (i - 2) * 0.45; rocks.push(physics.addCollider({ type: 'cyl', x: spotP.x + Math.sin(a) * 15, z: spotP.z + Math.cos(a) * 15, r: 2.6, y0: spotP.y - 3, y1: spotP.y + 5, walkable: false })); }
+    let placed = 0, inside = 0;
+    for (let round = 0; round < 12; round++) {
+      D.core.reset(); D.core.cycleBudget = 3; E.aggroCount = 0;
+      D._send('reinforce', 2, null);
+      for (const e of E.list) if (e.source === 'director') { placed++; if (rocks.some((c) => physics._contains(c, e.pos.x, e.pos.z, 0.3))) inside++; }
+      E.despawnAll();
+    }
+    for (const c of rocks) physics.removeCollider(c);
+    ok(placed >= 6 && inside === 0, `바위 다섯 개가 등 뒤를 막아도 증원은 바위 밖에 선다: ${placed}체 중 바위 안 ${inside}`);
+    console.log('  자리 찾기 집계 ' + JSON.stringify(D.placeStats));
+    E.spawning = true; game.sys.director = undefined;
+  }
+  E.despawnAll();
+}
 
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

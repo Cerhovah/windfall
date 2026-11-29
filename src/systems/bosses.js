@@ -17,6 +17,7 @@ import { height as terrainHeight } from '../world/heightfield.js';
 import { patchRestore } from '../world/restore.js';
 import { BOSSES, BOSS_ORDER, BOSS_COMMON, phaseForFraction, harvestProgressStep, letterCount, stageText } from '../data/bosses.js';
 import { QUEST_BY_ID } from '../data/quests.js';
+import { cycleMul } from '../data/enemies.js';
 
 const TAU = Math.PI * 2;
 const D2R = Math.PI / 180;
@@ -31,7 +32,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const rand = (a, b) => a + Math.random() * (b - a);
 const ease = (k) => k * k * (3 - 2 * k);
-const FLASH_LEAD = 0.32; // 흰 섬광 → 예상 접촉 (enemies.js와 같은 값)
+const FLASH_LEAD = 0.40; // 흰 섬광 → 예상 접촉 (enemies.js와 같은 값)
 function angDiff(a, b) { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; }
 function yawTo(fx, fz, tx, tz) { return Math.atan2(tx - fx, tz - fz); }
 function turnToward(cur, target, maxStep) { return cur + clamp(angDiff(cur, target), -maxStep, maxStep); }
@@ -608,7 +609,11 @@ class BossBase {
     if (pl && (pl.lockTarget === this || this.parts.includes(pl.lockTarget))) pl.lockTarget = null;
   }
   resetStats() {
-    this.hpMax = this.def.hp; this.hp = this.hpMax;
+    // 다음 회차: 보스도 체력·피해·붕괴 ×1.4^회차. 싸움을 시작할 때(begin → resetStats) 한 번 정한다.
+    // 체력과 붕괴는 수치 자체를 키우므로 출혈·계약·아이템·동료 피해에도 똑같이 버틴다. 피해는 dealPlayer·zoneTick에서 곱한다.
+    const cm = this.cycMul = cycleMul(this.game?.state?.loot?.cycle);
+    this.hpMax = Math.round(this.def.hp * cm); this.hp = this.hpMax;
+    this.poiseMax = Math.round(this.def.poiseMax * cm);
     this.poise = 0; this.broken = false; this.phase = 1;
     this.windupMul = 1; this.dmgMul = 1;
     this._resetTimers();
@@ -2535,11 +2540,11 @@ class RootBoss extends BossBase {
     if (p.state === 'air') p.setState?.('idle');
   }
   onResetStats() {
-    this.hpMax = this.def.phaseHp[0]; this.hp = this.hpMax;
+    this.hpMax = Math.round(this.def.phaseHp[0] * (this.cycMul || 1)); this.hp = this.hpMax;
     this.trunkK = 0; this.tentT = 2; this.letterT = 2.5; this.flipT = 8; this.lineT = 4;
     this.mumyeongMode = null;
     if (this.floorBuilt) this._restoreFloor();
-    for (const c of this.cores) { c.hp = c.hpMax; c.dead = false; c.crystal.visible = true; c.group.visible = false; }
+    for (const c of this.cores) { c.hpMax = Math.round(this.def.cores.hp * (this.cycMul || 1)); c.hp = c.hpMax; c.dead = false; c.crystal.visible = true; c.group.visible = false; }
     for (const t of this.tentacles) { t.state = 'off'; t.mesh.visible = false; }
     this.mumyeong.despawn();
     this.sys.setupShields(0);
@@ -2572,7 +2577,7 @@ class RootBoss extends BossBase {
     const T = this.def.text;
     this.sys.banner(T.phaseName[n - 1], this.def.short);
     if (n === 2) {
-      this.hpMax = this.def.phaseHp[1]; this.hp = this.hpMax;
+      this.hpMax = Math.round(this.def.phaseHp[1] * (this.cycMul || 1)); this.hp = this.hpMax;
       for (const c of this.cores) { c.group.visible = true; c.dead = false; c.hp = c.hpMax; c.crystal.visible = true; this.game.sys.enemies?.register?.(c); }
       const f = this.game.flag('mumyeong.ally');
       this.mumyeongMode = f === true || f === 'ally' ? 'ally' : f === false || f === 'enemy' ? 'enemy' : null;
@@ -2585,7 +2590,7 @@ class RootBoss extends BossBase {
     } else if (n === 3) {
       for (const c of this.cores) { this.game.sys.enemies?.unregister?.(c); c.group.visible = false; }
       if (this.mumyeongMode === 'ally') this.mumyeong.despawn();
-      this.hpMax = this.def.phaseHp[2]; this.hp = this.hpMax;
+      this.hpMax = Math.round(this.def.phaseHp[2] * (this.cycMul || 1)); this.hp = this.hpMax;
       this.radius = 2.6; this.height = 8;
       const mem = this.sys.readMemories();
       this.burned = mem.burned.length; this.kept = mem.kept.length;
@@ -2760,7 +2765,7 @@ class RootBoss extends BossBase {
       const hp = this.cores.reduce((s, c) => s + c.hp, 0);
       const M = this.mumyeong;
       const sub = this.mumyeongMode === 'enemy' ? { name: M.name, hp: M.alive ? M.hp : 0, max: M.hpMax } : null;
-      return { name: this.name, hp, max: this.def.phaseHp[1], extra: { phase: 2, label: this.def.text.phaseName[1], sub } };
+      return { name: this.name, hp, max: Math.round(this.def.phaseHp[1] * (this.cycMul || 1)), extra: { phase: 2, label: this.def.text.phaseName[1], sub } };
     }
     return { name: this.name, hp: this.hp, max: this.hpMax, extra: { phase: this.phase, label: this.def.text.phaseName[this.phase - 1] } };
   }
@@ -3026,7 +3031,7 @@ export const bossesSystem = {
     if (!p || !p.alive || !a) return null;
     if (this.shields.count > 0 && this.active?.bossId === 'root' && this.active.phase === 3 && this.consumeShield()) return { result: 'shield', dmg: 0 };
     const owner = src.isPart ? src.owner : src;
-    const mul = (owner.dmgMul || 1) * (extra.mul || 1);
+    const mul = (owner.dmgMul || 1) * (owner.cycMul || 1) * (extra.mul || 1);
     const atk = {
       id: atkId, dmg: (a.dmg || 0) * mul, poiseDmg: a.poiseDmg ?? 10, unparryable: !!a.unparryable, knockdown: !!a.knockdown,
       kind: a.heavy ? 'bossHeavy' : 'boss', heavy: !!a.heavy, boss: true, proj: !!(extra.proj || extra.projPos),
@@ -3073,7 +3078,8 @@ export const bossesSystem = {
     const p = this.game.player;
     if (!p.alive || p.state === 'locked') return;
     const def = this.game.sys.stats?.derived?.defense ?? 0;
-    const dmg = dps * 0.5 * (1 - Math.min(0.7, def / (def + 60)));
+    const zo = src?.isPart ? src.owner : src;
+    const dmg = dps * 0.5 * (zo?.cycMul || 1) * (1 - Math.min(0.7, def / (def + 60)));
     p.applyDamage(dmg, { kind: 'zone', attacker: src, id: key });
     this.game.events.emit('boss:zone', { id: key, dmg });
   },

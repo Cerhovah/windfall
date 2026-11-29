@@ -302,3 +302,28 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-loot .ll.quiet .sb { flex-basis: auto; }
 .hud-loot .ll.out { opacity: 0; transition: opacity .45s; }
 @keyframes lootIn { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+
+/* 버프 줄(좌상단, 당도 아래): 이름 + 남은 초 + 막대 / 쌓인 점. 발동 준비가 되면 호박색 테두리. */
+.hud-buffs { display: flex; flex-wrap: wrap; gap: 4px; max-width: 330px; margin-top: 3px; min-height: 0; }
+.hud-buffs:empty { display: none; }
+.hud-buffs .bf { position: relative; display: flex; align-items: center; gap: 5px; height: 21px; padding: 0 7px 2px; background: rgba(10, 10, 12, .74); border: 1px solid rgba(160, 150, 140, .32); font-size: 12px; line-height: 1; color: var(--bone); white-space: nowrap; overflow: hidden; }
+.hud-buffs .bf .tm { font: 11px var(--mono); color: var(--bone-soft); min-width: 12px; text-align: right; }
+.hud-buffs .bf .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(160, 150, 140, .18); }
+.hud-buffs .bf .bar i { display: block; height: 100%; width: 100%; background: #a49d8a; }
+.hud-buffs .bf .pips { display: inline-flex; gap: 2px; }
+.hud-buffs .bf .pips i { width: 5px; height: 5px; border: 1px solid rgba(214, 208, 196, .55); background: transparent; }
+.hud-buffs .bf .pips i.on { background: #d6d0c4; }
+.hud-buffs .bf.ready { border-color: #c98a2e; color: #f0d9b0; box-shadow: 0 0 8px -2px rgba(201, 138, 46, .7); }
+.hud-buffs .bf.ready .bar i, .hud-buffs .bf.ready .pips i.on { background: #c98a2e; }
+.hud-buffs .bf.ready .pips i { border-color: #c98a2e; }
+.hud-buffs .bf.charging { color: var(--bone-soft); border-style: dashed; }
+.hud-buffs .bf.spent { opacity: .4; text-decoration: line-through; }
+.hud-skill.weapon .rg-bg { stroke: rgba(214, 208, 196, .4); }
+.hud-skill.weapon.ready .rg-bg { stroke: #d6d0c4; }
+.hud-skill.weapon .sk-nm { font-size: 11px; }
+/* 한 줄 신호(나침반 아래 가운데): 화살표가 그쪽을 가리킨다 */
+.hud-cue { position: absolute; top: 50px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 14px; background: rgba(10, 10, 12, .7); border: 1px solid rgba(160, 150, 140, .3); font-size: 14px; letter-spacing: 1px; color: var(--bone); white-space: nowrap; opacity: 0; transition: opacity .3s; pointer-events: none; }
+.hud-cue.on { opacity: 1; }
+.hud-cue.warn { border-color: rgba(200, 106, 98, .6); color: #f0c9c2; }
+.hud-cue .ar { display: inline-block; font-size: 11px; color: #c86a62; transition: transform .15s; }
+.hud-cue.nodir .ar { display: none; }

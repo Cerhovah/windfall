@@ -390,7 +390,8 @@ export const restSitesSystem = {
   },
   _label(S) {
     if (!this.isUnlocked(S)) return S.kind === 'lamp' ? `${S.name} — 꺼진 흰 등` : `${S.name} — 식은 화덕`;
-    return `${S.name} — ${S.kind === 'lamp' ? '흰 등' : '화덕'}`;
+    // 이야기 속 이름(흰 등·화덕)은 그대로 두고, 무엇을 하는 곳인지 한 낱말(쉼터)을 앞에 붙인다
+    return `쉼터 · ${S.name} — ${S.kind === 'lamp' ? '흰 등' : '화덕'}`;
   },
   _interact(S) {
     const g = this.game;
@@ -411,7 +412,7 @@ export const restSitesSystem = {
     const note = h('div.note');
     const list = h('div.list');
     const panel = h(`div.ws-rest.${lamp ? 'lamp' : 'hearth'}`, {},
-      h('h3', {}, lamp ? `[안내] ${S.name}` : S.name),
+      h('h3', {}, lamp ? `[안내] ${S.name}` : S.name, h('span.kind', {}, lamp ? '쉼터 · 흰 등' : '쉼터 · 화덕')),
       h('div.sub', {}, lamp ? byStage(g, ['마름 쉼터입니다. 편히 쉬십시오.', '마름 쉼터. 휴식 허가.', '쉬어라. 익어라.']) : '불이 낮게 타고 있다. 누군가 장작을 아껴 두었다.'),
       list, note);
     const close = g.ui.openModal(panel, { onClose: () => { this.menu = null; } });
@@ -433,7 +434,7 @@ export const restSitesSystem = {
     const fight = !!g.sys.bosses?.active;
     items.push(this._btn(M.confirmRest ? '그래도 쉰다' : '쉬기', '', () => this._doRest(), fight));
     if (lamp) {
-      if (g.sys.stats?.ripen) items.push(this._btn('숙성', '', () => this._handOff(() => g.sys.stats.ripen())));
+      if (g.sys.stats?.ripen) items.push(this._btn('숙성', '레벨 업', () => this._handOff(() => g.sys.stats.ripen())));
       const C = g.sys.contracts;
       if (C?.openSwap) items.push(this._btn('계약', '', () => this._handOff(() => C.openSwap())));
       else if (C?.sign && C?.list) items.push(this._btn('계약 교체', '진액 200', () => this._renderContracts()));
@@ -457,15 +458,20 @@ export const restSitesSystem = {
       if (shopVillage && SC?.openShop) items.push(this._btn('상점', '소금', () => this._handOff(() => SC.openShop('native', { village: shopVillage }))));
       items.push(this._btn('하솔과 대화', '', () => this._hasol()));
     }
-    // 채비: 약초·재얼음·고철로 소모품을 만든다(흰 등·화덕 공통). 재료가 쌓이기만 하지 않게 하는 소비처.
+    // 고르지 않은 특기가 있으면 여기서 고른다(숙성 3단계마다 하나)
+    const pend = g.sys.stats?.perkPending?.() | 0;
+    if (pend > 0 && g.sys.stats?.openPerkChoice) items.push(this._btn('특기 고르기', `${pend}개 남음`, () => this._handOff(() => g.sys.stats.openPerkChoice())));
+    // 무기 기술: 무기마다 둘 중 하나를 골라 쓴다(전투 쪽 API가 있을 때만 보인다)
+    if (typeof g.sys.combat?.weaponSkills === 'function' && this._skillRows().length) items.push(this._btn('무기 기술', '둘 중 하나', () => this._renderSkills()));
+    // 제작: 약초·재얼음·고철로 소모품을 만든다(흰 등·화덕 공통). 재료가 쌓이기만 하지 않게 하는 소비처.
     if (g.sys.items?.recipes) {
       const rs = g.sys.items.recipes();
       const ready = rs.filter((r) => r.can).length;
-      items.push(this._btn('채비', ready ? `${ready}가지 가능` : '재료 부족', () => this._renderCraft()));
+      items.push(this._btn('제작', ready ? `${ready}가지 가능` : '재료 부족', () => this._renderCraft()));
     }
     // 다음 회차: 엔딩을 본 뒤에만. 부적·사냥 기록·특성은 남고, 적은 강해지고, 더 좋은 것이 나온다.
-    if (g.sys.loot?.canNextCycle?.()) items.push(this._btn(M.confirmCycle ? '확정: 다음 회차를 시작한다' : '다음 회차', '적 ×1.4', () => {
-      if (!M.confirmCycle) { M.confirmCycle = true; M.note.textContent = '이야기와 숙성은 처음으로 돌아간다. 부적, 사냥 기록, 특성은 남는다. 적의 체력과 공격이 1.4배가 되고 희귀 이상이 더 잘 나온다.'; this._renderMain(); return; }
+    if (g.sys.loot?.canNextCycle?.()) items.push(this._btn(M.confirmCycle ? '확정: 다음 회차를 시작한다' : '다음 회차', '적 ×1.4 · 새 전설 부적', () => {
+      if (!M.confirmCycle) { M.confirmCycle = true; M.note.textContent = '이야기와 숙성은 처음으로 돌아간다(프롤로그는 건너뛴다). 부적과 그 단계, 사냥 기록, 특성은 남는다. 적의 체력과 공격이 1.4배가 되고, 조각이 더 많이 나오고, 보스마다 새 전설 부적이나 전설의 다음 단계를 준다.'; this._renderMain(); return; }
       this._handOff(() => g.sys.loot.startNextCycle());
     }, fight));
     const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length;
@@ -522,13 +528,54 @@ export const restSitesSystem = {
     const items = [];
     for (const x of SITES) {
       if (x.id === M.S.id || !this.isUnlocked(x) || !this.isVisited(x.id)) continue;
-      items.push(this._btn(`${x.kind === 'lamp' ? '흰 등' : '화덕'} · ${x.name}`, '', () => { M.close(); this.fastTravel(x.id); }));
+      items.push(this._btn(x.name, x.kind === 'lamp' ? '쉼터 · 흰 등' : '쉼터 · 화덕', () => { M.close(); this.fastTravel(x.id); }));
     }
     items.push(this._btn('돌아가기', '', () => this._renderMain()));
     M.list.replaceChildren(...items);
   },
 
-  /** 채비 목록: 약초 달이기 · 숫돌 깎기 · 불씨 단지 빚기 */
+  /** 가진 무기마다 고를 수 있는 기술 [{weaponId, weaponName, skills:[{id,name,desc,stamina,cd}], pick}] (기술이 둘 이상인 무기만) */
+  _skillRows() {
+    const g = this.game, C = g.sys.combat, st = g.state;
+    const out = [], seen = new Set();
+    for (const w of st.gear?.weapons || []) {
+      if (!w || seen.has(w.id)) continue;
+      seen.add(w.id);
+      let list = [];
+      try { list = C.weaponSkills(w.id) || []; } catch (_) { list = []; }
+      if (!Array.isArray(list) || list.length < 2) continue;
+      const n = st.skillPick?.[w.id] | 0;
+      out.push({ weaponId: w.id, weaponName: g.sys.items?.weaponName?.({ id: w.id, lv: 0 }) || w.id, skills: list, pick: n > 0 && n < list.length ? n : 0 });
+    }
+    return out;
+  },
+  /** 무기 기술 고르기: 무기마다 둘 중 하나. state.skillPick[무기 id] = 0 | 1 */
+  _renderSkills() {
+    const M = this.menu, g = this.game, st = g.state;
+    if (!M) return;
+    // 목록이 길어 스크롤되어도 보이게 '돌아가기'를 맨 위에 둔다
+    const items = [this._btn('돌아가기', '', () => { M.note.textContent = ''; this._renderMain(); })];
+    for (const row of this._skillRows()) {
+      items.push(h('div.sec', {}, row.weaponName));
+      row.skills.forEach((S, i) => {
+        const on = i === row.pick;
+        const cost = [S.stamina ? `기력 ${S.stamina}` : '', S.cd ? `재사용 ${S.cd}초` : ''].filter(Boolean).join(' · ');
+        const b = h('button' + (on ? '.on' : ''), { onclick: (e) => {
+          e.stopPropagation();
+          if (!st.skillPick || typeof st.skillPick !== 'object') st.skillPick = {};
+          st.skillPick[row.weaponId] = i;
+          g.events.emit('skill:pick', { weapon: row.weaponId, index: i, id: S.id });
+          M.note.textContent = on ? `${row.weaponName}의 기술은 이미 '${S.name}'이다.` : `이제 ${row.weaponName}의 기술은 '${S.name}'이다.`;
+          this._renderSkills();
+        } }, h('span.nm', {}, S.name, on ? h('span.chip', {}, '사용 중') : null), cost ? h('span.cost', {}, cost) : null, S.desc ? h('span.desc', {}, S.desc) : null);
+        items.push(b);
+      });
+    }
+    M.list.replaceChildren(...items);
+    if (!M.note.textContent) M.note.textContent = '무기마다 기술 하나를 골라 쓴다. 막기를 누른 채 강공격, 또는 Z.';
+  },
+
+  /** 제작 목록: 약초 달이기 · 숫돌 깎기 · 불씨 단지 빚기 */
   _renderCraft() {
     const M = this.menu, g = this.game, I = g.sys.items;
     if (!M || !I?.recipes) return;
@@ -675,6 +722,12 @@ export const restSitesSystem = {
       .ws-rest button:disabled{opacity:.35;cursor:default}
       .ws-rest .cost{float:right;opacity:.6;font-size:13px}
       .ws-rest .note{margin-top:10px;font-size:13.5px;line-height:1.65;color:#d8c8b0;font-style:italic;min-height:1.6em;word-break:keep-all}
-      .ws-rest.lamp .note{color:#a9bcd8;font-style:normal}`);
+      .ws-rest.lamp .note{color:#a9bcd8;font-style:normal}
+      .ws-rest h3 .kind{float:right;font-size:11px;font-weight:400;letter-spacing:1px;opacity:.6;border:1px solid currentColor;padding:1px 6px;margin-top:3px}
+      .ws-rest .list{max-height:62vh;overflow-y:auto}
+      .ws-rest .sec{font-size:12px;letter-spacing:2px;opacity:.65;margin:10px 0 2px}
+      .ws-rest button.on{border-color:currentColor;background:rgba(216,207,194,.08)}
+      .ws-rest button .desc{display:block;clear:both;font-size:12.5px;line-height:1.5;opacity:.75;margin-top:4px;white-space:normal;word-break:keep-all}
+      .ws-rest button .chip{font-size:11px;border:1px solid currentColor;padding:0 5px;margin-left:8px;opacity:.8}`);
   },
 };

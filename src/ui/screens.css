@@ -249,3 +249,8 @@ html.wf-streamer .tw-dlg-text { font-size: 1.15em; }
 .tw .tw-set .val { color: #8f897e; } .tw .tw-set.on .val, .tw .tw-set.on .tw-sub { color: #c98a2e; }
 .tw .tw-hunt .tw-sub[class*="lt-"] { color: var(--lt); }
 .tw .tw-hunt.locked { opacity: .5; }
+/* 부적 단계(◆◆◇)와 다음 단계 미리 보기, 특기·낱말 풀이 */
+.tw-rank { font-size: 12px; color: var(--bone); margin-top: 4px; }
+.tw-rank .pips { color: #c98a2e; letter-spacing: 2px; }
+.tw-rank .tw-sub.next { margin-top: 2px; opacity: .8; }
+.tw-gloss .tw-sub { line-height: 1.7; }

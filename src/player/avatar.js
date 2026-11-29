@@ -745,7 +745,7 @@ export class Avatar {
     const id = p.weaponId;
     switch (st) {
       case 'move': dir = p.speed > 5.2 ? CARRY.run : (id === 'harpoon' ? CARRY.staff : CARRY.idle); break;
-      case 'guard': dir = p.parryT > 0 ? CARRY.parry : CARRY.guard; rate = 30; break;
+      case 'guard': dir = p.parryT > 0 || p.parryGapT > 0 ? CARRY.parry : CARRY.guard; rate = p.parryGapT > 0 ? 12 : 30; break; // a missed parry leaves the arm out before the guard settles
       case 'attack': rate = 45; break;
       case 'execute': dir = CARRY.raise; rate = 30; break;
       case 'air': case 'hitstun': case 'flask': dir = CARRY.idle; break;

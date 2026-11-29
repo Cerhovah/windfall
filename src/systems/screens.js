@@ -73,7 +73,7 @@ export const ARMOR = {
 export const LAMPS = { old: '낡은 휴대등', yeommak: '염막 등잔', firekeeper: '불지기 등' };
 export const CHARMS = {
   saltKnot: { name: '소금 매듭', desc: '방어 +4' }, shellBell: { name: '조개 방울', desc: '구르기 기력 −2' }, rustNail: { name: '녹슨 못', desc: '근력 +1' },
-  mossPouch: { name: '이끼 주머니', desc: '독 저항' }, emberTooth: { name: '잿불 이빨', desc: '꺾기 피해 +10%' }, wick: { name: '등잔 심지', desc: '기름 +15%' },
+  mossPouch: { name: '이끼 주머니', desc: '독 저항' }, emberTooth: { name: '잿불 이빨', desc: '마무리 일격 피해 +10%' }, wick: { name: '등잔 심지', desc: '기름 +15%' },
   netScrap: { name: '그물 조각', desc: '낙하 피해 −30%' }, harpoonTip: { name: '작살촉', desc: '찌르기 +8%' },
   whiteSeal: { name: '흰 도장', desc: '튕겨내기 판정 +0.03초. 착용 중 당도 +1/2분', maleum: true },
   receipt: { name: '접수표', desc: '진액 +25%. 착용 중 당도 +1/2분', maleum: true },
@@ -138,7 +138,7 @@ export const BEACONS = [[1, -760, 380], [2, 930, 880], [3, 800, -420], [4, -760,
 const ACTIONS = [
   ['forward', '앞으로'], ['back', '뒤로'], ['left', '왼쪽'], ['right', '오른쪽'], ['sprint', '달리기'], ['dodge', '구르기'], ['jump', '점프 / 펼치기'],
   ['attackL', '약공격'], ['attackH', '강공격(길게: 차지)'], ['guard', '막기 / 튕겨내기'], ['lock', '락온'], ['skill1', '계약 스킬 1'], ['skill2', '계약 스킬 2'],
-  ['skillM', '마름 스킬'], ['flask', '소금물 병'], ['useItem', '퀵아이템'], ['lantern', '등불'], ['swap', '무기 교체'], ['weaponSkill', '무기 기술'], ['interact', '상호작용 · 꺾기'],
+  ['skillM', '마름 스킬'], ['flask', '소금물 병'], ['useItem', '퀵아이템'], ['lantern', '등불'], ['swap', '무기 교체'], ['weaponSkill', '무기 기술'], ['interact', '상호작용 · 마무리 일격'],
   ['inventory', '상태창(탭 책)'], ['map', '지도'], ['journal', '의뢰서'], ['photo', '사진 모드'],
 ];
 export const SETTINGS_DEFAULTS = {
@@ -382,7 +382,7 @@ export const screensSystem = {
     const el = h('div.panel.tw.tw-pause', {},
       h('div.tw-pause-top', {},
         h('div.tw-pause-ch', {}, `제${ch}화 ${chapterTitle(ch)}`),
-        h('div.tw-pause-meta', {}, [region, `${st.day || 1}일째`, fmtPlayTime(st.playTime), `작황 시계 ${st.ledger?.clock ?? 0}/10`].filter(Boolean).join(' · '))),
+        h('div.tw-pause-meta', {}, [region, `${st.day || 1}일째`, fmtPlayTime(st.playTime), `작황 시계(죽을수록 오른다) ${st.ledger?.clock ?? 0}/10`].filter(Boolean).join(' · '))),
       h('div.tw-pause-menu', {},
         h('button.btn', { onclick: go(() => ref.close()) }, '계속'),
         h('button.btn', { onclick: go(() => { ref.close(); this.openBook('status'); }) }, '탭 책'),
@@ -392,7 +392,7 @@ export const screensSystem = {
         h('button.btn', { onclick: go(() => this.openControls()) }, '조작 안내'),
         h('button.btn.ghost', { onclick: go(() => this._saveCode()) }, '세이브 코드 발급'),
         h('button.btn.ghost', { onclick: go(async () => {
-          const ok = await this.confirm({ text: '타이틀로 돌아간다. 마지막 불씨터 기록은 남는다.', yes: '타이틀로', no: '계속' });
+          const ok = await this.confirm({ text: '타이틀로 돌아간다. 마지막으로 쉰 쉼터의 기록은 남는다.', yes: '타이틀로', no: '계속' });
           if (!ok) return;
           try { game.save(); } catch (_) { /* ignore */ }
           this.returnToTitle();
@@ -548,6 +548,21 @@ export const screensSystem = {
         ...names.map(([k, n]) => h('button.btn.sys.sm', { onclick: () => { stats.allocate(k); this._renderBookTab(); } }, `${n} +1`))));
     }
     body.appendChild(wrap);
+    // 낱말 풀이: 이야기 속 이름이 무엇을 뜻하는지 한 줄씩
+    body.appendChild(h('div.tw-sec.tw-gloss', {}, h('h3', {}, '낱말 풀이'),
+      h('div.tw-sub', {}, '숙성 = 레벨 업 · 진액 = 경험치(죽으면 그 자리에 남는다) · 당도 = 100이 되면 수확당하는 수치 · 쉼터 = 흰 등과 화덕(쉬고, 저장하고, 숙성한다)'),
+      h('div.tw-sub', {}, '작황 시계 = 죽을수록 세상이 험해지는 눈금 · 기시감 = 한 번 죽은 공격이 다시 올 때 미리 보이는 흐린 그림자 · 과심석 = 무기 강화 재료 · 재얼음 = 강화와 숫돌에 쓰는 고원의 얼음')));
+    // 특기: 숙성 3단계마다 셋 중 하나
+    let perks = null, pend = 0, nextPerk = 0;
+    try { perks = stats?.perks?.() || null; pend = stats?.perkPending?.() | 0; nextPerk = stats?.nextPerkLevel?.() | 0; } catch (_) { perks = null; }
+    if (perks) {
+      body.appendChild(h('div.tw-sec.tw-perks', {}, h('h3', {}, '특기', h('span.tw-count', {}, `${perks.length}개`)),
+        pend > 0 && stats.openPerkChoice ? h('div.tw-alloc', {}, h('span.tw-sub', {}, `고르지 않은 특기 ${pend}개`),
+          h('button.btn.sys.sm', { onclick: () => { stats.openPerkChoice({ onClose: () => this._renderBookTab() }); } }, '특기 고르기')) : null,
+        perks.length ? h('div.tw-grid2', {}, ...perks.map((p) => h('div.tw-card.on', {}, h('div.nm', {}, p.name), h('div.tw-sub', {}, p.text))))
+          : h('div.tw-sub', {}, '아직 고른 특기가 없다.'),
+        nextPerk ? h('div.tw-fine', {}, `숙성 3단계마다 셋 중 하나를 고른다. 다음 특기: 숙성 ${nextPerk}.`) : null));
+    }
     // 특성(§10.6): stats.traits() → [{id, name, text, cond, owned, equipped}], 장착 3칸
     let traits = null;
     try { traits = stats?.traits?.() || null; } catch (_) { traits = null; }
@@ -608,7 +623,18 @@ export const screensSystem = {
     // 부적: 등급 색, 효과와 대가, 세트 효과. 칸 수가 적으니 무엇을 낄지가 선택이다.
     const TIER = { common: '일반', rare: '희귀', epic: '영웅', legend: '전설' };
     const tierOf = (id) => A5.CHARMS[id]?.tier || 'common';
-    const lineOf = (id) => (ITEMDATA.charmLine ? ITEMDATA.charmLine(id) : '') || A5.CHARMS[id]?.text || CHARMS[id]?.desc || '';
+    const rankOf = (id) => { try { return items?.charmRank?.(id) || 1; } catch (_) { return 1; } };
+    const lineOf = (id) => (ITEMDATA.charmLine ? ITEMDATA.charmLine(id, rankOf(id)) : '') || A5.CHARMS[id]?.text || CHARMS[id]?.desc || '';
+    // 단계 표시: ◆◆◇ + 다음 단계까지 조각 수 + 다음 단계에 붙는 것
+    const rankRow = (id) => {
+      let info = null;
+      try { info = items?.charmInfo?.(id) || null; } catch (_) { info = null; }
+      if (!info || !info.rankable) return null;
+      const pips = '◆'.repeat(info.rank) + '◇'.repeat(3 - info.rank);
+      return h('div.tw-rank', {}, h('span.pips', {}, pips), h('span', {}, ` ${info.rank}단계`),
+        info.next ? h('span.tw-sub', {}, ` · 조각 ${info.next.have} / ${info.next.need}`) : h('span.tw-sub', {}, ' · 끝까지 올렸다'),
+        info.next && info.nextLine ? h('div.tw-sub.next', {}, `${info.rank + 1}단계: ${info.nextLine}`) : null);
+    };
     const csec = h('div.tw-sec', {}, h('h3', {}, '부적', h('span.tw-count', {}, `${(gear.charms || []).filter(Boolean).length} / ${(gear.charms || []).length}칸`)));
     const ownedCharms = gear.owned?.charms || [];
     const cgrid = h('div.tw-charms');
@@ -617,6 +643,7 @@ export const screensSystem = {
       const mal = c?.maleum || c?.origin === 'maleum';
       cgrid.appendChild(h('div.tw-card.tw-charm' + (mal ? '.maleum' : '') + (cid ? '.lt-' + tierOf(cid) : '.empty'), {},
         h('div.nm', {}, cid ? nameOf(cid, CHARMS, 'CHARMS') : '빈 칸', cid ? h('span.tw-chip.lt', {}, TIER[tierOf(cid)]) : null), c ? h('div.tw-sub', {}, lineOf(cid)) : null,
+        cid ? rankRow(cid) : null,
         cid ? h('button.btn.sm.ghost', { onclick: () => { this._equipCharm(i, null); this._renderBookTab(); } }, '빼기') : null));
     });
     csec.appendChild(cgrid);
@@ -633,13 +660,13 @@ export const screensSystem = {
     if (free.length) {
       const order = { legend: 0, epic: 1, rare: 2, common: 3 };
       free.sort((a, b) => (order[tierOf(a)] ?? 9) - (order[tierOf(b)] ?? 9));
-      csec.appendChild(h('div.tw-sub', {}, `소지 ${free.length}개 — 눌러서 빈 칸에 낀다.`));
+      csec.appendChild(h('div.tw-sub', {}, `소지 ${free.length}개 — 눌러서 빈 칸에 낀다. 같은 부적이 또 나오면 조각이 되고, 조각 3개에 2단계, 6개를 더 모으면 3단계(새 규칙)가 된다.`));
       const fgrid = h('div.tw-charms.owned');
       for (const id of free) fgrid.appendChild(h('button.tw-card.tw-charm.pick.lt-' + tierOf(id) + ((A5.CHARMS[id]?.origin === 'maleum' || CHARMS[id]?.maleum) ? '.maleum' : ''), { onclick: () => {
         const slot = (gear.charms || []).indexOf(null);
         if (slot < 0) { this._msg('빈 부적 칸이 없다. 먼저 하나를 뺀다.'); return; }
         this._equipCharm(slot, id); this._renderBookTab();
-      } }, h('div.nm', {}, nameOf(id, CHARMS, 'CHARMS'), h('span.tw-chip.lt', {}, TIER[tierOf(id)])), h('div.tw-sub', {}, lineOf(id))));
+      } }, h('div.nm', {}, nameOf(id, CHARMS, 'CHARMS'), h('span.tw-chip.lt', {}, TIER[tierOf(id)])), h('div.tw-sub', {}, lineOf(id)), rankRow(id)));
       csec.appendChild(fgrid);
     }
     // 소지품
@@ -666,13 +693,15 @@ export const screensSystem = {
     if (hunt && hunt.length) {
       const seenN = hunt.filter((x) => x.seen).length;
       hsec = h('div.tw-sec', {}, h('h3', {}, '사냥 기록', h('span.tw-count', {}, `${seenN} / ${hunt.length}`)),
-        h('div.tw-sub', {}, '희귀 이상은 강화 개체, 꺾기 처치, 연속 적중 5회 이상에서 더 잘 나온다. 오래 빈손이면 다음 희귀가 확정된다.'),
+        h('div.tw-sub', {}, '희귀 이상은 정예, 마무리 일격 처치, 연속 타격 5회 이상에서 더 잘 나온다. 오래 빈손이면 다음 희귀가 확정된다. 정예는 그 적 부적의 조각 하나를 반드시 준다.'),
         h('div.tw-grid2', {}, ...hunt.map((x) => {
           const left = x.milestone > 0 ? Math.max(0, x.milestone - x.kills) : 0;
           const pending = x.charms.some((c) => !c.owned && A5.CHARMS[c.id]?.origin === 'drop');
           return h('div.tw-card.tw-hunt' + (x.seen ? '' : '.locked'), {},
-            h('div.nm', {}, x.name, x.seen ? h('span.tw-chip', {}, `처치 ${x.kills}`) : null),
-            ...x.charms.map((c) => h('div.tw-sub.lt-' + c.tier, {}, h('span.tw-chip.lt', {}, TIER[c.tier]), ` ${c.name}${c.owned ? ' — 획득' : ''}`)),
+            h('div.nm', {}, x.name, x.seen && x.kills >= 0 ? h('span.tw-chip', {}, `처치 ${x.kills}`) : null),
+            ...x.charms.map((c) => h('div.tw-sub.lt-' + c.tier, {}, h('span.tw-chip.lt', {}, TIER[c.tier]),
+              ` ${c.name}${c.owned ? ` — ${c.rankable ? `${c.rank}단계` : '획득'}` : ''}${c.rankable && c.next && (c.owned || c.shards > 0) ? ` · 조각 ${c.next.have} / ${c.next.need}` : ''}`)),
+            x.affix ? h('div.tw-sub', {}, '이 특성을 단 정예에게서만 나온다.') : null,
             x.core ? h('div.tw-sub', {}, `과심석 ${x.core}`) : null,
             x.seen && pending && x.milestone > 0 ? h('div.tw-sub', {}, left > 0 ? `${left}회 더 처치하면 부적 확정` : '다음 처치에 부적 확정') : null);
         })));
@@ -704,7 +733,7 @@ export const screensSystem = {
     if (!ml) ml = Object.entries(MALEUM_SKILLS).map(([id, d]) => ({ id, name: d.name, text: `${d.desc} ${d.cost}.`, cd: d.cd, owned: (st.skills?.maleum || []).includes(id), mastery: lvOf('m:' + id) }));
     const malRows = ml.map((d) => h('div.tw-card.sys' + (d.owned ? '' : '.locked'), {},
       h('div.nm', {}, d.owned ? d.name : '[미하사]', d.owned ? h('span.tw-chip.sys', {}, `숙련 ${d.mastery || 0}`) : null, d.equipped ? h('span.tw-chip.sys', {}, 'G') : null),
-      h('div.tw-sub', {}, d.owned ? `${d.text || d.desc || ''}${d.sugar ? ` 당도 +${d.sugar}.` : ''} 재사용 ${d.cd}초.` : `흰 등에서 숙성 ${d.level || '3·6·10·14'}에 하사.`),
+      h('div.tw-sub', {}, d.owned ? `${d.text || d.desc || ''}${d.sugar ? ` 당도 +${d.sugar}.` : ''} 재사용 ${d.cd}초.` : `쉼터(흰 등)에서 숙성 ${d.level || '3·6·10·14'}에 하사.`),
       d.owned && !d.equipped && game.sys.maleumSkills?.equip ? h('button.btn.sys.sm', { onclick: () => { game.sys.maleumSkills.equip(d.id); this._renderBookTab(); } }, 'G에 두기') : null));
     const cl = this._contractList();
     const slots = st.contracts?.slots || [null, null];
@@ -760,7 +789,7 @@ export const screensSystem = {
     const broken = list.filter((c) => c.broken || c.cursed);
     const sec2 = h('div.tw-sec', {}, h('h3', {}, '파기와 저주'),
       broken.length ? broken.map((c) => h('div.tw-row.bad', {}, h('span.lbl', {}, c.name), h('span.val', {}, c.cursed ? `저주: ${c.curse}` : '파기'))) : h('div.tw-empty', {}, '파기한 계약 없음.'),
-      h('div.tw-fine', {}, '계약 교체는 흰 등에서 진액 200. 저주는 불지기 재희의 의식으로만 풀린다.'));
+      h('div.tw-fine', {}, '계약 교체는 쉼터(흰 등)에서 진액 200. 저주는 불지기 재희의 의식으로만 풀린다.'));
     const known = list.filter((c) => !c.signed && !c.second);
     const sec3 = h('div.tw-sec', {}, h('h3', {}, '알려진 잔해'),
       h('div.tw-grid2', {}, ...known.map((g) => h('div.tw-card.dim', {}, h('div.nm', {}, `${g.title} '${g.name}'`), h('div.tw-sub', {}, `${g.skill} · 금기: ${g.taboo}`)))));
@@ -967,7 +996,7 @@ export const screensSystem = {
     for (const s of sites) {
       const el = place(h('button.tw-map-site.' + (s.kind === 'hearth' ? 'hearth' : 'lamp') + (s.visited ? '.visited' : ''), {
         title: s.name,
-        onmouseenter: () => { tip.textContent = `${s.name}${s.kind === 'hearth' ? ' · 화덕' : ' · 흰 등'}${s.visited ? (canTravel ? ' · 클릭해 이동' : '') : ' · 미방문'}`; },
+        onmouseenter: () => { tip.textContent = `${s.name}${s.kind === 'hearth' ? ' · 쉼터(화덕)' : ' · 쉼터(흰 등)'}${s.visited ? (canTravel ? ' · 클릭해 이동' : '') : ' · 미방문'}`; },
         onmouseleave: () => { tip.textContent = ''; },
         onclick: async () => {
           if (!s.visited || !canTravel) return;
@@ -991,7 +1020,7 @@ export const screensSystem = {
     this._updateMapLive();
     const legend = h('div.tw-map-legend', {},
       h('div', {}, h('i.sw.pastel'), '수확된 땅'), h('div', {}, h('i.sw.blight'), '시듦'), h('div', {}, h('i.sw.ember'), '잿불'),
-      h('div', {}, h('i.dot.lamp'), '흰 등'), h('div', {}, h('i.dot.hearth'), '화덕'), h('div', {}, h('i.dot.beacon'), '봉화탑'), h('div', {}, h('i.dot.mark'), '낙과 자국'),
+      h('div', {}, h('i.dot.lamp'), '쉼터(흰 등)'), h('div', {}, h('i.dot.hearth'), '쉼터(화덕)'), h('div', {}, h('i.dot.beacon'), '봉화탑'), h('div', {}, h('i.dot.mark'), '낙과 자국'),
       tip);
     wrap.append(view, legend);
     body.appendChild(wrap);
@@ -1173,7 +1202,7 @@ export const screensSystem = {
     const rows = [
       ['이동 / 시점', 'WASD / 마우스'], ['달리기', kb('sprint')], ['구르기', kb('dodge')], ['점프 / 펼치기', kb('jump')], ['약공격', kb('attackL')], ['강공격(길게: 차지)', kb('attackH')],
       ['막기 / 튕겨내기', `${kb('guard')} (누르는 순간 0.14초)`], ['락온 / 대상 전환', `${kb('lock')} / 휠`], ['계약 스킬', `${kb('skill1')} · ${kb('skill2')}`], ['마름 스킬', kb('skillM')],
-      ['소금물 병', kb('flask')], ['퀵아이템 / 순환', `${kb('useItem')} / 1~4`], ['등불', kb('lantern')], ['무기 교체', kb('swap')], ['상호작용 · 꺾기', kb('interact')],
+      ['소금물 병', kb('flask')], ['퀵아이템 / 순환', `${kb('useItem')} / 1~4`], ['등불', kb('lantern')], ['무기 교체', kb('swap')], ['상호작용 · 마무리 일격', kb('interact')],
       ['상태창 / 지도 / 의뢰서', `${kb('inventory')} / ${kb('map')} / ${kb('journal')}`], ['일시정지 / 사진', `Esc / ${kb('photo')}`],
     ];
     const el = h('div.panel.tw.tw-controls', {}, head('조작', '공격과 구르기 입력은 0.25초 동안 기억된다.', ref),

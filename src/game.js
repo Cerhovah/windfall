@@ -422,6 +422,7 @@ export class Game {
     if (pr('attackH')) pi.attackHPressed = true;
     pi.attackHHeld = !locked && input.isDown('attackH');
     if (pr('guard')) pi.guardPressed = true;
+    if (pr('weaponSkill')) pi.skillPressed = true; // latched like the others (a poll inside the fixed step drops presses above 60 Hz)
     pi.guardHeld = !locked && input.isDown('guard');
     if (pr('lock')) pi.lockPressed = true;
     if (!locked && input.wheel) pi.lockSwitch = Math.sign(input.wheel);

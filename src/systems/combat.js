@@ -7,14 +7,18 @@
 //   execute(target)           called from 'player:execute' (damage lands on the stab frame)
 //   flash(kind)               'parry' | 'hurt' screen-edge flash (0.08 s)
 //   weaponAP(), playerMitigation(), fxMul() (settings.fxIntensity)
+//   weaponSkills(weaponId)    [{ id, name, desc, stamina, cd, active }] — the two skills of a weapon (rest-site picker; active = in use)
 // Hits sent to enemies.applyHit: { dmg (final: back x1.5, counter, boss x0.85 applied), poiseDmg (raw move value),
 //   kind 'light'|'heavy'|'run'|'roll'|'execute', dir, back, counter, source:'player', attacker, bossReduced }.
 // hitPlayer returns the player.receiveHit result object { result, dmg }; atk.kind 'bossHeavy' / atk.heavy = heavy boss hit.
 //   atk.proj / atk.projPos (projectile world pos): hit.dir and hit.facingSrc come from the projectile; hit.attacker stays the owner.
 //   A projectile parry does not call enemies.onParried; it gives the owner a small rate-limited poise chip instead.
 // Events: combat:hit {src,dst,dmg,poise,kind,back,counter,killed,broke,pos,result?}, combat:parry {attacker,atk},
+//         (player hits: dmg is what the target really lost — after shields / affix absorb; rawDmg is the value sent, absorbed = most of it was soaked)
 //         combat:execute {target,dmg,killed}, combat:kill {src,dst,kind,execute}
-//         combat:justdodge {attacker}, combat:perfectparry {attacker}, combat:combo {count} (0 = reset: 3 s without a hit, or damage taken),
+//         combat:justdodge {attacker}, combat:perfectparry {attacker}, combat:combo {count} (0 = reset: 3 s without a hit, or damage taken).
+//         combat:combo is the single source of truth for the running hit count; it fires BEFORE combat:modify / enemy:dead / combat:hit of
+//         the same blow, so listeners of those already see the new count (game.sys.combat.combo).
 //         combat:finisher {dst, kills} (last enemy of a group). combat:hit from the player also carries tier ('light'|'finisher'|'heavy'|
 //         'charged'|'skill'), knock (m/s pushed), skill (weapon skill id | null), finisher, charged — for stagger animation scaling.
 // Feel numbers live in TUNING.combat.feel (per-weapon scale: WEAPONS[id].feel). See docs/FUN_ACTION.md.
@@ -58,6 +62,13 @@ export function bleedStep(stacks) {
 export function bleedPopDamage(hpMax, isBoss, ap, cfg = TUNING.combat.bleedPop) {
   const share = (hpMax || 0) * (isBoss ? cfg.boss : cfg.normal);
   return Math.max(0, Math.round(Math.min(share, (ap || 0) * cfg.apCap)));
+}
+
+/** Cap on stacked conditional damage bonuses (charge x counter x back x bleed x charms...): soft above cfg.soft, hard at cfg.hard. */
+export function capBonus(x, cfg = TUNING.combat.bonusCap) {
+  x = +x; if (!(x > 0)) return 0;
+  if (!cfg || x <= cfg.soft) return x;
+  return Math.min(cfg.hard, cfg.soft + (x - cfg.soft) * cfg.k);
 }
 
 /** Hit feel tier of a player attack: 'light' | 'finisher' | 'heavy' | 'charged' | 'skill'. */
@@ -138,10 +149,11 @@ function cssOnce() {
     #wf-combat-fx .wf-dmg { position: absolute; left: 0; top: 0; font: 600 15px/1 serif; color: #cfc9bb; text-shadow: 0 1px 2px #000, 0 0 6px rgba(0,0,0,0.8); opacity: 0; white-space: nowrap; will-change: transform, opacity; }
     #wf-combat-fx .wf-dmg.big { color: #c98a2e; font-size: 19px; }
     #wf-combat-fx .wf-dmg.back { color: #e8e2d6; }
+    #wf-combat-fx .wf-dmg.absorbed { color: #7d8791; font-size: 12px; font-weight: 400; }
     #wf-combat-fx .wf-flash.just { box-shadow: inset 0 0 90px rgba(214,220,228,0.42); }
     #wf-combat-fx .wf-cue { position: absolute; left: 50%; top: 76%; transform: translate(-50%, 0); font: 600 20px/1 serif; letter-spacing: 0.32em; color: #e8e2d6; text-shadow: 0 1px 3px #000, 0 0 12px rgba(0,0,0,0.85); opacity: 0; white-space: nowrap; }
     #wf-combat-fx .wf-cue.warn { top: 82%; font-size: 15px; letter-spacing: 0.2em; color: #a89f8e; }
-    #wf-combat-fx .wf-combo { position: absolute; right: 9%; top: 40%; text-align: right; font: 600 14px/1.2 serif; letter-spacing: 0.14em; color: #a89f8e; text-shadow: 0 1px 3px #000, 0 0 10px rgba(0,0,0,0.85); opacity: 0; white-space: nowrap; transform-origin: 100% 50%; }
+    #wf-combat-fx .wf-combo { position: absolute; right: max(500px, 31%); top: 44%; text-align: right; font: 600 14px/1.2 serif; letter-spacing: 0.14em; color: #a89f8e; text-shadow: 0 1px 3px #000, 0 0 10px rgba(0,0,0,0.85); opacity: 0; white-space: nowrap; transform-origin: 100% 50%; }
     #wf-combat-fx .wf-combo b { display: block; font-size: 30px; letter-spacing: 0.04em; color: #e8e2d6; font-weight: 600; }
     #wf-combat-fx .wf-combo.hot b { color: #c98a2e; }
   `;
@@ -171,6 +183,7 @@ export const combatSystem = {
       this.cueEl = mk('wf-cue'); this.warnEl = mk('wf-cue warn'); this.comboEl = mk('wf-combo');
     }
     this._cue = { t: 9, life: 1 }; this._warn = { t: 9, life: 0.7, last: -9 }; this._comboPop = 0; this._comboShown = -1;
+    this._comboCss = ['', '']; // last opacity / transform written to the combo element (the DOM is touched only when they change)
     this.showCombo = true;       // the HUD may set this false and draw 'combat:combo' itself
     this.combo = 0; this._comboT = 0; this._encKills = 0; this._encT = -99; this._perfectFlag = false; this._pendingPoise = null;
     this._kickReq = [0, 0, 0];
@@ -201,6 +214,7 @@ export const combatSystem = {
     ev.on('player:parry', (e) => { if (e?.perfect) this._onPerfectParry(e); });
     ev.on('player:hurt', (e) => { if (e && e.dmg > 0) this._comboReset(); });
     ev.on('player:death', () => this._comboReset());
+    ev.on('player:skillcd', (e) => this._skillCdWarn(e));
     ev.on('player:nostamina', () => this._staminaWarn());
     ev.on('player:exhausted', () => this._staminaWarn());
   },
@@ -221,6 +235,15 @@ export const combatSystem = {
     const lv = g?.weapons?.find?.((w) => w && w.id === id)?.lv ?? 0;
     const s = this.stats();
     return computeAP(id, lv, s.str, s.dex);
+  },
+
+  /** The two skills of a weapon, for the rest-site picker and the HUD. */
+  weaponSkills(weaponId) {
+    const W = WEAPONS[weaponId || this.game?.player?.weaponId];
+    if (!W) return [];
+    const list = W.skills || (W.skill ? [W.skill] : []);
+    const n = this.game?.state?.skillPick?.[W.id] | 0, pick = n > 0 && n < list.length ? n : 0;
+    return list.map((S, i) => ({ id: S.id, name: S.name, desc: S.desc, stamina: S.stamina, cd: S.cd || 0, active: i === pick }));
   },
 
   playerMitigation() {
@@ -275,6 +298,7 @@ export const combatSystem = {
     }
     if (this.combo > 0) { this._comboT -= dt; if (this._comboT <= 0) this._comboReset(); }
     if (this._pendingPoise) { const q = this._pendingPoise; this._pendingPoise = null; this._addPoise(q.e, q.pd); }
+    if (this._drag) this._dragStep(dt);
     const p = game.player, seg = p.weaponSeg, a = p.attack;
     if (!a || !seg || !seg.active) return;
     if (!a.hitIds) a.hitIds = new Set();
@@ -319,13 +343,20 @@ export const combatSystem = {
     const pw = p.attackPower?.() || { mul: a.move?.mul ?? 1, poise: a.move?.poise ?? 8 };
     const back = isBehind(e.pos.x, e.pos.z, e.yaw || 0, p.pos.x, p.pos.z);
     const W = p.weapon || WEAPONS.pipe;
-    // bleed (sickle)
+    // the hit is counted before anything else reads the combo (combat:modify charms, enemy:dead loot, combat:hit)
+    const comboPrev = this._comboSnap();
+    this._comboHit();
+    // bleed (sickle); a move may lay more than one stack (move.bleed)
     let bleedMul = 1, pop = false;
+    const bleedPrev = W.bleed ? this.bleed.get(e) : null, bleedSnap = bleedPrev ? { stacks: bleedPrev.stacks, t: bleedPrev.t } : null;
     if (W.bleed) {
-      let b = this.bleed.get(e);
+      let b = bleedPrev;
       if (!b || this._clock - b.t > BLEED_DECAY) { b = { stacks: 0, t: 0 }; this.bleed.set(e, b); }
-      const r = bleedStep(b.stacks);
-      b.stacks = r.stacks; b.t = this._clock; bleedMul = r.mul; pop = r.pop;
+      for (let i = Math.max(1, a.move?.bleed | 0); i > 0; i--) {
+        const r = bleedStep(b.stacks);
+        b.stacks = r.stacks; bleedMul = Math.max(bleedMul, r.mul); pop = pop || r.pop;
+      }
+      b.t = this._clock;
     }
     _dir.set(e.pos.x - p.pos.x, 0, e.pos.z - p.pos.z);
     if (_dir.lengthSq() < 1e-6) _dir.set(Math.sin(p.yaw), 0, Math.cos(p.yaw)); else _dir.normalize();
@@ -335,14 +366,24 @@ export const combatSystem = {
     const hitProbe = { kind, dir: _dir, back, counter: !!a.counter, source: 'player', weaponId: W.id, weaponKind: W.kind };
     // axe vs the shell soldier's raised shield (enemies handles frontShield/axePoise itself)
     const shieldUp = !back && (e.shielded || (e.def?.shield && (e.shieldK ?? 0) > 0.5));
-    const r = hitDamage({ ap: this.weaponAP(), moveMul: pw.mul, back, bleedMul, enemyMit: this._enemyMit(e, hitProbe), boss: !!e.isBoss, extraMul: ctx.mul, poise: pw.poise, rawPoise: true, poiseMul: ctx.poiseMul * (W.id === 'axe' && shieldUp ? (W.shieldBonus || 1) : 1) });
+    // conditional bonuses multiply (charge and counter in pw.mul, back x1.5, bleed x1.15, charms / contracts in ctx.mul): cap the product
+    const baseMul = pw.base > 0 ? pw.base : (a.move?.mul || pw.mul || 1);
+    const bonus = (pw.mul / baseMul) * (back ? 1.5 : 1) * bleedMul * (ctx.mul ?? 1);
+    const capK = bonus > 0 ? capBonus(bonus) / bonus : 1;
+    const r = hitDamage({ ap: this.weaponAP(), moveMul: pw.mul, back, bleedMul, enemyMit: this._enemyMit(e, hitProbe), boss: !!e.isBoss, extraMul: (ctx.mul ?? 1) * capK, poise: pw.poise, rawPoise: true, poiseMul: ctx.poiseMul * (W.id === 'axe' && shieldUp ? (W.shieldBonus || 1) : 1) });
     let dmg = r.dmg;
     // bleed pop: 8 % of max HP (boss 4 %), capped at weapon AP x 2.5 so it scales with the build, not with the target's health
     if (pop) dmg += bleedPopDamage(e.hpMax || e.hp || 100, !!e.isBoss, this.weaponAP());
     // dmg is final (back x1.5, counter, boss x0.85 applied here); poiseDmg is the raw move value (receiver applies back x1.5).
     const hit = { dmg, poiseDmg: r.poise, kind, skill, tier: feelTier(a), dir: _dir.clone(), back, counter: !!a.counter, source: 'player', attacker: p, weaponId: W.id, weaponKind: W.kind, bleedPop: pop, pos: at.clone(), bossReduced: !!e.isBoss };
     const res = this._apply(e, hit);
-    if (res.ignored || res.parried) return; // buried / intro / invulnerable / enemy parry: the receiver plays its own feedback
+    if (res.ignored || res.parried) { // buried / intro / invulnerable / enemy parry: the receiver plays its own feedback; nothing landed
+      this._comboRestore(comboPrev);
+      if (W.bleed) { const b = this.bleed.get(e); if (b) { if (bleedSnap) { b.stacks = bleedSnap.stacks; b.t = bleedSnap.t; } else b.stacks = 0; } }
+      return;
+    }
+    // what the target really lost (shield affix, raised shields, shells...): numbers and events show this, not the value sent
+    const applied = res.applied, absorbed = !res.killed && applied < dmg * 0.5;
     // feedback: tier (light / finisher / heavy / charged / skill) x weapon feel
     const F = TUNING.combat.feel, wf = W.feel || {};
     const tier = feelTier(a), T = F[tier] || F.light;
@@ -354,6 +395,9 @@ export const combatSystem = {
     if (e.vel && typeof e.vel.x === 'number' && !e.isBoss && !res.blocked) {
       const moved = res.killed || res.broke || e.state === 'stagger' || e.broken;
       knock = (T.knock || 0) * (wf.knock ?? 1) * (a.move?.knock ?? 1) * (back ? 1.2 : 1) * (moved ? 1 : 0.25);
+      // harpoon '끌어 베기': the barb drags the target to the player's feet instead of knocking it away
+      const pull = a.move?.pull || 0;
+      if (pull > 0) { knock = 0; if (!res.killed) this._startDrag(e, p, pull); }
       e.vel.x += _dir.x * knock; e.vel.z += _dir.z * knock;
     }
     const fx = g.sys.weaponFx;
@@ -377,13 +421,21 @@ export const combatSystem = {
     }
     this._req(stop, amp, st, kick, _dir);
     if (last) this._lastKill(e, at, _dir);
-    this._comboHit();
-    this._number(at, dmg, back ? 'back' : heavy ? 'big' : '');
-    g.events.emit('combat:hit', { src: p, dst: e, dmg, poise: r.poise, kind, back, counter: !!a.counter, killed: !!res.killed, broke: !!res.broke, pos: at, bleedPop: pop, tier, knock, skill, finisher: tier === 'finisher', charged: tier === 'charged' });
+    this._number(at, applied, absorbed ? 'absorbed' : back ? 'back' : heavy ? 'big' : '');
+    g.events.emit('combat:hit', { src: p, dst: e, dmg: applied, rawDmg: dmg, absorbed, poise: r.poise, kind, back, counter: !!a.counter, killed: !!res.killed, broke: !!res.broke, pos: at, bleedPop: pop, tier, knock, skill, finisher: tier === 'finisher', charged: tier === 'charged' });
     if (res.killed) g.events.emit('combat:kill', { src: p, dst: e, kind: e.kind, execute: false, last });
   },
 
   // ---------------------------------------------------------------- combo counter / kill finisher / cues
+  _comboSnap() { return { combo: this.combo, t: this._comboT }; },
+
+  /** A counted blow turned out not to land (target buried / invulnerable / it parried): put the count back. */
+  _comboRestore(s) {
+    if (!s || this.combo === s.combo) return;
+    this.combo = s.combo; this._comboT = s.t;
+    this.game.events.emit('combat:combo', { count: this.combo });
+  },
+
   _comboHit() {
     this.combo++;
     this._comboT = TUNING.combat.comboReset;
@@ -425,6 +477,26 @@ export const combatSystem = {
     const kills = this._encKills;
     this._encKills = 0;
     g.events.emit('combat:finisher', { dst: e, kills });
+  },
+
+  /** Drag a hooked target toward the player: up to `dist` m (elites / big bodies 40 %), never closer than arm's length. */
+  _startDrag(e, p, dist) {
+    const gap = Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z) - (e.radius ?? 0.5) - 1.3;
+    const len = Math.min(dist * (e.isElite || (e.radius ?? 0.5) > 0.9 ? 0.4 : 1), gap);
+    if (!(len > 0.2)) return;
+    this._drag = { e, id: e.id, left: len, speed: len / 0.2 };
+  },
+
+  _dragStep(dt) {
+    const D = this._drag, e = D.e, p = this.game.player;
+    if (!e || e.alive === false || e.id !== D.id || e.inUse === false || !p) { this._drag = null; return; }
+    const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, d = Math.hypot(dx, dz);
+    const step = Math.min(D.left, D.speed * dt, Math.max(0, d - (e.radius ?? 0.5) - 1.3));
+    if (step <= 1e-4) { this._drag = null; return; }
+    e.pos.x += (dx / d) * step; e.pos.z += (dz / d) * step;
+    if (e.vel) { e.vel.x = 0; e.vel.z = 0; }
+    D.left -= step;
+    if (D.left <= 1e-3) this._drag = null;
   },
 
   /** Axe '땅 찍기' second stage: dust ring and thud at the impact point, whether or not anything is hit. */
@@ -497,14 +569,22 @@ export const combatSystem = {
     if (this.warnEl) this.warnEl.textContent = '기력 부족';
   },
 
-  /** Small line when the weapon in hand changes: its skill name and how to use it. */
+  _skillCdWarn(e) {
+    const t = now();
+    if (t - this._warn.last < 600 || !this.warnEl) return;
+    this._warn.last = t; this._warn.t = 0; this._warn.life = 0.7;
+    this.game.audio?.sfx?.('staminaEmpty', { volume: 0.5, pitch: 1.3 });
+    this.warnEl.textContent = `무기 기술 준비 중 · ${Math.max(1, Math.ceil(e?.left || 0))}초`;
+  },
+
+  /** Small line when the weapon in hand (or the picked skill) changes: the skill name and how to use it. */
   _skillHint(weaponId) {
-    const S = WEAPONS[weaponId]?.skill;
+    const S = this.game.player?.skill || WEAPONS[weaponId]?.skill;
     if (!S || !this.warnEl) return;
     const code = this.game.input?.bindings?.weaponSkill?.[0] || '';
     const key = code.replace(/^Key|^Digit/, '');
-    this._warn.t = 0; this._warn.life = 2.6;
-    this.warnEl.textContent = `무기 기술 · ${S.name}${key ? ` (${key})` : ''}`;
+    this._warn.t = 0; this._warn.life = 3.2;
+    this.warnEl.textContent = `무기 기술 · ${S.name} · 막기를 누른 채 강공격${key ? `, 또는 ${key}` : ''}`;
   },
 
   _showCue(text) {
@@ -512,14 +592,25 @@ export const combatSystem = {
     if (this.cueEl) this.cueEl.textContent = text;
   },
 
+  /** Send a hit to its receiver. res.applied = HP the target really lost (falls back to hit.dmg when it cannot be read). */
   _apply(e, hit) {
     const E = this.game.sys.enemies;
+    // boss parts forward to their owner: read the health pool that actually changes
+    const pool = Number.isFinite(e.hp) ? e : (e.owner && Number.isFinite(e.owner.hp) ? e.owner : null);
+    const hp0 = pool ? pool.hp : NaN;
     let res = E?.applyHit?.(e, hit);
     if (!res) {
       if (typeof e.applyHit === 'function') res = e.applyHit(hit);
       else if (typeof e.hp === 'number') { e.hp -= hit.dmg; res = { killed: e.hp <= 0, broke: false }; if (res.killed) e.alive = false; }
     }
-    return res || { killed: false, broke: false };
+    res = res || { killed: false, broke: false };
+    if (res.applied == null) {
+      let lost = pool && Number.isFinite(pool.hp) ? hp0 - pool.hp : NaN;
+      // a kill may clamp or recycle the pool: never show less than was needed, never more than was sent
+      if (res.killed) lost = Number.isFinite(lost) && lost > 0 ? Math.min(hit.dmg, Math.max(lost, Math.min(hp0, hit.dmg))) : Math.min(hit.dmg, Number.isFinite(hp0) && hp0 > 0 ? hp0 : hit.dmg);
+      res.applied = Number.isFinite(lost) && lost >= 0 && lost <= hit.dmg + 1e-6 ? Math.round(lost * 10) / 10 : hit.dmg;
+    }
+    return res;
   },
 
   // ---------------------------------------------------------------- execution (꺾기)
@@ -536,10 +627,12 @@ export const combatSystem = {
     if (!target || target.alive === false || p.state === 'dead') return;
     _dir.set(target.pos.x - p.pos.x, 0, target.pos.z - p.pos.z);
     if (_dir.lengthSq() < 1e-6) _dir.set(Math.sin(p.yaw), 0, Math.cos(p.yaw)); else _dir.normalize();
+    this._comboHit(); // counted first, like any other blow
+    // charm / trait execution bonuses (stats.derived.executeMul) arrive through combat:modify — they are not applied again here
     const ctx = this._modify({ src: p, dst: target, kind: 'execute', weaponId: p.weaponId, back: false, counter: false, mul: 1, poiseMul: 1, incoming: false });
     const probe = { kind: 'execute', dir: _dir, back: false, source: 'player', execute: true };
-    const execMul = +this._derived()?.executeMul || 1; // charm 잿불 이빨 etc.
-    const r = hitDamage({ ap: this.weaponAP(), moveMul: EXEC_MOVE_MUL, execute: true, enemyMit: this._enemyMit(target, probe), boss: !!target.isBoss, extraMul: (ctx.mul ?? 1) * execMul, poise: 0 });
+    const wMul = +(p.weapon || WEAPONS[p.weaponId])?.executeMul || 1; // the pipe is the execution tool
+    const r = hitDamage({ ap: this.weaponAP(), moveMul: EXEC_MOVE_MUL * wMul, execute: true, enemyMit: this._enemyMit(target, probe), boss: !!target.isBoss, extraMul: capBonus(ctx.mul ?? 1), poise: 0 });
     _pt.set(target.pos.x, target.pos.y + Math.min(4, (target.height ?? 1.8) * 0.55), target.pos.z);
     const hit = { dmg: r.dmg, poiseDmg: 0, kind: 'execute', execute: true, dir: _dir.clone(), back: false, counter: false, source: 'player', attacker: p, weaponId: p.weaponId, pos: _pt.clone(), bossReduced: !!target.isBoss };
     const res = this._apply(target, hit);
@@ -547,13 +640,12 @@ export const combatSystem = {
     g.hitstop?.(H.execute ?? 160, 0.3, 0.4);
     this._shake(0.2, 0.3);
     this._kick(_dir.x, _dir.z, 0.24);
-    this._comboHit();
     if (this.fxMul() > 0.35) g.rig?.punchZoom?.(-8);
     g.sys.weaponFx?.burst?.(_pt, 'amber', 26, _tmp.set(0, 1, 0));
     g.sys.weaponFx?.burst?.(_pt, 'sap', 10, _dir);
     g.audio?.sfx?.('execute', { volume: 1 });
-    this._number(_pt, r.dmg, 'big');
-    g.events.emit('combat:hit', { src: p, dst: target, dmg: r.dmg, poise: 0, kind: 'execute', back: false, counter: false, killed: !!res.killed, broke: false, pos: _pt });
+    this._number(_pt, res.applied ?? r.dmg, 'big');
+    g.events.emit('combat:hit', { src: p, dst: target, dmg: res.applied ?? r.dmg, rawDmg: r.dmg, poise: 0, kind: 'execute', back: false, counter: false, killed: !!res.killed, broke: false, pos: _pt });
     g.events.emit('combat:execute', { target, dmg: r.dmg, killed: !!res.killed });
     if (res.killed) g.events.emit('combat:kill', { src: p, dst: target, kind: target.kind, execute: true });
   },
@@ -563,8 +655,8 @@ export const combatSystem = {
     const g = this.game, p = g.player;
     if (!p || p.state === 'dead') return { result: 'ignored', dmg: 0 };
     const ctx = this._modify({ src: attacker, dst: p, kind: atk.kind, mul: 1, poiseMul: 1, incoming: true, atk });
-    // stats.derived.enemyDmgMul: trait '관측 대상' (적 공격력 +5%)
-    const raw = (+atk.dmg || 0) * (ctx.mul ?? 1) * (+this._derived()?.enemyDmgMul || 1);
+    // stats.derived.enemyDmgMul (trait '관측 대상', cycle scaling) arrives through combat:modify — it is not applied again here
+    const raw = (+atk.dmg || 0) * (ctx.mul ?? 1);
     const dmg = raw * (1 - this.playerMitigation());
     // projectiles (boss letters / ledger scales / discs) carry their own world position (atk.projPos, from bosses.dealPlayer):
     // direction and the player's front test use the projectile, while attacker stays the owner (kill credit, events).
@@ -671,7 +763,7 @@ export const combatSystem = {
     if (!this.nums || !this.game.settings?.damageNumbers || this.game.sys?.hud?._damageNumber) return;
     const n = this.nums[this._numI]; this._numI = (this._numI + 1) % this.nums.length;
     n.pos.copy(pos); n.pos.y += 0.3; n.t = 0; n.on = true; n.dx = (Math.random() - 0.5) * 30;
-    n.el.textContent = String(dmg);
+    n.el.textContent = String(dmg > 0 ? Math.max(1, Math.round(dmg)) : 0);
     n.el.className = 'wf-dmg' + (cls ? ' ' + cls : '');
   },
 
@@ -703,7 +795,8 @@ export const combatSystem = {
     if (!this.cueEl) return;
     const play = game.mode === 'play';
     const wid = game.player?.weaponId;
-    if (play && wid && wid !== this._hintWeapon) { const first = this._hintWeapon === undefined; this._hintWeapon = wid; if (!first) this._skillHint(wid); }
+    const sid = wid ? wid + ':' + (game.player.skill?.id || '') : '';
+    if (play && wid && sid !== this._hintWeapon) { const first = this._hintWeapon === undefined; this._hintWeapon = sid; if (!first) this._skillHint(wid); }
     const c = this._cue;
     if (c.t < c.life) {
       c.t += raw;
@@ -722,16 +815,22 @@ export const combatSystem = {
     if (n !== this._comboShown) {
       this._comboShown = n;
       if (n) { this.comboEl.innerHTML = `<b>${n}</b>연속 타격`; this.comboEl.classList.toggle('hot', n >= 10); }
-      else this.comboEl.style.opacity = '0';
+      else { this.comboEl.style.opacity = '0'; this._comboCss[0] = '0'; }
     }
     if (n) {
+      // style strings are written only when they change (steady state: no DOM writes at all)
       this._comboPop = Math.max(0, this._comboPop - raw * 7);
-      this.comboEl.style.opacity = String(Math.min(1, this._comboT / 0.6).toFixed(2));
-      this.comboEl.style.transform = `scale(${(1 + 0.22 * this._comboPop).toFixed(3)})`;
+      const op = Math.min(1, this._comboT / 0.6).toFixed(2), tf = this._comboPop > 0.004 ? `scale(${(1 + 0.22 * this._comboPop).toFixed(2)})` : 'none';
+      if (op !== this._comboCss[0]) { this._comboCss[0] = op; this.comboEl.style.opacity = op; }
+      if (tf !== this._comboCss[1]) { this._comboCss[1] = tf; this.comboEl.style.transform = tf; }
     }
   },
 
-  _resetFeel() { this.combo = 0; this._comboT = 0; this._encKills = 0; this._pendingPoise = null; this._perfectFlag = false; },
+  _resetFeel() {
+    if (this.combo) { this.combo = 0; this.game?.events?.emit?.('combat:combo', { count: 0 }); }
+    this._comboT = 0; this._encKills = 0; this._pendingPoise = null; this._perfectFlag = false; this._drag = null;
+    this.game?.player?.resetCombat?.(); // counter window, parry, skill cooldown, buffered input do not survive a load / new game
+  },
   onNewGame() { this.pendingExec = null; this.bleed = new WeakMap(); this._resetFeel(); },
   onLoad() { this.pendingExec = null; this.bleed = new WeakMap(); this._resetFeel(); },
 };

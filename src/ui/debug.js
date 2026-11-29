@@ -13,6 +13,7 @@ const SPOTS = {
   '끝불 오두막': [0, 200], '깊은목 테두리': [0, 175],
 };
 const ENEMY_KINDS = ['chaff', 'unripe', 'husk', 'crab', 'deer', 'mole', 'pilgrim', 'wolf', 'seedbug', 'reaper', 'hunter'];
+const ELITE_AFFIXES = ['swift', 'sturdy', 'volatile', 'shield', 'command', 'bond', 'plate'];
 
 export const debugSystem = {
   name: 'debug',
@@ -61,7 +62,12 @@ export const debugSystem = {
       const x = p.pos.x + Math.sin(p.yaw) * 8, z = p.pos.z + Math.cos(p.yaw) * 8;
       const e = game.sys.enemies?.spawn?.(kind, x, z, { aggro: true });
       if (!e) game.ui.toast('enemies.spawn 없음');
-    }]).concat([['보스 시작', () => this._grid('보스', ['scale', 'neulbom', 'minkyu', 'root'].map((id) => [id, () => game.sys.bosses?.start?.(id)]))]]), 4);
+    }]).concat(ELITE_AFFIXES.map((id) => ['정예 쭉정이 · ' + id, () => {
+      // 접사 확인용: 정예 쭉정이 하나와 곁의 쭉정이 하나(결속의 짝)
+      const x = p.pos.x + Math.sin(p.yaw) * 8, z = p.pos.z + Math.cos(p.yaw) * 8;
+      game.sys.enemies?.spawn?.('chaff', x, z, { aggro: true, noBurrow: true, affixes: [id], packId: 'dbg' });
+      game.sys.enemies?.spawn?.('chaff', x + 1.5, z, { aggro: true, noBurrow: true, affixes: false, packId: 'dbg' });
+    }])).concat([['보스 시작', () => this._grid('보스', ['scale', 'neulbom', 'minkyu', 'root'].map((id) => [id, () => game.sys.bosses?.start?.(id)]))]]), 4);
   },
   sugarPanel() {
     const game = this.game, st = game.state;
@@ -86,7 +92,9 @@ export const debugSystem = {
     const d = game.sys.director?.debug?.();
     if (!d) return 'director -';
     const hb = game.sys.enemies?.habitInfo?.();
-    return `director ${d.phase} ${d.phaseT.toFixed(0)}s  I ${d.intensity.toFixed(2)}  tok ${d.tokens}  aggr ${d.aggression.toFixed(2)}  skill ${d.skill.toFixed(2)}${d.strong ? ' strong' : d.struggling ? ' struggling' : ''}  diff ${d.difficulty.toFixed(2)}  aggro ${d.aggro}  heat d${d.heat.dmg} p${d.heat.press} x${d.heat.death}  budget ${d.budget.cycle}/${d.budget.rest}  sent r${d.reinforce} a${d.ambush} c${d.calls}  habit ${hb ? (hb.style || '-') : '-'}`;
+    const E = game.sys.enemies, mk = E?.activeMark?.();
+    return `director ${d.phase} ${d.phaseT.toFixed(0)}s  I ${d.intensity.toFixed(2)} strain ${d.strain.toFixed(2)}  tok ${d.tokens}  aggr ${d.aggression.toFixed(2)}  gap ${d.gap.attack}/${d.gap.hit} (${(E?._gapT > 0 ? E._gapT : 0).toFixed(1)})  skill ${d.skill.toFixed(2)}${d.strong ? ' strong' : d.struggling ? ' struggling' : ''}  diff ${d.difficulty.toFixed(2)}  aggro ${d.aggro}
+  heat d${d.heat.dmg} p${d.heat.press} x${d.heat.death} hurt ${d.heat.hurt}  budget ${d.budget.cycle}/${d.budget.rest}  sent r${d.reinforce} a${d.ambush} c${d.calls} peak ${d.peakWaves} refund ${d.refunded}  habit ${hb ? (hb.style || '-') : '-'} trick ${(E?._trickT || 0).toFixed(0)}/${(E?._trickEvery?.() || 0).toFixed(0)}s  mark ${mk ? mk.type : '-'}`;
   },
   update(dt, game) {
     this.frames++; this.fpsT += dt;

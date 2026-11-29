@@ -2,6 +2,8 @@
 //   setQuest(title, text), setMarker(id, {x, z, icon, color, label}) / setMarker(id, null), markers(Map), bottomRight2(DOM)
 // 전리품 알림: loot({tier:'common'|'rare'|'epic'|'legend', tag, text, sub, big, quiet}) — 오른쪽 가운데에 등급 색으로 쌓인다.
 // 새 API: setBoss(name, hp, max, extra?) / setBoss(null), setCracked(bool), flash(kind)
+// 버프 줄(좌상단, 당도 아래): items.buffs() + stats.buffs() — 이름 + 남은 시간 막대 / 쌓인 점. 무기 기술 재사용 대기(좌하단 고리, player.skillCd / skillCdMax).
+// 한 줄 신호: cue(text, {pos, tone, sec}) — 나침반 아래 가운데. 'enemy:call'(지원을 부른다) · 'director:ambush' / 'director:reinforce'(적이 더 온다)에 방향을 붙여 띄운다.
 // 좌상단: 이름·체력(마름 표시값, 진짜 값 실선 옵션)·기력·당도(보라). 좌하단: 무기·계약 Q/R·마름 G·병·퀵아이템.
 // 우하단: 등불 기름. 하단 중앙: 보스. 상단: 나침반 띠. 비네트 0.35 상시, 실제 체력 30% 미만 붉은 결.
 import * as THREE from 'three';
@@ -62,21 +64,29 @@ export const hudSystem = {
     this.sgFill = h('i.fill');
     this.sgBar = h('div.hud-bar.sg', {}, this.sgFill, h('i.mk', { style: { left: '30%' } }), h('i.mk', { style: { left: '50%' } }), h('i.mk', { style: { left: '75%' } }), h('i.mk', { style: { left: '90%' } }));
     this.sgNum = h('span.hud-num.sg');
+    this.buffEl = h('div.hud-buffs');
+    this._buffs = new Map(); // id → {el, nm, bar, pips, sig}
+    this._buffT = 0;
     this.tl = h('div.hud-tl', {}, this.nameEl,
       h('div.hud-row', {}, this.hpBar, this.hpNum),
       h('div.hud-row', {}, this.stBar),
-      h('div.hud-row.sugar', {}, h('span.lbl', {}, '당도'), this.sgBar, this.sgNum));
+      h('div.hud-row.sugar', {}, h('span.lbl', {}, '당도'), this.sgBar, this.sgNum),
+      this.buffEl);
 
     // ---- 좌하단
     this.weaponIc = h('div.hud-weapon');
     this.weaponNm = h('div.hud-weapon-nm');
     this.sk = [ring('', 'Q'), ring('', 'R'), ring('', 'G')];
     this.sk[2].el.classList.add('maleum');
+    // 무기 기술 재사용 대기(player.skillCd / skillCdMax가 있을 때만 보인다)
+    this.wsk = ring('기술', 'Z');
+    this.wsk.el.classList.add('weapon');
+    this.wsk.el.style.display = 'none';
     this.flaskEl = h('div.hud-flask', {}, h('span.ic'), h('span.n'));
     this.quickEl = h('div.hud-quick', {}, h('span.nm'), h('span.n'), h('span.key', {}, 'V'));
     this.bl = h('div.hud-bl2', {},
       h('div.hud-wslot', {}, this.weaponIc, this.weaponNm),
-      h('div.hud-skills', {}, this.sk[0].el, this.sk[1].el, this.sk[2].el),
+      h('div.hud-skills', {}, this.wsk.el, this.sk[0].el, this.sk[1].el, this.sk[2].el),
       h('div.hud-items', {}, this.flaskEl, this.quickEl));
 
     // ---- 우하단 등불
@@ -103,9 +113,14 @@ export const hudSystem = {
     this.dmgLayer = h('div.hud-dmg');
     this.lootEl = h('div.hud-loot');
     this._loot = [];
+    // 한 줄 신호(나침반 아래): 화살표 + 글
+    this.cueArrow = h('span.ar', {}, '▲');
+    this.cueText = h('span.tx');
+    this.cueEl = h('div.hud-cue', {}, this.cueArrow, this.cueText);
+    this._cue = { t: 0, pos: null, last: {} };
     for (let i = 0; i < 12; i++) { const el = h('div.dn'); this.dmgLayer.appendChild(el); this._dmg.push({ el, t: 99, pos: new THREE.Vector3(), v: 0 }); }
 
-    root.append(this.vignette, this.hurtEdge, this.flashEl, this.compass, h('div.hud-tr', {}, this.questEl, this.quotaEl), this.tl, this.bl, this.oilEl, this.bottomRight2, this.bossEl, this.reticle, this.dmgLayer, this.lootEl);
+    root.append(this.vignette, this.hurtEdge, this.flashEl, this.compass, h('div.hud-tr', {}, this.questEl, this.quotaEl), this.tl, this.bl, this.oilEl, this.bottomRight2, this.bossEl, this.reticle, this.dmgLayer, this.lootEl, this.cueEl);
     game.ui.hudLayer.appendChild(root);
 
     const dirs = [['북', 0], ['북동', 45], ['동', 90], ['남동', 135], ['남', 180], ['남서', 225], ['서', 270], ['북서', 315]];
@@ -117,9 +132,13 @@ export const hudSystem = {
     game.events.on('combat:hit', (p) => this._damageNumber(p));
     game.events.on('player:flaskEmpty', () => this.flash('empty'));
     game.events.on('boss:dead', () => setTimeout(() => this.setBoss(null), 2400));
+    // 적의 움직임을 한 줄로 알린다(같은 신호는 4초에 한 번)
+    game.events.on('enemy:call', (p) => this.cue('지원을 부른다', { pos: p?.pos || p?.enemy?.pos, key: 'call', tone: 'warn' }));
+    game.events.on('director:ambush', (p) => this.cue('적이 더 온다', { pos: p?.pos, key: 'more', tone: 'warn' }));
+    game.events.on('director:reinforce', (p) => this.cue('적이 더 온다', { pos: p?.pos, key: 'more', tone: 'warn' }));
   },
-  onNewGame() { this.setBoss(null); this.setCracked(false); this._clearLoot(); },
-  onLoad() { this.setBoss(null); this.setCracked(false); this._clearLoot(); },
+  onNewGame() { this.setBoss(null); this.setCracked(false); this._clearLoot(); this._clearCue(); },
+  onLoad() { this.setBoss(null); this.setCracked(false); this._clearLoot(); this._clearCue(); },
 
   // ------------------------------------------------------------------ compat API
   setQuest(title, text) {
@@ -215,6 +234,72 @@ export const hudSystem = {
     }
   },
 
+  // ------------------------------------------------------------------ 한 줄 신호(방향 화살표 + 글)
+  /** o: {pos(월드 좌표: 그쪽을 가리키는 화살표와 방향 말이 붙는다), tone:'warn'|'', sec(기본 3.2), key(같은 key는 4초에 한 번)} */
+  cue(text, o = {}) {
+    if (!text || !this.cueEl) return;
+    const C = this._cue, now = this.game?.time ?? 0, key = o.key || text;
+    if (C.last[key] != null && now - C.last[key] < 4 && now >= C.last[key]) return;
+    C.last[key] = now;
+    C.t = o.sec || 3.2; C.pos = o.pos && Number.isFinite(+o.pos.x) && Number.isFinite(+o.pos.z) ? { x: +o.pos.x, z: +o.pos.z } : null;
+    C.text = text; C.shown = null;
+    this.cueEl.className = 'hud-cue on' + (o.tone === 'warn' ? ' warn' : '') + (C.pos ? '' : ' nodir');
+    this._tickCue(0);
+  },
+  _clearCue() { if (!this.cueEl) return; this._cue.t = 0; this._cue.last = {}; this.cueEl.className = 'hud-cue'; },
+  /** 카메라가 보는 쪽 기준 방향 말: 앞 / 오른쪽 / 뒤 / 왼쪽 (+ 화살표 회전) */
+  _tickCue(dt) {
+    const C = this._cue;
+    if (!(C.t > 0)) return;
+    C.t -= dt;
+    if (C.t <= 0) { this.cueEl.classList.remove('on'); return; }
+    let word = '';
+    if (C.pos && this.game?.player && this.game.camera) {
+      const p = this.game.player, dir = this.game.camera.getWorldDirection(this._v);
+      const camYaw = Math.atan2(dir.x, -dir.z), to = Math.atan2(C.pos.x - p.pos.x, -(C.pos.z - p.pos.z));
+      let d = ((to - camYaw) * 180 / Math.PI + 540) % 360 - 180;
+      const q = Math.round(d / 45);
+      word = ['앞', '오른쪽 앞', '오른쪽', '오른쪽 뒤', '뒤', '왼쪽 뒤', '왼쪽', '왼쪽 앞'][((q % 8) + 8) % 8];
+      const deg = Math.round(d / 5) * 5;
+      if (C.deg !== deg) { C.deg = deg; this.cueArrow.style.transform = `rotate(${deg}deg)`; }
+    }
+    const t = word ? `${C.text} · ${word}` : C.text;
+    if (C.shown !== t) { C.shown = t; this.cueText.textContent = t; }
+  },
+
+  // ------------------------------------------------------------------ 버프 줄
+  /** list: [{id, name, left?, max?, pips?, of?, ready?, charging?, spent?}] — 바뀐 것만 DOM을 고친다 */
+  _renderBuffs(list) {
+    const M = this._buffs, seen = new Set();
+    for (const b of list) {
+      if (!b || !b.id) continue;
+      seen.add(b.id);
+      let r = M.get(b.id);
+      if (!r) {
+        const nm = h('span.nm'), tm = h('span.tm'), fill = h('i'), bar = h('span.bar', {}, fill), pips = h('span.pips');
+        r = { el: h('div.bf', {}, nm, tm, pips, bar), nm, tm, fill, bar, pips, sig: '', w: -1, sec: null };
+        M.set(b.id, r); this.buffEl.appendChild(r.el);
+      }
+      const timed = b.left != null && b.max > 0, hasPips = b.of > 0;
+      const sig = `${b.name}|${b.ready ? 1 : 0}|${b.charging ? 1 : 0}|${b.spent ? 1 : 0}|${timed ? 1 : 0}|${hasPips ? `${b.pips}/${b.of}` : ''}`;
+      if (r.sig !== sig) {
+        r.sig = sig;
+        r.nm.textContent = b.name || '';
+        r.el.className = 'bf' + (b.ready ? ' ready' : '') + (b.charging ? ' charging' : '') + (b.spent ? ' spent' : '');
+        r.bar.style.display = timed ? '' : 'none';
+        r.tm.style.display = timed ? '' : 'none';
+        r.pips.style.display = hasPips ? '' : 'none';
+        if (hasPips) { let t = ''; for (let i = 0; i < b.of; i++) t += i < b.pips ? '<i class="on"></i>' : '<i></i>'; r.pips.innerHTML = t; }
+      }
+      if (timed) {
+        const w = Math.round(clamp(b.left / b.max, 0, 1) * 40), sec = Math.ceil(Math.max(0, b.charging ? b.max - b.left : b.left));
+        if (r.w !== w) { r.w = w; r.fill.style.width = `${w * 2.5}%`; }
+        if (r.sec !== sec) { r.sec = sec; r.tm.textContent = String(sec); }
+      }
+    }
+    for (const [id, r] of M) if (!seen.has(id)) { r.el.remove(); M.delete(id); }
+  },
+
   // ------------------------------------------------------------------ damage numbers (옵션, 기본 끔)
   _damageNumber(p) {
     if (!this.game.settings.damageNumbers || !p || !p.dmg) return;
@@ -237,6 +322,7 @@ export const hudSystem = {
     this.root.classList.toggle('hidden', !show);
     this.root.classList.toggle('closed', hudOff);
     if (this._loot.length && show) this._tickLoot(dt);
+    if (show) this._tickCue(dt);
     const p = game.player;
     // 몸의 신호(§5.5): 실제 체력 기준. 모드와 무관하게 플레이 중이면 갱신
     const realFrac = p.hpMax > 0 ? p.hp / p.hpMax : 1;
@@ -298,6 +384,18 @@ export const hudSystem = {
     const mid = mh ? mh.id : (st.skills?.maleumEquip || (st.skills?.maleum || [])[0] || null);
     const mfrac = !mid ? 1 : mh ? (mh.locked ? 1 : mh.cdMax > 0 ? clamp(mh.cd / mh.cdMax, 0, 1) : 0) : 0;
     this._ringSet(this.sk[2], mid ? (mh?.name || '').replace(/^강제 |의 눈$| 베기$/g, '').slice(0, 2) || '마름' : '', mfrac, !mid, !!mh?.locked);
+    // ---- 무기 기술 재사용 대기(전투 쪽이 player.skillCd / skillCdMax를 줄 때만)
+    const hasCd = typeof p.skillCd === 'number' && typeof p.skillCdMax === 'number';
+    this._set('wskOn', hasCd, (v) => { this.wsk.el.style.display = v ? '' : 'none'; });
+    if (hasCd) this._ringSet(this.wsk, '기술', p.skillCdMax > 0 ? clamp(p.skillCd / p.skillCdMax, 0, 1) : 0, false, false);
+    // ---- 버프 줄(부적 발동·소모품·특기): 0.1초마다
+    this._buffT -= dt;
+    if (this._buffT <= 0 || dt === 0) {
+      this._buffT = 0.1;
+      let bl = null;
+      try { bl = game.sys.items?.buffs?.() || []; const sb = game.sys.stats?.buffs?.(); if (sb && sb.length) bl = bl.concat(sb); } catch (_) { bl = []; }
+      if (bl.length || this._buffs.size) this._renderBuffs(bl);
+    }
     // ---- 병, 퀵아이템
     const it = st.items || {};
     const fl = ih ? ih.flask : it.flask ?? 0, flm = ih ? ih.flaskMax : it.flaskMax ?? 3;

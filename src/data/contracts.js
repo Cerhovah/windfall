@@ -28,7 +28,7 @@ export const GODS = {
   },
   ippalmun: {
     id: 'ippalmun', name: '이빨문', title: '굶주린 문지기', place: '염막 수몰 사당',
-    skill: { id: 'devour', name: '삼키는 일격', cd: 20, armT: 15, lifesteal: 0.25, poise: 20, text: '다음 강공격이나 꺾기가 준 피해의 25%를 삼켜 체력으로 바꾸고, 붕괴를 20 더 쌓는다.' },
+    skill: { id: 'devour', name: '삼키는 일격', cd: 20, armT: 15, lifesteal: 0.25, poise: 20, text: '다음 강공격이나 마무리 일격이 준 피해의 25%를 삼켜 체력으로 바꾸고, 붕괴를 20 더 쌓는다.' },
     taboo: { text: '원주민 음식을 먹지 말 것', judge: '밥, 소금국, 구운 게 섭취' },
     curse: { text: '화덕에서 쉴 때 병 1개 덜 충전', fx: { hearthFlaskMinus: 1 } },
     whisper: '…그건 안 돼. 그 밥은 네 몫이 아니래.',

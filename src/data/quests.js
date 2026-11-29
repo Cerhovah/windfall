@@ -303,7 +303,7 @@ export const QUESTS = [
         },
         onComplete: async (ctx) => {
           ctx.restUnlock('first');
-          await ctx.maleum(['[안내] 흰 등입니다. 휴식이 가능합니다.', '[안내] 휴식 시 체력과 소금물 병이 회복됩니다.', '[경고] 휴식 시 위협 개체가 다시 자랍니다.', '[안내] 숙성 자격: 선별 통과 후 부여.']);
+          await ctx.maleum(['[안내] 쉼터(흰 등)입니다. 휴식이 가능합니다.', '[안내] 휴식 시 체력과 소금물 병이 회복됩니다.', '[경고] 휴식 시 위협 개체가 다시 자랍니다.', '[안내] 숙성(레벨 업) 자격: 선별 통과 후 부여.']);
         },
       },
       {
@@ -866,7 +866,7 @@ export const QUESTS = [
         // abyss.js sets 'echo.escaped' (a counter, >= 1) on a successful exit and emits 'echo:escape' {success}.
         id: 'escape', text: '잔향의 방, 불 꺼진 편의점에서 빠져나온다', flag: 'echo.escaped',
         event: { type: 'echo:escape', match: (p) => !!(p && p.success) },
-        onStart: async (ctx) => { await ctx.maleum(['[안내] 필수 할당 미달 시 잔향의 방으로 이송됩니다.', '[안내] 불씨터에서 이송을 요청할 수 있습니다.']); },
+        onStart: async (ctx) => { await ctx.maleum(['[안내] 필수 할당 미달 시 잔향의 방으로 이송됩니다.', '[안내] 쉼터(흰 등)에서 이송을 요청할 수 있습니다.']); },
       },
     ],
     onDone: async (ctx) => { await ctx.whisper('…그 차임 소리. 네 기억이었어. 출입문.'); },
@@ -951,7 +951,7 @@ export const QUESTS = [
           'combat:parry': (ctx) => { ctx.vars.watch = (ctx.vars.watch | 0) + 1; },
           'boss:dead': (ctx) => { ctx.vars.watch = (ctx.vars.watch | 0) + 3; },
         },
-        onStart: async (ctx) => { await ctx.say('boreum', ['꺾기 한 번, 튕겨내기 한 번이 다 숫자예요.', '열 번만. 열 번이면 십만이 될 것 같아요. 새가 그랬어요.']); },
+        onStart: async (ctx) => { await ctx.say('boreum', ['마무리 일격 한 번, 튕겨내기 한 번이 다 숫자예요.', '열 번만. 열 번이면 십만이 될 것 같아요. 새가 그랬어요.']); },
       },
       {
         id: 'end', text: '…', check: (ctx) => !!ctx.vars.ended,

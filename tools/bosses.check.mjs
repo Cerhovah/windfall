@@ -321,6 +321,32 @@ for (const mode of ['ally', 'enemy', 'none']) {
   evLog.length = 0;
 }
 
+// next cycle ("다음 회차"): hp, damage and poise x1.4^cycle are fixed at boss begin (not through combat:modify)
+section('next cycle scaling');
+{
+  const dmgOf = (boss, id) => { let got = null; const had = game.sys.combat; game.sys.combat = { hitPlayer(o, atk) { got = atk.dmg; return { result: 'hit', dmg: 0 }; } }; if (!player.alive) player.setState?.('idle'); B.dealPlayer(boss, boss.def.attacks[id], 't'); if (had) game.sys.combat = had; else delete game.sys.combat; return got; };
+  for (const [id, atkId] of [['scale', 'slam'], ['minkyu', 'heavy']]) {
+    const boss = B.bosses[id];
+    game.state.loot = { cycle: 0 };
+    boss.resetStats();
+    const hp0 = boss.hpMax, poise0 = boss.poiseMax, d0 = dmgOf(boss, atkId);
+    game.state.loot.cycle = 1;
+    boss.resetStats();
+    const d1 = dmgOf(boss, atkId);
+    ok(hp0 === boss.def.hp && boss.hpMax === Math.round(hp0 * 1.4) && boss.hp === boss.hpMax && boss.poiseMax === Math.round(poise0 * 1.4), `${id} cycle 1: hp ${hp0} -> ${boss.hpMax}, poise ${poise0} -> ${boss.poiseMax}`);
+    ok(d0 === boss.def.attacks[atkId].dmg && Math.abs(d1 - d0 * 1.4) < 1e-6, `${id} cycle 1: ${atkId} damage ${d0} -> ${d1}`);
+    game.state.loot.cycle = 2;
+    boss.resetStats();
+    ok(boss.hpMax === Math.round(hp0 * 1.96) && Math.abs(boss.cycMul - 1.96) < 1e-9, `${id} cycle 2: x1.96`);
+  }
+  const root = B.bosses.root;
+  game.state.loot.cycle = 1; root.resetStats();
+  ok(root.hpMax === Math.round(root.def.phaseHp[0] * 1.4) && root.cores.every((c) => c.hpMax === Math.round(root.def.cores.hp * 1.4) && c.hp === c.hpMax), 'root cycle 1: phase pool and cores x1.4');
+  delete game.state.loot;
+  for (const id of ['scale', 'minkyu', 'root']) { B.bosses[id].resetStats(); }
+  ok(B.bosses.scale.hpMax === B.bosses.scale.def.hp && B.bosses.scale.cycMul === 1, 'no cycle: base numbers');
+}
+
 ok(!Object.values(B.bosses).some((b) => !finite(b)), 'all bosses finite after sims');
 console.log(`\n${checks - fails}/${checks} checks passed`);
 process.exit(fails ? 1 : 0);

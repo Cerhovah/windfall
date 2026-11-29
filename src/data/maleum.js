@@ -192,7 +192,7 @@ export const TRAIT_NAMES = {
 export const GODS = {
   hime: { name: '희미', title: '등잔의 여신', skill: '남은 불씨', taboo: '흰 등에서 쉬지 말 것', curse: '등불 기름 소모 +30%', desc: '12초 무기 화염. 적중마다 화상, 시체 즉시 소각. 재사용 35초.' },
   dolabom: { name: '돌아봄', title: '뒷걸음의 신', skill: '되짚는 걸음', taboo: '뒤로 구르지 말 것', curse: '최대 기력 −15%', desc: '3초 전 위치·체력으로 복귀. 재사용 40초.' },
-  ippalmun: { name: '이빨문', title: '굶주린 문지기', skill: '삼키는 일격', taboo: '원주민 음식을 먹지 말 것', curse: '화덕 휴식 시 병 1개 덜 충전', desc: '다음 강공격이나 꺾기에 흡혈 25%, 붕괴 +20. 재사용 20초.' },
+  ippalmun: { name: '이빨문', title: '굶주린 문지기', skill: '삼키는 일격', taboo: '원주민 음식을 먹지 말 것', curse: '화덕 휴식 시 병 1개 덜 충전', desc: '다음 강공격이나 마무리 일격에 흡혈 25%, 붕괴 +20. 재사용 20초.' },
   kkoribaram: { name: '꼬리바람', title: '바람의 잔해', skill: '잿바람 활공', taboo: '같은 날 두 번 죽지 말 것', curse: '낙하 피해 ×2', desc: '활공 해금, 활공 중 내려찍기. 재사용 없음.' },
   jamgim: { name: '잠김', title: '물에 잠긴 어머니', skill: '물그림자', taboo: '호위 의뢰를 실패하지 말 것', curse: '소금물 병 회복 −20%', desc: '구른 자리에 미끼 분신 3초. 재사용 18초.' },
   beongeori: { name: '벙어리종', title: '침묵의 종', skill: '무음 보행', taboo: '대화에서 거짓 선택지를 고르지 말 것', curse: '대화 선택지 1개 무작위 잠김', desc: '8초 은신, 해제 시 포효. 재사용 45초.' },

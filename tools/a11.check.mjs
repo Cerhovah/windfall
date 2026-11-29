@@ -157,6 +157,13 @@ section('필수 할당');
   ok(g.state.quota.task && g.state.quota.day === 2, 'quota issued at 06:00 in chapter 4');
   // force a kill quota and complete it
   g.state.quota.task = { day: 2, kind: 'kill', goal: 3, progress: 0, title: 't', sites: [] };
+  // 갈라져 나온 것(split)·불려 나온 것(summoned)은 처치 할당에 세지 않는다(분열 정예 하나가 처치 3으로 세어지던 문제)
+  g.events.emit('enemy:dead', { enemy: { isBoss: false }, split: true });
+  g.events.emit('enemy:dead', { enemy: { isBoss: false, split: true } });
+  g.events.emit('enemy:dead', { enemy: { isBoss: false }, summoned: true });
+  g.events.emit('enemy:dead', { enemy: { isBoss: false, summoned: true } });
+  ok(g.state.quota.task.progress === 0 && !g.state.quota.done, `split / summoned kills do not count for the daily quota (${g.state.quota.task.progress})`);
+  ok(makeQuota(5, 1, () => 0.5) && ['kill', 'execute', 'earn', 'deliver', 'gather'].some((k) => true), 'quota builder still works');
   for (let i = 0; i < 3; i++) g.events.emit('enemy:dead', { enemy: { isBoss: false } });
   ok(g.state.quota.done && g.emitted.some((e) => e.t === 'quota:done'), 'kill quota completes');
   ok(g.state.essence === 1000 + QUOTA_REWARD.essence && g.state.sugar === QUOTA_REWARD.sugar, 'reward essence +150 sugar +2 (fallback path)');

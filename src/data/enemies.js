@@ -120,7 +120,7 @@ export const ENEMIES = {
     ],
   },
   deer: {
-    id: 'deer', name: '짓무른 사슴', grade: '중품', model: 'deer', regions: [3],
+    id: 'deer', name: '짓무른 사슴', grade: '중품', model: 'deer', regions: [3, 4, 5],
     hp: 130, atk: 22, poiseMax: 50, armor: 15, speed: 2.8, walk: 1.3, charge: 7.5, essence: 45,
     sense: { sound: 20 / 12, sight: 8 }, radius: 0.7, height: 1.8, group: [1, 1], leash: 55, turn: 3.2, pool: 4,
     desc: '가죽이 짓물러 뼈가 비치는 사슴. 소리 나는 곳으로 곧장 들이받는다.',
@@ -142,7 +142,7 @@ export const ENEMIES = {
     ],
   },
   pilgrim: {
-    id: 'pilgrim', name: '눈 없는 순례자', grade: '중품', model: 'pilgrim', regions: [3],
+    id: 'pilgrim', name: '눈 없는 순례자', grade: '중품', model: 'pilgrim', regions: [3, 4, 5],
     hp: 100, atk: 24, poiseMax: 50, armor: 10, speed: 6.0, walk: 2.0, essence: 40,
     sense: { sound: 26 / 12, soundOnly: true, ignoreLight: true }, radius: 0.45, height: 2.05, group: [1, 1], leash: 50, turn: 4,
     blind: true, pool: 4,
@@ -153,7 +153,7 @@ export const ENEMIES = {
     ],
   },
   wolf: {
-    id: 'wolf', name: '재눈 늑대', grade: '중품', model: 'wolf', regions: [4],
+    id: 'wolf', name: '재눈 늑대', grade: '중품', model: 'wolf', regions: [4, 5],
     hp: 70, atk: 16, poiseMax: 30, armor: 0, speed: 8.0, walk: 2.4, essence: 25,
     sense: { sight: 22, sound: 1, smell: true, smellMin: 6 }, radius: 0.5, height: 0.95, group: [3, 4], leash: 60, turn: 7,
     pack: true, pool: 8,
@@ -189,7 +189,7 @@ export const ENEMIES = {
     ],
   },
   hunter: {
-    id: 'hunter', name: '작황표 사냥꾼', grade: '경쟁 낙과', model: 'hunter', regions: [1, 2],
+    id: 'hunter', name: '작황표 사냥꾼', grade: '경쟁 낙과', model: 'hunter', regions: [1, 2, 4, 5],
     hp: 260, atk: 28, poiseMax: 100, armor: 15, speed: 4.6, walk: 1.8, essence: 150,
     sense: { sight: 24, sound: 1.2 }, radius: 0.42, height: 1.75, group: [1, 1], leash: 60, turn: 6,
     human: true, dodge: { chance: 0.35, cooldown: 2.2, dist: 3.2, dur: 0.45 }, parry: 0.25, flasks: 2, nameTag: true, pool: 4,
@@ -290,12 +290,13 @@ export const SPAWN_ZONES = [
   { id: 's3c', region: 3, x: -700, z: -190, r: 70, n: 3, table: [['deer', 1, 1], ['chaff', 2, 3]] },
   { id: 's3d', region: 3, x: -610, z: -440, r: 60, n: 3, table: [['pilgrim', 2, 2.5], ['deer', 1, 1]] },
   // 4 재눈 고원
-  { id: 'g4a', region: 4, x: -60, z: -500, r: 60, n: 2, table: [['wolf', 2, 2.5], ['shell', 1, 0.8]] },
-  { id: 'g4b', region: 4, x: 70, z: -700, r: 80, n: 3, table: [['wolf', 3, 3]] },
-  { id: 'g4c', region: 4, x: -210, z: -760, r: 70, n: 2, table: [['wolf', 2, 2], ['chaff', 1, 1.6]] },
-  { id: 'g4d', region: 4, x: 130, z: -560, r: 60, n: 2, table: [['shell', 2, 1.6], ['wolf', 1, 1.4]] },
+  // 넷째 칸 'skirmish': 거리를 두고 틈만 노리는 견제 역할로 나온다(무리에 다른 박자를 섞는다)
+  { id: 'g4a', region: 4, x: -60, z: -500, r: 60, n: 2, table: [['wolf', 2, 2.5], ['shell', 1, 0.8], ['hunter', 0.7, 0.5, 'skirmish']] },
+  { id: 'g4b', region: 4, x: 70, z: -700, r: 80, n: 3, table: [['wolf', 2, 2.2], ['deer', 1, 0.8], ['chaff', 1, 1.6]] },
+  { id: 'g4c', region: 4, x: -210, z: -760, r: 70, n: 2, table: [['wolf', 1.5, 1.6], ['pilgrim', 1, 1.4], ['chaff', 1, 1.6]] },
+  { id: 'g4d', region: 4, x: 130, z: -560, r: 60, n: 2, table: [['shell', 1.5, 1.2], ['deer', 1, 0.8], ['hunter', 0.8, 0.6, 'skirmish'], ['wolf', 0.6, 1]] },
   // 5 깊은목 테두리
-  { id: 'd5a', region: 5, x: 0, z: 0, ring: [150, 215], n: 5, table: [['shell', 3, 2.4], ['chaff', 2, 3]] },
+  { id: 'd5a', region: 5, x: 0, z: 0, ring: [150, 215], n: 6, table: [['shell', 2, 1.6], ['chaff', 1.5, 2.4], ['pilgrim', 1.2, 1.6], ['hunter', 1, 0.8, 'skirmish'], ['wolf', 1, 1.4], ['deer', 0.8, 0.6]] },
   // 밤 엘리트: 지역마다 거둠이 1, 핏빛 달 밤에 1 추가
   { id: 'e0', region: 0, x: -430, z: 470, r: 90, n: 1, elite: true, table: [['reaper', 1, 1]] },
   { id: 'e1', region: 1, x: 600, z: 590, r: 90, n: 1, elite: true, table: [['reaper', 1, 1]] },
@@ -339,15 +340,21 @@ export function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i
 export function clockHpMul(clock) { return 1 + Math.min(0.2, 0.02 * Math.max(0, clock || 0)); }
 
 /** 지역·시계 스케일 수치 */
-export function scaleStats(def, region = 0, clock = 0, extraMul = 1) {
+/** 다음 회차 배율: 회차마다 적의 체력·피해·붕괴가 ×1.4 (스폰 때 한 번 정해진다) */
+export const CYCLE_MUL = 1.4;
+export function cycleMul(cycle) { const c = Math.max(0, Math.min(20, cycle | 0)); return c > 0 ? Math.pow(CYCLE_MUL, c) : 1; }
+
+/** 지역·시계 스케일 수치. extraMul: 레벨 배율(정예 등, 진액에도 곱한다). cycMul: 회차 배율(체력·피해·붕괴에만 곱한다). */
+export function scaleStats(def, region = 0, clock = 0, extraMul = 1, cycMul = 1) {
   const ri = Math.max(0, Math.min(REGION_MUL.length - 1, region | 0));
   const rm = REGION_MUL[ri] * extraMul;
   return {
-    hpMax: Math.round(def.hp * rm * clockHpMul(clock)),
-    dmgMul: rm,
-    poiseMax: Math.round(def.poiseMax * (1 + (rm - 1) * 0.5)),
+    hpMax: Math.round(def.hp * rm * clockHpMul(clock) * cycMul),
+    dmgMul: rm * cycMul,
+    poiseMax: Math.round(def.poiseMax * (1 + (rm - 1) * 0.5) * cycMul),
     essence: Math.max(1, Math.round(def.essence * rm * ESSENCE_REGION_MUL[ri])),
     regionMul: rm,
+    cycleMul: cycMul,
   };
 }
 
@@ -439,6 +446,11 @@ export function pickKind(table, night, rng) {
   for (const t of table) { r -= night ? t[2] : t[1]; if (r <= 0) return t[0]; }
   return table[table.length - 1][0];
 }
+/** 구역 표가 그 종류에 붙인 역할('skirmish' 등). 없으면 null. */
+export function tableRole(table, kind) {
+  for (const t of table) if (t[0] === kind) return t[3] || null;
+  return null;
+}
 
 /** 무리 크기 */
 export function groupSize(def, night, rng) {
@@ -494,14 +506,14 @@ function siteOk(x, z, zn, env, sites, restR) {
  *  caller: 증원을 부를 수 있다, flank: 등 뒤로 돈다, skittish: 거리를 두고 틈만 노린다,
  *  tricks: 습관 대응 수단(delay 늦춘 휘두름, again 한 번 더, feint 속임 동작, red 튕겨내기 불가 변형) */
 const TEMPER = {
-  chaff: { morale: 0.6, coward: 0.3, caller: true, flank: true, tricks: ['again'] },
-  unripe: {},
+  chaff: { morale: 0.6, coward: 0.3, caller: true, flank: true, tricks: ['again', 'delay'] },
+  unripe: { tricks: ['delay'] },
   shell: { morale: 0.25, caller: true, flank: true, tricks: ['delay', 'feint', 'red'] },
   crab: { morale: 0.3, tricks: ['delay'] },
   deer: { tricks: ['delay'] },
   mole: {},
   pilgrim: { tricks: ['delay', 'feint'] },
-  wolf: { morale: 1, coward: 0.3, tricks: ['again'] },
+  wolf: { morale: 1, coward: 0.3, tricks: ['again', 'delay'] },
   seedbug: { skittish: true },
   reaper: { tricks: ['delay', 'feint'] },
   hunter: { flank: true, tricks: ['delay', 'feint', 'red'] },
@@ -524,7 +536,13 @@ export const TACTICS = {
   callDelayMin: 6, callDelayMax: 11, callTime: 1.8, callGroup: 3,
   punishCd: 4,           // 병·헛친 강공격 응징 간격
   punishRange: 8,
+  punishChance: [0.2, 0.5], // 응징 돌진 확률(난이도 0 → 1)
   trickCd: 5, trickGlobalCd: 2,
+  trickEvery: [28, 18],  // 한 가지 방어만 쓰는 플레이어에게 변형이 나오는 간격(초, 난이도 0 → 1)
+  trickFirst: 0.6,       // 습관을 알아챈 직후 첫 변형은 간격의 이만큼이 이미 찬 것으로 본다
+  trickCueTimes: 3,      // 변형마다 처음 이 횟수만큼은 머리 위 표식과 한 줄 안내를 붙인다
+  waverTime: [1.8, 2.8], // 사기가 꺾여 주춤하는 시간(초)
+  waverPoise: 0.5,       // 주춤하는 적의 붕괴 게이지를 최대치의 이만큼까지 채운다(쉽게 무너진다)
   habitHalfLife: 14,     // 방어 습관 기억 반감기(초)
   habitMin: 3,           // 이만큼 쌓여야 습관으로 본다
   fightReset: 8,         // 교전이 이만큼 끊기면 습관·호출을 지운다
@@ -540,16 +558,27 @@ export const AFFIXES = {
   leech: { id: 'leech', name: '흡혈', color: '#7a3f73', desc: '공격을 맞히면 체력을 되찾는다.', healFrac: 0.12 },
   volatile: { id: 'volatile', name: '폭발', color: '#b8a13a', desc: '쓰러진 뒤 붉게 부풀다가 터진다.', fuse: 1.2, radius: 3.2, dmgMul: 1.2 },
   split: { id: 'split', name: '분열', color: '#7f9a4a', desc: '쓰러지면 작은 둘로 갈라진다.', n: 2, scale: 0.62, levelMul: 0.5 },
-  shield: { id: 'shield', name: '보호막', color: '#9fb6c9', desc: '강공격이나 튕겨내기로 깨기 전에는 피해가 거의 들어가지 않는다.', absorb: 0.85 },
+  shield: { id: 'shield', name: '보호막', color: '#9fb6c9', desc: '강공격이나 튕겨내기, 반격으로 깨기 전에는 피해가 거의 들어가지 않는다.', absorb: 0.85 },
   command: { id: 'command', name: '지휘', color: '#d8cfa8', desc: '살아 있는 동안 주변 적을 재촉한다.', radius: 10, cdMul: 0.7, moveMul: 1.15 },
+  bond: { id: 'bond', name: '결속', color: '#c98a5e', desc: '곁의 적 하나와 이어져 있다. 6 m 안에 붙어 있으면 둘 다 단단해지고 빨라진다. 떼어 놓거나 하나를 먼저 쓰러뜨린다.', radius: 6, seek: 14, absorb: 0.5, cdRate: 1.3 },
+  plate: { id: 'plate', name: '철갑', color: '#7d8fa3', desc: '정면에서 치면 피해가 크게 줄어든다. 등 뒤를 치거나 튕겨낸 직후에 친다.', front: 0.3, frontCos: 0.2, openTime: 1.6 },
 };
+// 분열·흡혈은 싸움만 길어져서 무작위 굴림에서 뺐다(지정 스폰에서는 계속 쓸 수 있다).
+AFFIXES.leech.legacy = true; AFFIXES.split.legacy = true;
 export const AFFIX_IDS = Object.keys(AFFIXES);
+/** 무작위로 붙는 접사 */
+export const AFFIX_ROLL = AFFIX_IDS.filter((id) => !AFFIXES[id].legacy);
 export const ELITE = { label: '정예', hpMul: 1.3, scale: 1.12, essencePerAffix: 0.5, minChapter: 3 };
 
 /** 이 종류에 붙일 수 있는 접사인가 */
-export function affixAllowed(def, id, have = null) {
+export function affixAllowed(def, id, have = null, solo = false) {
   if (!def || !AFFIXES[id]) return false;
   if (have && have.includes(id)) return false;
+  // 결속은 짝이 있어야 한다: 혼자 다니는 종류·혼자 나온 무리에는 붙이지 않는다
+  if (id === 'bond' && (solo || def.elite || def.burrows || def.id === 'seedbug' || (def.group?.[1] || 1) < 2)) return false;
+  // 철갑은 이미 정면 방어가 있는 종류(방패·딱지)와 보호막에는 겹치지 않는다
+  if (id === 'plate' && (def.shield || def.frontShield || def.burrows || def.id === 'seedbug')) return false;
+  if (have && ((id === 'plate' && have.includes('shield')) || (id === 'shield' && have.includes('plate')))) return false;
   if (id === 'split' && (def.elite || def.burrows || def.human || def.id === 'seedbug' || (def.pool || 6) < 4)) return false;
   if (id === 'shield' && (def.shield || def.frontShield)) return false;
   if (have && ((id === 'shield' && have.includes('sturdy')) || (id === 'sturdy' && have.includes('shield')))) return false;
@@ -557,10 +586,10 @@ export function affixAllowed(def, id, have = null) {
   return true;
 }
 /** 접사 n개를 겹치지 않게 고른다 */
-export function rollAffixes(def, n, rng = Math.random) {
+export function rollAffixes(def, n, rng = Math.random, solo = false) {
   const out = [];
   for (let k = 0; k < n; k++) {
-    const pool = AFFIX_IDS.filter((id) => affixAllowed(def, id, out));
+    const pool = AFFIX_ROLL.filter((id) => affixAllowed(def, id, out, solo));
     if (!pool.length) break;
     out.push(pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))]);
   }
@@ -632,18 +661,20 @@ export function trickable(a) {
  * 습관 대응 고르기. tricks: 종류가 가진 수단, style: habitStyle 결과, diff: 0..1 난이도, locked: 이 적이 이미 쓴 계열('catch'|'bait')
  * 구르기 습관 → delay / again(구르기 잡기), 튕겨내기 습관 → feint / red. 한 적은 한 교전에서 한 계열만 쓴다.
  */
-export function pickTrick(tricks, style, diff, rng, a, locked = null) {
+export function pickTrick(tricks, style, diff, rng, a, locked = null, force = false) {
   if (!tricks || !style || diff < 0.05 || !trickable(a)) return null;
   if (style === 'dodge' && locked !== 'bait') {
-    if (rng() > 0.25 + 0.35 * diff) return null;
+    if (!force && rng() > 0.25 + 0.35 * diff) return null;
     const canAgain = tricks.includes('again') && !a.next, canDelay = tricks.includes('delay');
     if (canAgain && canDelay) return rng() < 0.5 ? 'again' : 'delay';
     return canDelay ? 'delay' : canAgain ? 'again' : null;
   }
   if (style === 'parry' && locked !== 'catch') {
-    const r = rng();
     const pRed = tricks.includes('red') && diff >= 0.2 ? 0.08 + 0.12 * diff : 0;
     const pFeint = tricks.includes('feint') ? 0.22 + 0.3 * diff : 0;
+    // force: 때가 찼으니 반드시 하나를 고른다(비율은 그대로)
+    const r = rng() * (force ? pRed + pFeint : 1);
+    if (force && pRed + pFeint <= 0) return null;
     if (r < pRed) return 'red';
     if (r < pRed + pFeint) return 'feint';
   }
@@ -662,15 +693,18 @@ export function attackVariant(a, kind) {
   Object.defineProperty(a, key, { value: v, enumerable: false });
   return v;
 }
-/** 사기 붕괴 판정. cause: 'leader'|'elite'|'execute'. 반환 'flee' | 'waver' | null */
+/**
+ * 사기 붕괴 판정. cause: 'leader'|'elite'|'execute'. 반환 'waver' | null
+ * 약한 적은 달아나지 않는다. 주춤하며 뒷걸음질하고(공격하지 않는다) 쉽게 무너진다. 쫓아가서 잡을 일이 없다.
+ */
 export function moraleRoll(def, cause, remaining, hpFrac, rng = Math.random) {
   const m = def.morale || 0;
   if (m <= 0) return null;
-  if (def.pack && cause !== 'execute') return 'flee';
+  if (def.pack && cause !== 'execute') return 'waver';
+  // 달아나던 몫이 주춤으로 바뀌었다. 두 번째 굴림(기질만큼)은 나머지 가운데 일부를 더 주춤하게 한다: 쭉정이 77~85%, 껍데기 병사 38~45%, 늑대 전부.
   const base = cause === 'execute' ? 0.2 : remaining <= 2 ? 0.75 : 0.5;
-  const pFlee = Math.min(0.95, base * m * 1.4 + (hpFrac < 0.5 ? 0.15 : 0));
-  if (rng() < pFlee) return 'flee';
-  return rng() < Math.min(1, m * 1.6 + 0.2) ? 'waver' : null;
+  if (rng() < Math.min(0.95, base * m * 1.4 + (hpFrac < 0.5 ? 0.15 : 0))) return 'waver';
+  return rng() < Math.min(1, m) ? 'waver' : null;
 }
 /** 예상 접촉 시각 tc가 다른 공격(others[0..n))과 gap 안에서 겹치면 뒤로 미룬 값을 돌려준다 */
 export function staggerContact(tc, others, n, gap = TACTICS.contactGap) {

@@ -22,7 +22,7 @@ export const ACHIEVEMENTS = [
   { id: 'nameless', name: '무기명', after: '아무도 부르지 못하는 이름', desc: '이름 글자 전부 정산', title: '0417호', cond: { ev: 'burnNameAll' } },
   { id: 'parry10', name: '반사 신경', after: '몸이 먼저 기억한 것', desc: '튕겨내기 10회', title: '튕기는 손', cond: { ev: 'parry', n: 10 } },
   { id: 'broken', name: '균형 붕괴', after: '무너지는 것을 처음 본 날', desc: '위협 개체 붕괴 유도', title: '붕괴 유도자', cond: { ev: 'broken', n: 1 } },
-  { id: 'execute', name: '정리 작업', after: '꺾인 목의 무게', desc: '꺾기 1회', title: '정리 담당', cond: { ev: 'execute', n: 1 } },
+  { id: 'execute', name: '정리 작업', after: '꺾인 목의 무게', desc: '마무리 일격 1회', title: '정리 담당', cond: { ev: 'execute', n: 1 } },
   { id: 'ripen5', name: '숙성 5단계', after: '다섯 번 껍질을 낸 날', desc: '숙성 5 도달', title: '중숙', cond: { ev: 'ripen', n: 5 } },
   { id: 'ripen10', name: '숙성 10단계', after: '열 번 껍질을 낸 날', desc: '숙성 10 도달', title: '만숙', cond: { ev: 'ripen', n: 10 } },
   { id: 'scale', name: '선별관 교체', after: '저울을 부순 날', desc: "대형 개체 '저울' 처리", title: '저울 너머', cond: { ev: 'boss', id: 'scale' } },

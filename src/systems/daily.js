@@ -22,7 +22,7 @@ export const QUOTA_KINDS = {
   lamps: { title: (n) => `흰 등 ${n}곳 방문`, goal: () => 2, unit: '곳' },
   pay: { title: (n) => `진액 ${n} 납부`, goal: (ch) => 300 + Math.max(0, ch - 4) * 100, unit: '' },
   earn: { title: (n) => `진액 ${n} 수급`, goal: (ch, r) => 400 + Math.floor(r() * 3) * 50 + (ch - 4) * 150, unit: '' },
-  execute: { title: (n) => `꺾기 ${n}회`, goal: (ch) => 3 + Math.floor(Math.max(0, ch - 4) / 2), unit: '회' },
+  execute: { title: (n) => `마무리 일격 ${n}회`, goal: (ch) => 3 + Math.floor(Math.max(0, ch - 4) / 2), unit: '회' },
 };
 const KIND_ORDER = ['kill', 'lamps', 'pay', 'earn', 'execute', 'kill'];
 
@@ -60,7 +60,8 @@ export const dailySystem = {
     this._pendingCheck = true;
     const ev = game.events;
     ev.on('time:hour', (e) => { if (e && e.h === QUOTA_HOUR) this._rollover(e.day ?? game.sky?.day ?? 1); });
-    ev.on('enemy:dead', (p) => { const e = p?.enemy || p; if (!e?.isBoss) this._progress('kill', 1); });
+    // 갈라져 나온 것(split)·불려 나온 것(summoned)은 처치 할당에 세지 않는다(한 마리가 세 번 세어지지 않게)
+    ev.on('enemy:dead', (p) => { const e = p?.enemy || p; if (!e?.isBoss && !(p?.split || p?.summoned || e?.split || e?.summoned)) this._progress('kill', 1); });
     ev.on('combat:execute', () => this._progress('execute', 1));
     ev.on('essence', (p) => { const d = +p?.delta || 0; if (d > 0 && p?.src !== 'quota') this._progress('earn', d); });
     ev.on('rest', (p) => this._onRest(p));

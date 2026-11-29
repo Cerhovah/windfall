@@ -117,15 +117,19 @@ export function buildMemoryList(job = 'conv', letters = ['정', '다', '온']) {
 
 // ------------------------------------------------------------------ 숙성 곡선 (GDD 10.3)
 export const RIPEN_MAX = 30;
-export const RIPEN_HP_COST = 8;          // 대가 '최대 체력 −8 영구'(지구 1포인트 = 체력 +8이므로 이 대가로는 체력이 늘지 않는다)
+export const RIPEN_HP_COST = 12;         // 대가 '최대 체력 −12 영구'. 지구 1포인트 = 체력 +8이므로, 받은 포인트를 지구에 넣어도 체력 4가 깎인다(기억을 아끼는 값)
 export const RIPEN_MEMORY_SUGAR = 2;     // 기억을 태워 숙성하면 당도 +2(익을수록 수확에 가까워진다)
-export const RIPEN_HP_CAP = 40;          // 이 대가로 누적 가능한 상한
+export const RIPEN_HP_CAP = 36;          // 이 대가로 누적 가능한 상한(세 번까지)
 export const RIPEN_REFUSE_HUSK = 5;      // 거부 5회 → 쭉정이 해금
 export const SKILL_OFFER_LEVELS = [3, 6, 10, 14];
 
-/** 곡선 계수(F1 패널·밸런스 조정용). b는 GDD 10.3 예시 비용(10→11 약 551, 15→16 약 1,148)에 맞춘 1.18. tools/combat.sim.mjs가 경제 대비 도달 숙성을 출력한다. */
-export const RIPEN_CURVE = { a: 80, b: 1.18, c: 20 };
-/** need(L→L+1) = round(80 × 1.18^(L−1) + 20 × L) */
+/**
+ * 곡선 계수(F1 패널·밸런스 조정용). b 1.30: GDD 21 수입(10화까지 18,000)으로 메인 클리어 숙성이 목표 14~17 안에 든다
+ * (강화·교체에 쓰면 15, 숙성에만 쓰면 16, 사이드까지 전부 하면 17. b 1.18은 20~22, 1.25는 17~18이었다).
+ * tools/combat.sim.mjs가 경제 대비 도달 숙성과 3.5시간 한 판의 숙성을 출력하고 확인한다.
+ */
+export const RIPEN_CURVE = { a: 80, b: 1.30, c: 20 };
+/** need(L→L+1) = round(80 × 1.30^(L−1) + 20 × L) */
 export function ripenNeed(L) {
   if (L >= RIPEN_MAX) return Infinity;
   return Math.round(RIPEN_CURVE.a * Math.pow(RIPEN_CURVE.b, L - 1) + RIPEN_CURVE.c * L);

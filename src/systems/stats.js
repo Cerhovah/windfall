@@ -6,7 +6,7 @@ import {
   ORIGINS, ORIGIN_ORDER, MEMORY_KIND, buildMemoryList, ripenNeed, RIPEN_MAX, RIPEN_HP_COST, RIPEN_HP_CAP,
   RIPEN_REFUSE_HUSK, SKILL_OFFER_LEVELS, MASTERY_STEPS, masteryLevelOf, MASTERY_POWER, MASTERY_RECOVERY, DEFAULT_REG_NO, NAME_PREFIX, RIPEN_MEMORY_SUGAR, NAME_LETTER_STAT,
 } from '../data/memories.js';
-import { TRAITS, TRAIT_ORDER, TRAIT_SLOTS } from '../data/traits.js';
+import { TRAITS, TRAIT_ORDER, TRAIT_SLOTS, PERKS, PERK_ORDER, PERK_EVERY, perkAtLevel, perkOffer } from '../data/traits.js';
 import { skillDamage as skillDamageCalc } from '../data/items.js';
 import { h } from '../ui/ui.js';
 import { darkness } from '../data/creatures.js';
@@ -30,7 +30,7 @@ function isPoisonZone(src) {
 // ------------------------------------------------------------------ 시스템 문구 (마름 문체 3단계: s1 / s2 / s3)
 // GDD 5.4 표에 있는 키는 systemUI.say(key)로 보내고, 여기 없는 A5 전용 문구는 단계별 세 벌을 직접 고른다.
 const SAY_FALLBACK = {
-  'levelup.offer': '[안내] 숙성이 가능합니다. 정산 비용: 기억 1건.',
+  'levelup.offer': '[안내] 숙성(레벨 업)이 가능합니다. 정산 비용: 기억 1건.',
   'levelup.done': '[안내] 숙성 {n}단계를 축하합니다.',
   'levelup.refuse': '[안내] 숙성을 보류하였습니다. 다음 기회를 안내하겠습니다.',
   'memory.burn': "[안내] 항목 '{m}'{m~이/가} 정산되었습니다.",
@@ -40,8 +40,8 @@ const SAY_FALLBACK = {
   'shop.noreturn': '[안내] 반품 불가.',
 };
 export const LINES = {
-  'ripen.locked': ['[안내] 숙성 자격: 선별 통과 후 부여.', '[통지] 숙성 자격 없음.', '[수확] 아직 덜 익었다.'],
-  'ripen.short': ['[안내] 진액 부족. 필요 {need}.', '[통지] 진액 부족. {need} 필요.', '[수확] 더 모아 와라. {need}.'],
+  'ripen.locked': ['[안내] 숙성(레벨 업) 자격: 선별 통과 후 부여.', '[통지] 숙성 자격 없음.', '[수확] 아직 덜 익었다.'],
+  'ripen.short': ['[안내] 진액(경험치) 부족. 필요 {need}.', '[통지] 진액 부족. {need} 필요.', '[수확] 더 모아 와라. {need}.'],
   'ripen.max': ['[안내] 숙성 상한에 도달하였습니다.', '[통지] 숙성 상한.', '[수확] 다 익었다.'],
   'ripen.husk': ['[안내] 숙성 대상이 아닙니다.', '[통지] 분류 외 개체.', '[수확] 껍질뿐이군.'],
   'ripen.offer2': ['[안내] 정산 비용: 기억 1건.', '[통지] 비용: 기억 1건.', '[수확] 껍질을 내놓아라.'],
@@ -133,6 +133,11 @@ export function ensureStyle() {
 .wf-cell.burned{background:repeating-linear-gradient(-14deg,#070709 0 7px,#101013 7px 10px);color:#2f323a;cursor:default;text-decoration:line-through;border-color:#16181d}
 .wf-cell.burned .k,.wf-cell.burned .b{color:#2a2d34}
 .wf-cell.regained{border-style:dashed}
+.wf-perks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0 4px}
+.wf-perkcell{min-height:96px;border-color:#8fa6c8;padding:10px}
+.wf-perkcell:hover{background:rgba(143,166,200,.16)}
+.wf-perkcell .nm{display:block;font-size:14px;color:#e9e4d8;margin:2px 0 6px}
+.wf-perkcell .b{font-size:12px;color:#cfe3ff;line-height:1.45}
 .wf-stat{display:inline-flex;gap:6px;align-items:center;border:1px solid #2c394d;padding:4px 8px}
 .wf-tag{font-size:11px;color:#7f93b3;border:1px solid #2c394d;padding:1px 6px}
 @keyframes wfRec{0%,100%{opacity:.15}50%{opacity:.8}}
@@ -180,11 +185,15 @@ export const statsSystem = {
   _checkT: 0,
   _sig: '',
   _modal: null,
+  _pk: {},            // 고른 특기의 정적 효과 합(perkFx). _pkSig가 바뀔 때만 다시 센다
+  _pkSig: null,
+  _pkDodgeT: 0,       // 특기 '회피 후 첫 공격 강화' 남은 초
+  _pkAtk: null,
 
   init(game) {
     this.game = game;
     const ev = game.events;
-    // 처치 진액은 enemies가 stats.addEssence(n, 'enemy:<kind>')로 직접 지급한다(블러드문·꺾기 배율 포함).
+    // 처치 진액은 enemies가 stats.addEssence(n, 'enemy:<kind>')로 직접 지급한다(블러드문·마무리 일격 배율 포함).
     // enemy:dead는 enemies가 지급하지 않은 경우(payload.granted 없음 + 직전 addEssence 기록 없음)에만 대신 지급한다.
     ev.on('enemy:dead', (p) => {
       if (!p || p.granted || p.essenceGranted || p.enemy?.isBoss) return;
@@ -197,7 +206,7 @@ export const statsSystem = {
     ev.on('boss:dead', (p) => {
       if (p?.id === 'scale') { game.setFlag('ripen.unlocked', true); game.setFlag('boss.scale', true); }
     });
-    // 피해 보정 훅(combat:modify): 꺾기 피해(잿불 이빨), 적 공격력(관측 대상), 그늘 계열 추가 피해(불지기 등)
+    // 피해 보정 훅(combat:modify): 마무리 일격 피해(잿불 이빨), 적 공격력(관측 대상), 그늘 계열 추가 피해(불지기 등)
     ev.on('combat:modify', (ctx) => this._modify(ctx));
     ev.on('player:parry', () => this._count('parry'));
     for (const t of ['ritual', 'hearth:ritual', 'salt:ritual', 'ritual:salt']) ev.on(t, () => this._count('ritual'));
@@ -215,7 +224,17 @@ export const statsSystem = {
       if (!(res > 0) || !pl || !isPoisonZone(p?.src) || !(p.dmg > 0)) return;
       pl.hp = Math.min(this.derived.hpMax, pl.hp + p.dmg * res);
     });
-    ev.on('player:death', () => this._count('deaths'));
+    ev.on('player:death', () => { this._count('deaths'); this._pkDodgeT = 0; });
+    // 특기(숙성 3단계마다 고른 것) 가운데 전투 이벤트로 발동하는 것들
+    ev.on('player:dodge', () => { if (this.hasPerk('after_dodge')) this._pkDodgeT = PERKS.after_dodge.dur; });
+    ev.on('player:block', () => { if (this.hasPerk('block_stamina')) this._perkStamina(PERKS.block_stamina.stamina); });
+    ev.on('enemy:broken', () => { const pl = game.player; if (pl && pl.state !== 'dead' && this.hasPerk('break_heal')) pl.heal?.(pl.hpMax * PERKS.break_heal.heal); });
+    ev.on('combat:kill', (p) => {
+      const pl = game.player;
+      if (!pl || pl.state === 'dead') return;
+      if (this.hasPerk('kill_stamina')) this._perkStamina(PERKS.kill_stamina.stamina);
+      if (p?.execute && this.hasPerk('finish_heal')) pl.heal?.(pl.hpMax * PERKS.finish_heal.heal);
+    });
     ev.on('flag', (p) => { if (p && typeof p.key === 'string') this._checkT = 0; });
     ev.on('charSetup:done', () => this._syncOrigin(true));
     ev.on('origin', () => this._syncOrigin(true));
@@ -223,6 +242,7 @@ export const statsSystem = {
 
   onNewGame(state, game) {
     this._ensureState(state);
+    this._pkDodgeT = 0; this._pkAtk = null; this._pkSig = null;
     this.applyOrigin(state.origin.job || 'conv', true);
     this._recompute(game);
     if (game.player) { game.player.hp = this.derived.hpMax; game.player.stamina = this.derived.staminaMax; }
@@ -232,6 +252,7 @@ export const statsSystem = {
     this._ensureState(state);
     this._rebuildList();
     this._memDirty = true;
+    this._pkDodgeT = 0; this._pkAtk = null; this._pkSig = null;
     this._recompute(game);
     if (game.player) game.player.hp = Math.min(this.derived.hpMax, state.hp?.cur > 0 ? state.hp.cur : this.derived.hpMax);
   },
@@ -247,6 +268,7 @@ export const statsSystem = {
     if (this._syncT <= 0 || dt === 0) { this._syncT = 0.25; this._syncOrigin(false); }
     this._recompute(game);
     this._justGranted = null;
+    if (this._pkDodgeT > 0 && game.mode === 'play') this._pkDodgeT -= dt;
     this._checkT -= dt;
     if (this._checkT <= 0) { this._checkT = 1; this._autoTraits(); this._payPendingRegain(); }
     this._glideStamina(dt, game);
@@ -277,11 +299,22 @@ export const statsSystem = {
   _modify(ctx) {
     if (!ctx) return;
     const d = this.derived;
+    const pl = this.game.player;
     if (ctx.incoming) {
       if (d.enemyDmgMul && d.enemyDmgMul !== 1) ctx.mul = (ctx.mul ?? 1) * d.enemyDmgMul;
+      // 특기 '빈사 시 피해 감소'
+      if (pl && pl.hpMax > 0 && pl.hp < pl.hpMax * PERKS.last_stand.hp && this.hasPerk('last_stand')) ctx.mul = (ctx.mul ?? 1) * PERKS.last_stand.takenMul;
       return;
     }
     if (ctx.kind === 'execute' && d.executeMul && d.executeMul !== 1) ctx.mul = (ctx.mul ?? 1) * d.executeMul;
+    // 특기: 회피 후 첫 공격(그 공격이 끝날 때까지), 체력이 가득인 적에게 넣는 타격. 둘은 서로 더한다.
+    let padd = 0;
+    const atk = pl?.attack || null;
+    if (this._pkDodgeT > 0 && ctx.kind !== 'execute') { this._pkDodgeT = 0; this._pkAtk = atk || 1; }
+    if (this._pkAtk) { if (this._pkAtk === 1 || this._pkAtk === atk) padd += PERKS.after_dodge.mul - 1; if (this._pkAtk !== atk) this._pkAtk = null; }
+    const e0 = ctx.dst;
+    if (e0 && e0.hpMax > 0 && e0.hp >= e0.hpMax && this.hasPerk('first_strike')) padd += PERKS.first_strike.mul - 1;
+    if (padd) ctx.mul = (ctx.mul ?? 1) * (1 + padd);
     const sh = this.game.sys.items?.charmFx?.('shadowDmg') || 0;
     if (sh > 0 && this.game.player?.lantern) {
       const e = ctx.dst, tags = e?.tags || e?.def?.tags;
@@ -336,6 +369,95 @@ export const statsSystem = {
     st.sys.counters = st.sys.counters || {};
     for (const k of ['refusals', 'ripenRefusals', 'achieveRefusals', 'watch']) if (typeof st.sys[k] !== 'number') st.sys[k] = 0;
     st.flags = st.flags || {};
+    // 특기: picks(고른 id), pending(아직 고르지 않은 수), offer(지금 보여 주는 셋)
+    if (!st.perks || typeof st.perks !== 'object') st.perks = {};
+    if (!Array.isArray(st.perks.picks)) st.perks.picks = [];
+    st.perks.picks = st.perks.picks.filter((id) => PERKS[id]);
+    if (typeof st.perks.pending !== 'number' || !(st.perks.pending >= 0)) st.perks.pending = 0;
+    if (!Array.isArray(st.perks.offer)) st.perks.offer = null;
+  },
+
+  // ---------------------------------------------------------------- 특기(숙성 3단계마다 셋 중 하나)
+  hasPerk(id) { return !!this.game?.state?.perks?.picks?.includes(id); },
+  /** 고른 특기 목록 [{id, name, text}] */
+  perks() { return (this.game.state.perks?.picks || []).map((id) => PERKS[id]).filter(Boolean); },
+  perkPending() { return this.game?.state?.perks?.pending | 0; },
+  /** 고른 특기의 정적 효과 합에서 key 값(없으면 0) */
+  perkFx(key) { return this._perkSum()[key] || 0; },
+  _perkSum() {
+    const picks = this.game?.state?.perks?.picks || [];
+    const sig = picks.join(',');
+    if (sig === this._pkSig) return this._pk;
+    const out = {};
+    for (const id of picks) { const f = PERKS[id]?.fx; if (f) for (const k in f) out[k] = (out[k] || 0) + f[k]; }
+    this._pkSig = sig; this._pk = out;
+    return out;
+  },
+  _perkStamina(n) { const pl = this.game.player; if (pl && typeof pl.stamina === 'number') pl.stamina = Math.min(pl.staminaMax ?? this.derived.staminaMax, pl.stamina + n); },
+  /** 다음 특기를 고르는 숙성 단계 */
+  nextPerkLevel() { const L = this.game.state.ripen || 1; return (Math.floor(L / PERK_EVERY) + 1) * PERK_EVERY; },
+  /** 지금 고를 수 있는 셋(고를 것이 없으면 []). 한 번 정해지면 고를 때까지 바뀌지 않는다. */
+  perkChoices() {
+    const st = this.game.state, K = st.perks;
+    if (!K || K.pending <= 0) return [];
+    const ok = Array.isArray(K.offer) && K.offer.length && K.offer.every((id) => PERKS[id] && !K.picks.includes(id));
+    if (!ok) {
+      let seed = 2166136261;
+      for (const ch of `${st.seed || ''}|${st.created || 0}|${K.picks.length}|${st.origin?.job || ''}`) { seed ^= ch.charCodeAt(0); seed = Math.imul(seed, 16777619) >>> 0; }
+      K.offer = perkOffer(K.picks, seed);
+    }
+    if (!K.offer.length) { K.pending = 0; K.offer = null; return []; }
+    return K.offer.map((id) => PERKS[id]);
+  },
+  /** 특기 하나를 고른다(지금 보여 주는 셋 가운데). 성공하면 true. */
+  pickPerk(id) {
+    const st = this.game.state, K = st.perks;
+    if (!K || K.pending <= 0 || !PERKS[id] || K.picks.includes(id)) return false;
+    if (!this.perkChoices().some((p) => p.id === id)) return false;
+    K.picks.push(id); K.pending--; K.offer = null;
+    this._recompute(this.game);
+    sfx(this.game, 'levelUp', { volume: 0.5 });
+    this.game.events.emit('stats:perk', { id, picks: K.picks.slice(), pending: K.pending });
+    return true;
+  },
+  /** HUD 버프 줄용: 특기가 걸어 둔 시간 버프 */
+  buffs() {
+    const out = [];
+    if (this._pkDodgeT > 0) out.push({ id: 'pk_after_dodge', name: '회피 후', left: this._pkDodgeT, max: PERKS.after_dodge.dur, ready: true });
+    else if (this._pkAtk) out.push({ id: 'pk_after_dodge', name: '회피 후', ready: true });
+    return out;
+  },
+  /** 특기 고르기 창(쉼터 메뉴·상태 탭에서 연다). 고를 것이 없으면 false. */
+  openPerkChoice(opts = {}) {
+    const g = this.game;
+    if (typeof document === 'undefined' || !g.ui?.openModal || !this.perkChoices().length) return false;
+    ensureStyle();
+    const root = h('div.wf-sys.wf-perk');
+    let closeFn = null;
+    const render = () => {
+      root.innerHTML = '';
+      root.appendChild(h('h3', {}, '[안내] 특기 선택'));
+      this._perkBlock(root, render, () => { if (!this.perkChoices().length && closeFn) closeFn(); });
+      root.appendChild(h('div.wf-rule'));
+      root.appendChild(h('div.wf-row', {}, h('span.wf-sp'), h('button.wf-btn', { onclick: () => closeFn && closeFn() }, '나중에 고른다')));
+    };
+    render();
+    closeFn = g.ui.openModal(root, { onClose: () => opts.onClose?.() });
+    return true;
+  },
+  /** 특기 선택 블록(숙성 화면·특기 창 공용): 셋 중 하나를 누르면 바로 정해진다. */
+  _perkBlock(root, rerender, after) {
+    const list = this.perkChoices();
+    if (!list.length) return false;
+    const K = this.game.state.perks;
+    root.appendChild(h('div.wf-line', {}, `[안내] 특기 하나를 고릅니다. 숙성 ${PERK_EVERY}단계마다 하나씩, 고르면 바꿀 수 없습니다.${K.pending > 1 ? ` (남은 선택 ${K.pending})` : ''}`));
+    const grid = h('div.wf-perks');
+    for (const p of list) {
+      grid.appendChild(h('button.wf-cell.wf-perkcell', { onclick: () => { if (this.pickPerk(p.id)) { rerender(); after?.(); } } },
+        h('span.k', {}, '특기'), h('span.nm', {}, p.name), h('span.b', {}, p.text)));
+    }
+    root.appendChild(grid);
+    return true;
   },
 
   _rebuildList() {
@@ -416,6 +538,7 @@ export const statsSystem = {
     const M = this._mem;
     const I = game.sys.items, C = game.sys.contracts, S = game.sys.maleumSkills;
     const fx = I?.fxSum?.() || null;        // 방어구·부적·등불·음식
+    const pk = this._perkSum();             // 고른 특기의 정적 효과
     const cf = C?.curseFx?.() || null;      // 계약 저주
     // traits (장착분만)
     let tAll = 0, tLowRegen = 0, tParry = 0, tLantern = 0, tSugar = 0, tEss = 0, tDetect = 0, tGlide = 0, tDeja = 0, tRest = 0, tEnemy = 0, tNight = 0, tComp = 0;
@@ -444,7 +567,7 @@ export const statsSystem = {
     d.staminaMax = Math.max(30, Math.min(160, Math.round(staBase * (1 + f(cf, 'staminaMaxMul')))));
     const p = game.player;
     const low = p && p.hp > 0 && p.hp < d.hpMax * 0.3;
-    d.staminaRegenMul = Math.max(0.3, ((35 + 0.5 * (d.dex - 10)) / 35) * (low ? 1 + tLowRegen : 1) + f(fx, 'staminaRegenAdd'));
+    d.staminaRegenMul = Math.max(0.3, ((35 + 0.5 * (d.dex - 10)) / 35) * (low ? 1 + tLowRegen : 1) + f(fx, 'staminaRegenAdd') + f(pk, 'staminaRegenAdd'));
     // weight
     d.weight = I?.gearWeight?.() ?? 9;
     d.capacity = 40 + 2 * (d.str - 10);
@@ -454,25 +577,25 @@ export const statsSystem = {
     let comp = 0;
     if (tComp && p) { const near = game.sys.companions?.anyNear?.(p.pos, 8) ?? game.sys.companions?.nearPlayer?.(8); if (near) comp = tComp; }
     d.companionDefense = comp;
-    d.defense = (I?.defense?.() ?? 8) + 2 * (d.vit - 10) + comp;
+    d.defense = (I?.defense?.() ?? 8) + 2 * (d.vit - 10) + comp + f(pk, 'defense');
     d.reqMet = I?.reqMet?.() ?? true;
-    d.dodgeCostAdd = (perkKey === 'dodgeCostAdd' ? perkVal : 0) + f(fx, 'dodgeCostAdd');
+    d.dodgeCostAdd = (perkKey === 'dodgeCostAdd' ? perkVal : 0) + f(fx, 'dodgeCostAdd') + f(pk, 'dodgeCostAdd');
     d.attackStaminaMul = d.reqMet ? 1 : 1.25;
     d.blockStaminaMul = Math.max(0.3, 1 - 0.01 * (d.str - 10) + (perkKey === 'blockStaminaMul' ? perkVal : 0) + f(fx, 'blockStaminaAdd'));
-    d.flaskMul = Math.max(0.2, 1 + (perkKey === 'flaskMul' ? perkVal : 0) + f(cf, 'flaskMul') + f(fx, 'flaskMul'));
+    d.flaskMul = Math.max(0.2, 1 + (perkKey === 'flaskMul' ? perkVal : 0) + f(cf, 'flaskMul') + f(fx, 'flaskMul') + f(pk, 'flaskMul'));
     d.fallDmgMul = C?.plunging ? 0 : Math.max(0, (1 + f(fx, 'fallDmgMul')) * (1 + f(cf, 'fallDmgMul')));
     d.nightVision = (perkKey === 'nightVision' ? perkVal : 0) + tNight;
     const husk = !!st.flags['husk.job'];
     d.sugarGainMul = Math.max(0.1, 1 - 0.015 * (d.wil - 10) + (perkKey === 'sugarGainMul' ? perkVal : 0) + tSugar) * (husk ? 0.4 : 1);
     d.essenceMul = 1 + f(fx, 'essenceMul') + tEss + f(tb, 'essenceMul');
     d.skillMul = 1 + 0.04 * (d.sen - 10);
-    d.parryWindowAdd = tParry + f(fx, 'parryWindowAdd');
+    d.parryWindowAdd = tParry + f(fx, 'parryWindowAdd') + f(pk, 'parryWindowAdd');
     // 밤 시야(야간 근무자의 눈 등): 어두울수록 등불 반경이 기본 반경 × nightVision만큼 넓어진다.
     let dark = 0;
     if (d.nightVision > 0) { try { dark = Math.max(darkness(game.sky?.hours ?? 12), game.sky?.nightness ?? 0); } catch (e) { dark = 0; } }
     d.nightLanternAdd = LANTERN_BASE_RANGE * d.nightVision * dark;
     d.lanternRadiusAdd = tLantern + f(fx, 'lanternRadiusAdd') + d.nightLanternAdd;
-    d.oilUseMul = Math.max(0.3, 1 + f(cf, 'oilUseMul') + f(fx, 'oilMul'));
+    d.oilUseMul = Math.max(0.3, 1 + f(cf, 'oilUseMul') + f(fx, 'oilMul') + f(pk, 'oilMul'));
     d.dejaLead = 0.3 + 0.3 * Math.min(1, Math.max(0, (d.sen - 10) / 30)) + tDeja;
     d.restHealAdd = tRest + f(fx, 'restHealAdd');
     d.enemyDmgMul = 1 + tEnemy;
@@ -511,7 +634,7 @@ export const statsSystem = {
     let v = n;
     const s = String(src || '');
     const kill = KILL_SOURCES.has(s) || s.startsWith('enemy:');
-    // 처치 진액: 특성·부적·칭호 배율만 곱한다. 블러드문 ×1.5와 꺾기 ×1.5는 enemies가 이미 곱해서 보낸다.
+    // 처치 진액: 특성·부적·칭호 배율만 곱한다. 블러드문 ×1.5와 마무리 일격 ×1.5는 enemies가 이미 곱해서 보낸다.
     if (n > 0 && kill) v *= this.derived.essenceMul;
     if (s.startsWith('enemy:')) this._justGranted = s;
     v = Math.round(v);
@@ -772,9 +895,11 @@ export const statsSystem = {
     }
     st.ripen++;
     st.stats.pts++;
+    // 숙성 3단계마다 특기 하나: 셋 중에 고른다(숙성 화면에서 바로, 또는 나중에 쉼터·상태 탭에서)
+    if (perkAtLevel(st.ripen) && st.perks.picks.length + st.perks.pending < PERK_ORDER.length) st.perks.pending++;
     this._recompute(g);
     sysSay(g, 'levelup.done', { n: st.ripen });
-    g.events.emit('stats:ripen', { level: st.ripen, cost: cost.type === 'hp' ? 'hp' : cost.id, nameLetter });
+    g.events.emit('stats:ripen', { level: st.ripen, cost: cost.type === 'hp' ? 'hp' : cost.id, nameLetter, perk: perkAtLevel(st.ripen) });
     if (first && !g.flag('hasol.firstRipen')) {
       g.setFlag('hasol.firstRipen', true);
       const line = nameLetter ? '…그건 팔지 마. 이름은 마지막까지 남겨 둬.' : '…다음엔 이름은 팔지 마.';
@@ -797,15 +922,16 @@ export const statsSystem = {
       const can = st.ripen < RIPEN_MAX && st.essence >= need && !st.flags['husk.job'];
       const hpUsed = st.hp.ripenPenalty || 0;
       const hpOk = hpUsed + RIPEN_HP_COST <= RIPEN_HP_CAP;
-      root.appendChild(h('h3', {}, '[안내] 숙성'));
+      root.appendChild(h('h3', {}, '[안내] 숙성(레벨 업)'));
       root.appendChild(h('div.wf-row', {},
         h('span', {}, `숙성 ${st.ripen}${st.ripen < RIPEN_MAX ? ` → ${st.ripen + 1}` : ''}`),
         h('span.wf-sp'),
-        h('span', { class: can ? '' : 'wf-warn' }, `진액 ${st.essence.toLocaleString()} / ${Number.isFinite(need) ? need.toLocaleString() : '—'}`)));
+        h('span', { class: can ? '' : 'wf-warn' }, `진액(경험치) ${st.essence.toLocaleString()} / ${Number.isFinite(need) ? need.toLocaleString() : '—'}`)));
       root.appendChild(h('div.wf-rule'));
       if (!ui.done) {
         root.appendChild(h('div.wf-line', {}, can ? '[안내] 숙성이 가능합니다.' : st.ripen >= RIPEN_MAX ? '[안내] 숙성 상한입니다.' : '[안내] 진액이 부족합니다.'));
-        root.appendChild(h('div.wf-line.wf-dim', {}, `[안내] 정산 비용: 대가 1건. 보상: 스탯 포인트 1. 기억으로 내면 당도 +${RIPEN_MEMORY_SUGAR}.`));
+        root.appendChild(h('div.wf-line.wf-dim', {}, `[안내] 정산 비용: 대가 1건. 보상: 스탯 포인트 1. 기억으로 내면 당도 +${RIPEN_MEMORY_SUGAR}(당도가 100이 되면 수확당한다).`));
+        root.appendChild(h('div.wf-line.wf-dim', {}, `[안내] 숙성 ${PERK_EVERY}단계마다 특기 하나를 셋 중에서 고릅니다. 다음 특기: 숙성 ${this.nextPerkLevel()}.`));
         // cost toggle
         const bMem = h('button.wf-btn', { class: ui.cost === 'memory' ? 'wf-btn on' : 'wf-btn', onclick: () => { ui.cost = 'memory'; render(); } }, '기억 1조각');
         const bHp = h('button.wf-btn', { class: ui.cost === 'hp' ? 'wf-btn on' : 'wf-btn', disabled: !hpOk, onclick: () => { ui.cost = 'hp'; ui.sel = null; render(); } }, `최대 체력 −${RIPEN_HP_COST}`);
@@ -841,7 +967,8 @@ export const statsSystem = {
             root.appendChild(row);
           }
         } else {
-          root.appendChild(h('div.wf-line.wf-dim', { style: { margin: '10px 0' } }, `최대 체력 ${this.derived.hpMax} → ${this.derived.hpMax - RIPEN_HP_COST}. 영구 적용.`));
+          root.appendChild(h('div.wf-line.wf-dim', { style: { margin: '10px 0 2px' } }, `최대 체력 ${this.derived.hpMax} → ${this.derived.hpMax - RIPEN_HP_COST}. 영구 적용. ${Math.floor(RIPEN_HP_CAP / RIPEN_HP_COST)}번까지만 낼 수 있다.`));
+          root.appendChild(h('div.wf-line.wf-dim', { style: { margin: '0 0 10px' } }, `받은 포인트를 지구에 넣어도 체력은 +8이다. 결국 체력에서 ${RIPEN_HP_COST - 8}만큼 손해를 보는 선택이고, 그 값으로 기억과 이름을 지킨다.`));
         }
         // 쭉정이 전직(GDD 10.6): 해금 후 흰 등의 숙성 화면에서 제안, 9화 이후 2클릭 확정
         if (g.flag('husk.unlocked') && !st.flags['husk.job']) {
@@ -869,6 +996,7 @@ export const statsSystem = {
           h('button.wf-btn', { onclick: () => close() }, '닫기')));
       } else {
         root.appendChild(h('div.wf-line', {}, `[안내] 숙성 ${st.ripen}단계를 축하합니다.`));
+        if (this._perkBlock(root, render)) root.appendChild(h('div.wf-rule'));
         root.appendChild(h('div.wf-line.wf-dim', {}, `잔여 포인트 ${st.stats.pts}`));
         const row = h('div.wf-row');
         for (const k of STAT_KEYS) {

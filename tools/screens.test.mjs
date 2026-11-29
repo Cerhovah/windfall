@@ -165,4 +165,37 @@ await t('shops, smith, helpers', () => {
   assert.equal(cdFrac(null), 0); assert.equal(cdFrac(0.4), 0.4); assert.equal(cdFrac({ remain: 6, max: 12 }), 0.5); assert.equal(cdFrac({ left: 3, total: 0 }), 0);
 });
 
+// ---- 쉬운 낱말(주인 규칙: 이름만 보고 알 수 있어야 한다). 표시 문자열에 옛 낱말이 남지 않게 하고, 새 문구도 느낌표 없이 한다체로.
+await t('plain terminology in display strings (rewards · HUD · screens · rest sites)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const OLD = [['꺾기', '마무리 일격'], ['짓무름', '출혈'], ['채비', '제작'], ['강화 개체', '정예'], ['엘리트', '정예'], ['연속 적중', '연속 타격'], ['접두', '특성'], ['접사', '특성']];
+  const files = ['src/systems/loot.js', 'src/data/loot.js', 'src/systems/items.js', 'src/data/items.js', 'src/systems/stats.js', 'src/data/memories.js', 'src/data/traits.js', 'src/ui/hud.js',
+    'src/systems/restSites.js', 'src/systems/screens.js', 'src/systems/collect.js', 'src/systems/daily.js', 'src/data/stamps.js', 'src/data/contracts.js'];
+  // 주석을 뺀 문자열 리터럴만 본다
+  const literals = (src) => { const out = []; const code = src.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/^\s*\/\/.*$/, '').replace(/([;,{})\]])\s*\/\/.*$/, '$1')).join('\n'); const re = /'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`|"((?:[^"\\\n]|\\.)*)"/g; let m; while ((m = re.exec(code))) out.push(m[1] ?? m[2] ?? m[3] ?? ''); return out; };
+  for (const f of files) {
+    const lits = literals(readFileSync(new URL('../' + f, import.meta.url), 'utf8'));
+    for (const s of lits) for (const [old, now] of OLD) assert.ok(!s.includes(old), `${f}: '${old}' → '${now}' — ${s.slice(0, 60)}`);
+  }
+  const { CHARMS, CONSUMABLES, RECIPES, charmLine } = await import('../src/data/items.js');
+  const { PERKS } = await import('../src/data/traits.js');
+  const texts = [];
+  for (const c of Object.values(CHARMS)) texts.push(c.name, c.text, c.cost || '', c.t2 || '', c.r3 || '', charmLine(c.id, 3));
+  for (const p of Object.values(PERKS)) texts.push(p.name, p.text);
+  for (const c of Object.values(CONSUMABLES)) texts.push(c.name, c.desc);
+  for (const r of RECIPES) texts.push(r.label);
+  for (const s of texts) { assert.ok(!/[!！]/.test(s), `느낌표: ${s}`); for (const b of BANNED) assert.ok(!s.includes(b), `금지어 ${b}: ${s}`); assert.ok(!/(습니다|세요|해요)[.\s]*$/.test(s), `한다체: ${s}`); }
+  // 쉼터: 이야기 속 이름(흰 등·화덕)은 남기고, 메뉴와 안내에는 '쉼터'를 함께 쓴다
+  const rest = readFileSync(new URL('../src/systems/restSites.js', import.meta.url), 'utf8');
+  assert.ok(rest.includes('쉼터 · 흰 등') && rest.includes('쉼터 · 화덕') && rest.includes("'제작'") && rest.includes("'무기 기술'"), 'rest menu: generic 쉼터 label, 제작, 무기 기술');
+  const scr = readFileSync(new URL('../src/systems/screens.js', import.meta.url), 'utf8');
+  for (const w of ['숙성 = 레벨 업', '진액 = 경험치', '당도 =', '작황 시계 =', '기시감 =', '과심석 =', '재얼음 =', '쉼터 =']) assert.ok(scr.includes(w), `낱말 풀이: ${w}`);
+});
+await t('HUD buff row / cue helpers exist', async () => {
+  const { hudSystem } = await import('../src/ui/hud.js');
+  for (const fn of ['cue', '_renderBuffs', '_tickCue', 'loot']) assert.equal(typeof hudSystem[fn], 'function', fn);
+  const st = newState('정다온');
+  assert.deepEqual(st.skillPick, {}); assert.deepEqual(st.perks, { picks: [], pending: 0, offer: null }); assert.deepEqual(st.gear.shards, {}); assert.deepEqual(st.items.timers, {});
+});
+
 console.log(`\n${n} checks passed`);

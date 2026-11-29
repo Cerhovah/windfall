@@ -42,9 +42,9 @@ TUNING.walk = {
   runStamina: 12,
 };
 TUNING.combat = {
-  staminaMax: 100, staminaRegen: 35, staminaDelay: 0.6, guardRegenMul: 0.4, exhaustTime: 1.2, exhaustMove: 0.7,
-  dodge: { dur: 0.45, dist: 3.6, iStart: 0.06, iEnd: 0.28, stamina: 22, recovery: 0.12, chainWindow: 1.5, chainMul: 1.5 },
-  dodgeWeight: [ { max: 0.3, iEnd: 0.28, dist: 3.6, stamina: 22 }, { max: 0.7, iEnd: 0.26, dist: 3.2, stamina: 22 }, { max: 99, iEnd: 0.16, dist: 2.2, stamina: 30 } ],
+  staminaMax: 100, staminaRegen: 40, staminaDelay: 0.45, guardRegenMul: 0.4, exhaustTime: 1.2, exhaustMove: 0.7,
+  dodge: { dur: 0.45, dist: 3.6, iStart: 0.06, iEnd: 0.36, stamina: 22, recovery: 0.12, chainWindow: 1.5, chainMul: 1.5 },
+  dodgeWeight: [ { max: 0.3, iEnd: 0.36, dist: 3.6, stamina: 22 }, { max: 0.7, iEnd: 0.33, dist: 3.2, stamina: 22 }, { max: 99, iEnd: 0.20, dist: 2.2, stamina: 30 } ],
   parryWindow: 0.14, parrySpamWindow: 0.06, parrySpamGap: 0.4, parryPoise: 40, parryCounter: 0.6, counterMul: 1.3,
   blockReduce: 0.7, blockStaminaMul: 1.2, guardBreakStun: 0.8,
   hitstun: 0.45, knockdown: 1.1, getupInvuln: 0.5, hitstunGuard: 0.3,
@@ -58,9 +58,18 @@ TUNING.combat = {
 Object.assign(TUNING.walk, { coyote: 0.12, jumpBuffer: 0.12 });
 Object.assign(TUNING.combat, {
   parryCost: 8, parryRefund: 12,             // press costs 8; success gives 12 back (net +4)
-  perfectParry: 0.07, perfectParryRefund: 20, perfectCounterMul: 1.6, perfectCounter: 0.9, perfectParryPoise: 20,
-  justDodge: { window: 0.12, slowMul: 0.3, slowSec: 0.4, counter: 1.5, counterMul: 1.5, poiseMul: 1.5, refund: 15, iframe: 0.3, cooldown: 0.8 },
-  lateCancel: 0.5,                           // dodge / guard may cancel any attack after this fraction of its recovery
+  perfectParry: 0.09, perfectParryRefund: 20, perfectCounterMul: 1.6, perfectCounter: 0.9, perfectParryPoise: 20,
+  justDodge: { window: 0.12, slowMul: 0.3, slowSec: 0.4, counter: 1.5, counterMul: 1.5, poiseMul: 1.5, refund: 22, iframe: 0.3, cooldown: 0.8 },
+  parryWhiff: 0.25,                          // a parry press that meets no blow: the guard is not up for this long after the window
+  lateCancel: 0.5,                           // any attack may be cancelled (roll / guard / next attack) after this fraction of its recovery
+  // commitment: a roll or guard press cancels a light swing from (end of the hit window - lightEarly); every other
+  // attack only after `commit` of its recovery. Rolling out of a charge costs chargeCancelCost on top of the roll.
+  cancel: { lightEarly: 0.03, commit: 0.25 },
+  chargeCancelCost: 12,
+  chordGrace: 0.08,                          // guard and heavy pressed this close together count as the skill chord
+  // conditional damage bonuses (charge, counter, back, bleed, charms...) multiply; the product is compressed above
+  // `soft` (only `k` of the excess counts) and never exceeds `hard`
+  bonusCap: { soft: 6, hard: 10, k: 0.25 },
   chainWindow: 0.45,                         // light combo continues this long after a swing ends
   // soft aim + magnetism: without lock-on an attack turns to the nearest enemy in the cone; the lunge stretches to close the gap
   magnet: { range: 4.5, coneDeg: 55, extra: 1.3, gap: 0.75 },
@@ -77,7 +86,7 @@ Object.assign(TUNING.combat, {
     counterBonusStop: 25,
   },
   comboReset: 3.0,
-  bleedPop: { normal: 0.08, boss: 0.04, apCap: 2.5 },
+  bleedPop: { normal: 0.08, boss: 0.012, apCap: 1.0 },
 });
 TUNING.camera.lock = { dist: 4.6, bossDist: 6.5, shoulder: 0.6, closePitch: -0.1 };
 

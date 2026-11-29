@@ -55,9 +55,12 @@ export class Walker {
     this.hurtGuard = 0;          // >0: enemy hits are ignored silently (downed / just staggered, no follow-up chains)
     this.lockBlockedT = 0; this._lockLosT = 0; this._lockLosOk = true;
     this.parryT = 0; this.parryT0 = 0; this.parrySpam = false; this.lastParryPress = -9;
+    this.parryGapT = 0;          // >0 after a parry press that met no blow: the guard is not up yet (hits land in full)
+    this._parryPaid = 0;         // stamina the last guard press cost (given back when it turns out to be the skill chord)
+    this.skillCd = 0; this.skillCdMax = 0; // weapon skill cooldown (s left / s total): the HUD draws a pip from these
     this.counterT = 0; this.counterMul = 1; this.counterPoise = 1; this.counterKind = null; // 'parry' | 'perfect' | 'just'
     this.lastJustT = -9;         // last just-dodge (cooldown)
-    this.coyoteT = 0; this.jumpBufT = 0; this._noStaT = -9; this._skillFrame = -1;
+    this.coyoteT = 0; this.jumpBufT = 0; this._noStaT = -9; this._skillCdT = -9;
     this.guarding = false;
     this.noise = 0;              // current noise radius (m) for enemy hearing
     this.lockTarget = null;
@@ -97,6 +100,10 @@ export class Walker {
   get alive() { return this.state !== 'dead'; }
   get weaponId() { return this.game?.sys?.items?.currentWeaponId?.() || this.game?.state?.gear?.weapons?.[this.game.state.gear.main || 0]?.id || 'pipe'; }
   get weapon() { return WEAPONS[this.weaponId] || WEAPONS.pipe; }
+  /** Index of the chosen weapon skill (rest-site pick: state.skillPick[weaponId], default 0). */
+  get skillIndex() { const W = this.weapon, n = W.skills?.length || 0, i = this.game?.state?.skillPick?.[W.id] | 0; return i > 0 && i < n ? i : 0; }
+  /** The weapon skill in use. */
+  get skill() { const W = this.weapon; return W.skills?.[this.skillIndex] || W.skill || null; }
   get derived() { return this.game?.sys?.stats?.derived || null; }
   get hpMax() { return this.derived?.hpMax ?? 100; }
   get staminaMax() { return this.derived?.staminaMax ?? TUNING.combat.staminaMax; }
@@ -108,6 +115,11 @@ export class Walker {
     this.prevState = this.state;
     this.state = s;
     this.stateT = 0;
+    // action data never outlives its state (parry out of a swing, falling off a ledge mid-attack, grabs, death...)
+    if (s !== 'attack') { this.attack = null; this.weaponSeg.active = false; }
+    if (s !== 'dodge') this.dodge = null;
+    if (s !== 'execute') this.executeTarget = null;
+    if (s !== 'guard') this.guarding = false;
     this.events.emit('player:state', { from: this.prevState, to: s });
   }
 
@@ -143,6 +155,15 @@ export class Walker {
     this.events.emit('player:revive', {});
   }
 
+  /** Forget transient combat state (counter window, parry, cooldowns, buffered input). Called on load / new game. */
+  resetCombat() {
+    this.counterT = 0; this.counterMul = 1; this.counterPoise = 1; this.counterKind = null;
+    this.parryT = 0; this.parryT0 = 0; this.parryGapT = 0; this.parrySpam = false; this.lastParryPress = -9; this._parryPaid = 0;
+    this.lastJustT = -9; this.skillCd = 0; this.skillCdMax = 0; this.hurtGuard = 0;
+    this.buffer = null; this.combo = 0; this.comboT = 0; this.dodgeChain = 0; this.dodgeChainT = 0; this.lastDodgeEnd = -9;
+    this.attack = null; this.dodge = null; this.weaponSeg.active = false; this.executeTarget = null; this.guarding = false;
+  }
+
   heal(n) { this.hp = Math.min(this.hpMax, this.hp + n); this.events.emit('player:heal', { n }); }
   /** Spend stamina; returns false (and does nothing) when exhausted or empty. */
   useStamina(n) {
@@ -160,14 +181,11 @@ export class Walker {
     this.events.emit('player:nostamina', { action });
   }
 
-  /** Weapon skill key (action 'weaponSkill'), read at most once per rendered frame. */
-  _pollSkillKey() {
-    const g = this.game, inp = g?.input;
-    if (!inp || typeof inp.pressed !== 'function' || g.frame === this._skillFrame) return false;
-    if (g.mode !== 'play' || g.ui?.modalOpen) return false;
-    if (!inp.pressed('weaponSkill')) return false;
-    this._skillFrame = g.frame;
-    return true;
+  /** The weapon skill was asked for while it is still cooling down (rate limited). */
+  _skillBusy() {
+    if (this.time - this._skillCdT < 0.5) return;
+    this._skillCdT = this.time;
+    this.events.emit('player:skillcd', { left: this.skillCd, max: this.skillCdMax });
   }
 
   /** Start a glide from the current motion (cloak unlocked or forced by script). */
@@ -195,7 +213,13 @@ export class Walker {
     this.stateT += dt;
     this.iframe = Math.max(0, this.iframe - dt);
     this.hurtGuard = Math.max(0, this.hurtGuard - dt);
-    this.parryT = Math.max(0, this.parryT - dt);
+    if (this.parryT > 0) {
+      this.parryT -= dt;
+      // the press met no blow: the arm is still out, the guard comes up only after parryWhiff seconds
+      if (this.parryT <= 0) { this.parryT = 0; this.parryGapT = C.parryWhiff; this.events.emit('player:parrywhiff', {}); }
+    }
+    this.parryGapT = Math.max(0, this.parryGapT - dt);
+    this.skillCd = Math.max(0, this.skillCd - dt);
     this.counterT = Math.max(0, this.counterT - dt);
     this.exhaustT = Math.max(0, this.exhaustT - dt);
     this.comboT = Math.max(0, this.comboT - dt);
@@ -215,10 +239,18 @@ export class Walker {
     // input buffer
     // (attack / heavy / weapon skill / dodge / parry all wait here until the current action can be cancelled)
     if (inp.attackLPressed) this.buffer = { type: 'light', t: C.inputBuffer };
-    if (inp.attackHPressed) this.buffer = { type: inp.guardHeld && this.weapon.skill ? 'skill' : 'heavy', t: C.inputBuffer };
-    if ((inp.skillPressed || this._pollSkillKey()) && this.weapon.skill) this.buffer = { type: 'skill', t: C.inputBuffer };
+    // guard + heavy is the skill chord (pad LB+RT): pressed on the same step it must not turn into a parry press
+    const hasSkill = !!this.skill;
+    const chord = inp.attackHPressed && (inp.guardHeld || inp.guardPressed) && hasSkill;
+    if (inp.attackHPressed) this.buffer = { type: chord ? 'skill' : 'heavy', t: C.inputBuffer };
+    if (inp.skillPressed && hasSkill) this.buffer = { type: 'skill', t: C.inputBuffer };
     if (inp.dodgePressed) this.buffer = { type: 'dodge', t: C.inputBuffer };
-    if (inp.guardPressed) this.buffer = { type: 'guard', t: C.inputBuffer };
+    if (inp.guardPressed && !chord) {
+      // heavy a moment before guard (the chord pressed slightly apart): that heavy becomes the skill
+      const a = this.state === 'attack' ? this.attack : null;
+      if (a && a.kind === 'heavy' && a.phase === 'windup' && a.t <= C.chordGrace && hasSkill && this.skillCd <= 0) this._heavyToSkill();
+      else this.buffer = { type: 'guard', t: C.inputBuffer };
+    }
     if (inp.jumpPressed) this.jumpBufT = TUNING.walk.jumpBuffer;
     if (this.buffer) {
       if (this.exhaustT > 0 && this.buffer.t === C.inputBuffer && this.buffer.type !== 'guard') this._noStamina(this.buffer.type);
@@ -328,15 +360,17 @@ export class Walker {
     if (b) {
       const isAtk = b.type === 'light' || b.type === 'heavy' || b.type === 'skill';
       if (this.state === 'attack' && this.attack) {
-        // cancel windows: the move's own cancel time, or (any move, run / roll attacks included) the late part of its recovery.
-        // A weapon skill only opens up in its last stage.
+        // cancel windows. Next attack: in recovery, from the move's own cancel time (or the late part of any recovery).
+        // Roll / guard: only once the swing is spent (_defCancelAt) — a swing that has started is a commitment.
+        // A weapon skill only opens up in its last stage. Charging may be rolled out of, for extra stamina.
         const a = this.attack, m = a.move;
         const lastStage = a.kind !== 'skill' || a.stage >= a.stages.length - 1;
         const late = a.t >= m.windup + m.active + m.recovery * C.lateCancel;
-        const open = lastStage && (a.t >= m.cancel || late);
-        if (b.type === 'dodge') { if (open && canAct) this._startDodge(); }
-        else if (b.type === 'guard') { if (lastStage && a.phase === 'recovery') this._startGuard(); }
-        else if (isAtk && open && canAct && a.phase === 'recovery') this._startAttack(b.type);
+        const chain = lastStage && a.phase === 'recovery' && (a.t >= m.cancel || late);
+        const defOpen = lastStage && a.t >= this._defCancelAt(a);
+        if (b.type === 'dodge') { if (canAct) { if (defOpen) this._startDodge(); else if (a.charging) this._startDodge(C.chargeCancelCost); } }
+        else if (b.type === 'guard') { if (defOpen) this._startGuard(); }
+        else if (isAtk && chain && canAct) this._startAttack(b.type);
       } else if (this.state === 'dodge' && this.dodge) {
         if (isAtk && canAct && this.dodge.t >= this.dodge.dur - C.dodge.recovery) this._startAttack(b.type, true);
       } else if (free) {
@@ -352,7 +386,7 @@ export class Walker {
 
     // guard: a held button without a fresh press (after a stagger, a skill...) raises the guard with no parry window and no cost
     if (inp.guardHeld && (this.state === 'idle' || this.state === 'move')) { this.parryT = 0; this.setState('guard'); }
-    this.guarding = this.state === 'guard' && inp.guardHeld;
+    this.guarding = this.state === 'guard' && inp.guardHeld && this.parryGapT <= 0;
     if (this.state === 'guard' && !inp.guardHeld && this.parryT <= 0) this.setState('idle');
 
     // ---- per-state motion ----
@@ -517,13 +551,22 @@ export class Walker {
   }
 
   // ---------------------------------------------------------------- dodge
-  _startDodge() {
+  /** Time (from the start of the move) after which a roll or a guard press may cancel it. */
+  _defCancelAt(a) {
+    const C = TUNING.combat, m = a.move, tR = m.windup + m.active;
+    // light swings let go a touch before the hit window closes (not the axe: WEAPONS.axe.lightCommit)
+    if (a.kind === 'light' && !WEAPONS[a.weaponId]?.lightCommit) return tR - C.cancel.lightEarly;
+    return Math.min(tR + m.recovery * C.lateCancel, Math.max(tR + m.recovery * C.cancel.commit, m.cancel));
+  }
+
+  _startDodge(extraCost = 0) {
     const C = TUNING.combat;
     this.buffer = null;
     const wr = this.weightRatio;
     const tier = C.dodgeWeight.find((t) => wr <= t.max) || C.dodgeWeight[2];
     let cost = tier.stamina + (this.mods.dodgeCostAdd || 0) + (this.derived?.dodgeCostAdd || 0);
     if (this.dodgeChain >= 2) cost *= C.dodge.chainMul;
+    cost += extraCost;
     if (!this.useStamina(cost)) { this._noStamina('dodge'); return; }
     const dir = this._moveDir(_d);
     let back = false;
@@ -534,7 +577,7 @@ export class Walker {
       const ang = Math.acos(clamp((dir.x * tx + dir.z * tz) / (Math.hypot(tx, tz) || 1), -1, 1));
       if (ang > 135 * D2R) back = true;
     }
-    this.attack = null; this.weaponSeg.active = false;
+    this.attack = null; this.weaponSeg.active = false; this.parryT = 0;
     this.dodge = { dir: dir.clone(), dur: C.dodge.dur, dist: tier.dist, iEnd: tier.iEnd, t: 0, back };
     if (!back || !this.lockTarget) this.yaw = Math.atan2(dir.x, dir.z);
     this.dodgeChain++; this.dodgeChainT = C.dodge.chainWindow;
@@ -564,10 +607,12 @@ export class Walker {
     const spam = this.time - this.lastParryPress < C.parrySpamGap;
     let win = (spam ? C.parrySpamWindow : C.parryWindow) + (spam ? 0 : (this.derived?.parryWindowAdd || 0));
     // no stamina: the guard still comes up, but there is no parry window
+    const sta0 = this.stamina;
     if (!this.useStamina(C.parryCost)) { win = 0; this._noStamina('parry'); }
+    this._parryPaid = Math.max(0, sta0 - this.stamina);
     this.parryT = win; this.parryT0 = win; this.parrySpam = spam;
     this.lastParryPress = this.time;
-    if (this.state === 'attack') { this.attack = null; this.weaponSeg.active = false; }
+    this.parryGapT = 0;
     this.setState('guard');
     this.events.emit('player:guard', { window: win, spam });
   }
@@ -598,7 +643,7 @@ export class Walker {
   /** Lunge distance for a move: stretched (up to magnet.extra) or shortened so the swing ends at a good distance from the target. */
   _lungeFor(m, tgt) {
     const base = m.lunge || 0;
-    if (base < 0 || m.noHit || !tgt || !tgt.pos) return base;
+    if (base < 0 || m.noHit || m.through || !tgt || !tgt.pos) return base;
     const M = TUNING.combat.magnet;
     const d = Math.hypot(tgt.pos.x - this.pos.x, tgt.pos.z - this.pos.z);
     const ideal = (tgt.radius ?? 0.5) + m.reach * 0.6;
@@ -608,11 +653,13 @@ export class Walker {
   }
 
   _startAttack(type, fromRoll = false) {
-    const Wp = this.weapon;
+    const Wp = this.weapon, C = TUNING.combat;
     this.buffer = null;
-    if (type === 'skill' && !Wp.skill) type = 'heavy';
+    const S = type === 'skill' ? this.skill : null;
+    if (type === 'skill' && !S) type = 'heavy';
+    if (S && this.skillCd > 0) { this._skillBusy(); return; }
     let kind = type, move, step = 0, stages = null, cost;
-    if (type === 'skill') { stages = Wp.skill.stages; move = stages[0]; cost = Wp.skill.stamina; }
+    if (S) { stages = S.stages; move = stages[0]; cost = S.stamina; }
     else if (type === 'light') {
       if (fromRoll || this.time - this.lastDodgeEnd < 0.3) { kind = 'roll'; move = Wp.roll; }
       else if (this.state === 'move' && this.speed > TUNING.walk.jog + 1) { kind = 'run'; move = Wp.run; }
@@ -624,16 +671,24 @@ export class Walker {
     } else { move = Wp.heavy; kind = 'heavy'; }
     if (cost == null) cost = move.stamina;
     cost *= (this.derived?.attackStaminaMul ?? 1);
+    const sta0 = this.stamina;
     if (!this.useStamina(cost)) { this._noStamina(kind); return; }
+    if (S) {
+      this.skillCd = this.skillCdMax = (S.cd || 0) * (this.derived?.skillCdMul ?? 1);
+      // guard pressed a moment before heavy (the chord pressed slightly apart): the parry press was not meant, give it back
+      if (this._parryPaid > 0 && this.time - this.lastParryPress <= C.chordGrace) { this.stamina = Math.min(this.staminaMax, this.stamina + this._parryPaid); this.lastParryPress = -9; }
+      this._parryPaid = 0;
+    }
     this.combo = kind === 'light' ? step : 0;
     const counter = this.counterT > 0;
     this.attack = {
       weaponId: Wp.id, kind, step, move, phase: 'windup', t: 0, charge: 0, hitIds: new Set(), mirror: !!move.mirror,
       counter, counterMul: counter ? this.counterMul : 1, counterPoise: counter ? this.counterPoise : 1, counterKind: counter ? this.counterKind : null,
-      stage: 0, stages, skill: stages ? Wp.skill.id : null, armor: stages ? (Wp.skill.armor || 1) : 1, finisher: !!move.finisher,
-      target: null, lunge: move.lunge || 0,
+      stage: 0, stages, skill: S ? S.id : null, armor: S ? (S.armor || 1) : 1, dr: S ? (S.dr || 0) : 0, finisher: !!move.finisher,
+      target: null, lunge: move.lunge || 0, paid: sta0 - this.stamina,
     };
     this.counterT = 0;
+    this.dodge = null; this.parryT = 0; // an attack out of a roll / a guard press ends both
     // aim: toward the lock target, else the nearest enemy around the input direction (soft aim), else the input direction
     const fy = this._faceYaw();
     const dir = this._moveDir(_d);
@@ -651,6 +706,14 @@ export class Walker {
     this.events.emit('player:attack', { kind, step, weapon: Wp.id, move, skill: this.attack.skill });
   }
 
+  /** A heavy that has only just started becomes the weapon skill (guard pressed right after heavy). */
+  _heavyToSkill() {
+    const a = this.attack, sta = this.stamina, ex = this.exhaustT;
+    this.stamina = Math.min(this.staminaMax, this.stamina + (a.paid || 0)); this.exhaustT = 0;
+    this._startAttack('skill');
+    if (this.attack === a) { this.stamina = sta; this.exhaustT = ex; } // refused (no stamina): the heavy goes on
+  }
+
   _attackStep(dt, dir) {
     if (!this.attack || !this.attack.move) { this.attack = null; this.weaponSeg.active = false; this.setState('idle'); return; }
     const a = this.attack, W = TUNING.walk;
@@ -666,16 +729,16 @@ export class Walker {
     } else if (tgtYaw != null && a.phase === 'windup') {
       this.yaw += clamp(angDiff(this.yaw, tgtYaw), -W.attackTurnRate * dt, W.attackTurnRate * dt);
     }
-    // heavy charge: holding the button at the end of windup holds the pose until chargeMax
+    // heavy charge: a button still held at the end of the windup holds the pose (a.t stays just short of the swing)
+    // until it is released or the charge is full — then the swing goes out.
     const windup = m.windup;
-    if (a.kind === 'heavy' && m.chargeMax) {
-      if (a.phase === 'windup' && a.t >= m.windup && this.input.attackHHeld && a.charge < m.chargeMax) {
+    if (a.kind === 'heavy' && m.chargeMax && a.phase === 'windup' && !a.released && a.t >= m.windup) {
+      if (this.input.attackHHeld && a.charge < m.chargeMax) {
         a.charge = Math.min(m.chargeMax, a.charge + dt);
-        a.t = m.windup; // hold
-        if (!a.charging && a.charge > 0) this.events.emit('player:charge', { weapon: a.weaponId });
-        if (a.charge >= m.chargeMax && !a.charged) { a.charged = true; this.events.emit('player:charged', { weapon: a.weaponId }); }
-        a.charging = true;
-      } else a.charging = false;
+        if (!a.charging) { a.charging = true; this.events.emit('player:charge', { weapon: a.weaponId }); }
+        if (a.charge >= m.chargeMax) { a.charged = true; a.released = true; a.charging = false; a.t = m.windup; this.events.emit('player:charged', { weapon: a.weaponId }); }
+        else a.t = m.windup - 1e-4; // hold
+      } else { a.released = true; a.charging = false; }
     }
     // phases
     const tA = windup, tR = windup + m.active, tE = windup + m.active + m.recovery;
@@ -691,10 +754,11 @@ export class Walker {
     let lv = a.t < lungeT && !a.charging ? a.lunge / lungeT : 0;
     if (lv > 0 && tgt) {
       const d = Math.hypot(tgt.pos.x - this.pos.x, tgt.pos.z - this.pos.z);
-      if (d < (tgt.radius ?? 0.5) + TUNING.combat.magnet.gap) lv = 0; // never push into the target
+      if (!m.through && d < (tgt.radius ?? 0.5) + TUNING.combat.magnet.gap) lv = 0; // never push into the target (dash-through moves pass)
     }
     this.vel.x = Math.sin(this.yaw) * lv;
     this.vel.z = Math.cos(this.yaw) * lv;
+    if (m.through && tgt && a.t < lungeT && !tgt.isBoss && (tgt.radius ?? 0.5) <= 1.2) this._throughStep(a, tgt, lungeT, dt);
     this._updateWeaponSeg(a, tA, tR);
     if (phase === 'done') {
       if (a.stages && a.stage + 1 < a.stages.length) {
@@ -716,6 +780,25 @@ export class Walker {
     }
   }
 
+  /**
+   * Dash-through (sickle '스쳐 베기'): enemies are never overlapped (they get shoved instead), so the dash slips past the
+   * target's side on a half circle and ends behind it, facing it the whole way so the cut lands. Big targets and bosses
+   * are not passed (plain lunge).
+   */
+  _throughStep(a, tgt, lungeT, dt) {
+    const dx = this.pos.x - tgt.pos.x, dz = this.pos.z - tgt.pos.z, d = Math.hypot(dx, dz) || 1e-3;
+    const clear = (tgt.radius ?? 0.5) + 0.65;
+    if (!a.thru) a.thru = { a0: Math.atan2(dx, dz), d0: Math.max(d, clear), side: a.mirror ? -1 : 1 };
+    const T = a.thru, k = clamp(a.t / lungeT, 0, 1), e = k * k * (3 - 2 * k);
+    const ang = T.a0 + T.side * Math.PI * e, r = Math.max(clear, lerp(T.d0, clear + 0.3, e));
+    const wx = tgt.pos.x + Math.sin(ang) * r, wz = tgt.pos.z + Math.cos(ang) * r;
+    let vx = (wx - this.pos.x) / dt, vz = (wz - this.pos.z) / dt;
+    const sp = Math.hypot(vx, vz), max = 26;
+    if (sp > max) { vx *= max / sp; vz *= max / sp; }
+    this.vel.x = vx; this.vel.z = vz;
+    this.yaw = Math.atan2(-dx, -dz);
+  }
+
   /** Current damage multiplier and poise for the active attack (charge-aware). */
   attackPower() {
     const a = this.attack; if (!a) return null;
@@ -723,7 +806,7 @@ export class Walker {
     let mul = m.mul, poise = m.poise;
     if (a.kind === 'heavy' && m.chargeMax) { const k = a.charge / m.chargeMax; mul = lerp(m.mul, m.chargedMul, k); poise = lerp(m.poise, m.chargedPoise, k); }
     if (a.counter) { mul *= a.counterMul || TUNING.combat.counterMul; poise *= a.counterPoise || 1; }
-    return { mul, poise };
+    return { mul, poise, base: m.mul, basePoise: m.poise };
   }
 
   _updateWeaponSeg(a, tA, tR) {
@@ -782,9 +865,8 @@ export class Walker {
     const E = this.game?.sys?.enemies;
     const t = E?.findExecutable?.(this.pos, this.yaw, TUNING.combat.executeRange);
     if (!t) return false;
-    this.executeTarget = t;
-    this.attack = null; this.weaponSeg.active = false;
     this.setState('execute');
+    this.executeTarget = t;
     this.events.emit('player:execute', { target: t });
     return true;
   }
@@ -800,7 +882,10 @@ export class Walker {
     if (this.iframe > 0 || this.state === 'execute') {
       // just dodge: the roll started right before the blow landed (within justDodge.window of its first invulnerable frame)
       const J = C.justDodge;
-      const just = this.state === 'dodge' && !!this.dodge && this.dodge.t <= C.dodge.iStart + J.window && this.time - this.lastJustT > J.cooldown;
+      // Only the roll's own invulnerable frames count (not get-up, skill or execution invulnerability).
+      const d = this.state === 'dodge' ? this.dodge : null;
+      const rollI = !!d && d.t >= C.dodge.iStart && d.t <= d.iEnd;
+      const just = rollI && d.t <= C.dodge.iStart + J.window && this.time - this.lastJustT > J.cooldown;
       this.events.emit('player:evade', { hit, just });
       if (just) {
         this.lastJustT = this.time;
@@ -820,10 +905,20 @@ export class Walker {
       const tx = fsrc.pos.x - this.pos.x, tz = fsrc.pos.z - this.pos.z;
       front = Math.sin(this.yaw) * tx + Math.cos(this.yaw) * tz > 0;
     }
+    // guard point (pipe '받아치기'): a frontal blow during the stance is turned aside and the strike goes out at once
+    const ga = this.state === 'attack' ? this.attack : null, gp = ga && ga.move.guardPoint;
+    if (gp && !hit.unparryable && front && ga.phase === 'windup' && ga.t >= gp[0] && ga.t <= gp[1]) {
+      ga.counter = true; ga.counterMul = ga.move.guardMul || C.perfectCounterMul; ga.counterPoise = ga.move.guardPoise || 1; ga.counterKind = 'parry';
+      ga.guarded = true; ga.t = Math.max(ga.t, ga.move.windup - 0.05);
+      this.iframe = Math.max(this.iframe, 0.2);
+      this.stamina = Math.min(this.staminaMax, this.stamina + C.parryRefund);
+      this.events.emit('player:parry', { attacker: hit.attacker, hit, perfect: false, guardPoint: true });
+      return { result: 'parry', dmg: 0 };
+    }
     if (!hit.unparryable && front && this.parryT > 0) {
       // perfect parry: the blow lands in the first perfectParry seconds of a clean (non-spam) press
       const perfect = !this.parrySpam && (this.parryT0 - this.parryT) <= C.perfectParry;
-      this.parryT = 0;
+      this.parryT = 0; this.parryGapT = 0;
       this.counterT = perfect ? C.perfectCounter : C.parryCounter;
       this.counterMul = perfect ? C.perfectCounterMul : C.counterMul; this.counterPoise = 1; this.counterKind = perfect ? 'perfect' : 'parry';
       // the press cost comes back with a little extra
@@ -835,13 +930,13 @@ export class Walker {
     }
     if (!hit.unparryable && front && this.guarding) {
       const dmg = hit.dmg * (1 - C.blockReduce);
-      this.stamina -= hit.dmg * C.blockStaminaMul * (this.derived?.blockStaminaMul ?? 1);
+      const left = this.stamina - hit.dmg * C.blockStaminaMul * (this.derived?.blockStaminaMul ?? 1);
+      this.stamina = Math.max(0, left);
       this.staminaDelay = C.staminaDelay;
       this.applyDamage(dmg, hit, true);
       if (this.state === 'dead') return { result: 'dead', dmg };
-      if (this.stamina <= 0) {
-        this.stamina = 0; this.exhaustT = C.exhaustTime;
-        this.attack = null; this.weaponSeg.active = false; this.dodge = null;
+      if (left <= 0) {
+        this.exhaustT = C.exhaustTime;
         this.stunT = C.guardBreakStun; this.setState('hitstun');
         this.events.emit('player:guardbreak', { hit });
         return { result: 'guardbreak', dmg };
@@ -849,22 +944,21 @@ export class Walker {
       this.events.emit('player:block', { hit, dmg });
       return { result: 'block', dmg };
     }
-    this.applyDamage(hit.dmg, hit);
-    if (this.state === 'dead') return { result: 'dead', dmg: hit.dmg };
-    // weapon skills with armor shrug off more while winding up / hitting
+    // weapon skills with armor shrug off more while winding up / hitting (and some take less damage: skill.dr)
     const armored = this.state === 'attack' && this.attack && this.attack.armor > 1 && this.attack.phase !== 'recovery';
     const P = this.poise * (armored ? this.attack.armor : 1);
+    if (armored && this.attack.dr > 0) hit = { ...hit, dmg: hit.dmg * (1 - this.attack.dr) };
+    this.applyDamage(hit.dmg, hit);
+    if (this.state === 'dead') return { result: 'dead', dmg: hit.dmg };
     const pd = hit.poiseDmg ?? 10;
     // below the poise threshold the swing / roll keeps going (hyper-armor); only real staggers cancel it
     if (pd > P * 2 || hit.knockdown) {
-      this.attack = null; this.weaponSeg.active = false; this.dodge = null;
       this.stunT = C.knockdown; this.setState('knockdown');
       this.hurtGuard = Math.max(this.hurtGuard, C.knockdown); // no hits while down; get-up i-frames follow
       if (hit.dir) { this.vel.x = hit.dir.x * 5; this.vel.z = hit.dir.z * 5; }
       return { result: 'knockdown', dmg: hit.dmg };
     }
     if (pd > P) {
-      this.attack = null; this.weaponSeg.active = false; this.dodge = null;
       this.stunT = C.hitstun; this.setState('hitstun');
       this.hurtGuard = Math.max(this.hurtGuard, C.hitstunGuard ?? 0.3);
       if (hit.dir) { this.vel.x = hit.dir.x * 2.5; this.vel.z = hit.dir.z * 2.5; }

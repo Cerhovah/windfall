@@ -1366,11 +1366,23 @@ export const CONTROLLERS = {
     const steps = [
       { id: 'light', key: keyOf(g, 'attackL', '좌클릭'), text: '약공격. 짧게 끊어 친다.' },
       { id: 'roll', key: keyOf(g, 'dodge', 'Space'), text: '구르기. 할퀴기가 오기 직전에.' },
-      { id: 'heavy', key: keyOf(g, 'attackH', '우클릭'), text: '강공격. 길게 누르면 무겁게 내려친다.' },
+      { id: 'heavy', key: keyOf(g, 'attackH', '우클릭'), text: '강공격. 누르고 있으면 힘을 모으고, 떼면 내려친다. 끝까지 모으면 저절로 나간다.' },
       { id: 'parry', key: keyOf(g, 'guard', 'F'), text: '튕겨내기. 흰 섬광이 번쩍이는 순간 누른다.' },
     ];
-    v.tut = v.tut || 0; v.phase = v.phase || 'one';
+    // parry step: it must not hold the player forever. Each extra chaff is one more try; after PARRY_HINT_AT tries the hint
+    // gets plainer, after PARRY_PASS_AT the step passes. A block or a just dodge also counts as having read the blow.
+    const PARRY_HINT_AT = 3, PARRY_PASS_AT = 5;
+    v.tut = v.tut || 0; v.phase = v.phase || 'one'; v.parryTries = v.parryTries || 0;
     let spawned = [], cool = 0, parried = false, saidGroup = false, deadT = 0;
+    const read = (line) => { if (v.tut === 3 && !v.parried) { v.parried = 1; C.prompt(steps[3].key, line, 4, 4); } };
+    // the weapon skill is named once, for the weapon in hand (the swap hint only shows on a weapon change)
+    const tellSkill = () => {
+      if (v.skillTold) return;
+      const sk = p.skill || p.weapon?.skill;
+      if (!sk) return;
+      v.skillTold = 1;
+      g.ui.subtitle?.(`무기 기술 '${sk.name}': ${keyOf(g, 'guard', 'F')}를 누른 채 ${keyOf(g, 'attackH', '우클릭')}, 또는 ${keyOf(g, 'weaponSkill', 'Z')}. 한 번 쓰면 잠시 기다려야 한다.`, 6);
+    };
     const show = () => {
       const s = steps[Math.min(v.tut, 3)];
       const phaseText = v.phase === 'one' ? '쭉정이 하나를' : '쭉정이 셋을';
@@ -1407,12 +1419,14 @@ export const CONTROLLERS = {
     };
     return {
       on: {
-        'player:attack': (e) => { if (e?.kind === 'light' && v.tut === 0) advanceTo(1); else if (e?.kind === 'heavy' && v.tut === 2) advanceTo(3); },
+        'player:attack': (e) => { if (e?.kind === 'light' && v.tut === 0) advanceTo(1); else if ((e?.kind === 'heavy' || e?.kind === 'skill') && v.tut === 2) { advanceTo(3); tellSkill(); } },
         'player:dodge': () => { if (v.tut === 1) advanceTo(2); },
         'player:parry': () => {
           if (!parried) { parried = true; g.hitstop?.(60, 0.3, 0.9); }
-          if (v.tut === 3) { v.parried = 1; C.prompt(steps[3].key, '튕겨냈다. 균형이 무너지면 E로 꺾는다.', 4, 4); }
+          read(`튕겨냈다. 균형이 무너지면 ${keyOf(g, 'interact', 'E')}로 꺾는다.`);
         },
+        'player:block': () => read('막아냈다. 조금만 더 늦게, 닿기 직전에 누르면 튕겨낸다.'),
+        'player:justdodge': () => read('아슬아슬하게 피했다. 다음 한 방이 세게 들어간다.'),
         'player:exhausted': () => { g.ui.subtitle('숨이 찬다. 기력이 다 떨어지면 아무것도 못 한다.', 2.6); },
         'player:revive': () => { spawned = []; cool = 1; },
         'enemy:dead': () => {
@@ -1444,7 +1458,15 @@ export const CONTROLLERS = {
           else if (spawned.length && alive.length === 0) {
             deadT += dt;
             if (deadT > 0.8) {
-              if (!v.parried && v.tut >= 3) { spawned = spawnAt(1); deadT = 0; C.prompt(steps[3].key, '하나 더. 이번엔 튕겨낸다.', 3, 4); return; }
+              if (!v.parried && v.tut >= 3 && v.parryTries < PARRY_PASS_AT) {
+                v.parryTries++;
+                spawned = spawnAt(1); deadT = 0;
+                C.prompt(steps[3].key, v.parryTries >= PARRY_HINT_AT
+                  ? `적이 팔을 치켜들면 기다린다. 흰 섬광이 번쩍일 때 한 번만 짧게 누른다. 누르고 있으면 막기가 된다. (${v.parryTries}/${PARRY_PASS_AT})`
+                  : '하나 더. 이번엔 튕겨낸다.', 3, 4);
+                return;
+              }
+              if (!v.parried && v.tut >= 3) g.ui.subtitle?.('튕겨내기는 싸우면서 익혀도 된다. 막기와 구르기로도 버틸 수 있다.', 4);
               finish();
             }
           }

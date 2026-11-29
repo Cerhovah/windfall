@@ -3,14 +3,16 @@
 // ahead of time: lead = 0.3 + 0.3 * clamp((감응 - 10) / 30, 0, 1) s. After two deaths an evade arrow is added.
 //
 // API (game.sys.deja): record(kind, attackId, isBoss) -> {count, isNew}, count(kind, attackId), leadTime(), clear()
-// Listens: player:death {src:{attacker, atkId|attackId, enemyKind}}, enemy:windup {enemy, attackId, duration, attack, contactDelay?},
-//          enemy:stagger / enemy:broken / enemy:dead (cancel ghost), player:revive (deferred system line)
+// Listens: player:death {src:{attacker, atkId|attackId, enemyKind}}, enemy:windup {enemy, attackId, duration, attack, contactDelay?, feint?}
+//          (feints are ignored), enemy:stagger / enemy:broken / enemy:dead / enemy:feint (cancel ghost), player:revive (deferred system line)
 // Emits:   deja:record {kind, attackId, count}, deja:ghost {enemy, attackId, lead}
 import * as THREE from 'three';
 
 export const DEJA_CAP_NORMAL = 3;   // distinct attacks stored per normal enemy kind
 export const DEJA_CAP_BOSS = 5;     // distinct patterns stored per boss
 export const DEJA_COUNT_MAX = 9;
+/** The white flash now leads contact by 0.40 s (was 0.32 s): the ghost keeps its place ahead of the flash, so its strike lands this much earlier too. */
+export const DEJA_FLASH_SHIFT = 0.08;
 
 /** Lead time in seconds from 감응 (GDD 9). */
 export function leadTime(sen = 10) { return 0.3 + 0.3 * Math.min(1, Math.max(0, (sen - 10) / 30)); }
@@ -107,6 +109,7 @@ export const dejaSystem = {
     ev.on('enemy:windup', (e) => this._onWindup(e));
     const cancel = (e) => this._cancel(e?.enemy);
     ev.on('enemy:stagger', cancel); ev.on('enemy:broken', cancel); ev.on('enemy:dead', cancel);
+    ev.on('enemy:feint', cancel); // a cancelled feint must not leave a ghost playing a blow that never comes
     ev.on('rest', () => this._cancelAll());
   },
 
@@ -157,6 +160,8 @@ export const dejaSystem = {
   _onWindup(e) {
     const enemy = e?.enemy;
     if (!enemy || !enemy.pos) return;
+    // A feint is a windup that never lands (no flash, no hitbox): no ghost for it. The real attack that follows sends its own windup.
+    if (e.feint || e.attack?.feint) return;
     const atk = e.attack || enemy.attack || {};
     const attackId = e.attackId ?? atk.id;
     const kind = enemy.kind ?? (enemy.bossId != null ? 'boss.' + enemy.bossId : undefined);
@@ -165,7 +170,7 @@ export const dejaSystem = {
     if (n <= 0) return;
     this._cancel(enemy);
     const s = this.slots.find((x) => !x.on) || this.slots.reduce((a, b) => (a.t > b.t ? a : b));
-    const lead = this.leadTime();
+    const lead = this.leadTime() + DEJA_FLASH_SHIFT;
     // 돌진형은 활성 시작 뒤 접촉까지 contactDelay가 더해진다: 유령의 일격도 실제 접촉에 맞춘다.
     s.tl = ghostTimeline((e.duration ?? atk.windup) + (+e.contactDelay > 0 ? +e.contactDelay : 0), atk.active, lead);
     s.on = true; s.t = 0; s.enemy = enemy;

@@ -9,11 +9,14 @@ import {
   weaponAPCalc, reqMet as reqMetCalc, UPGRADE_COSTS, UPGRADE_MAX, ARMOR, armorPieceWeight, LAMPS, CHARMS, CHARM_SLOTS_MAX, CHARM_SLOTS_BASE,
   charmSlotsForChapter, MALEUM_CHARM_SUGAR_SEC, CONSUMABLES, FLASK_BASE, FLASK_MAX, FLASK_SHARDS_PER, OIL_MAX, QUICK_DEFAULT, QUICK_POOL,
   FOODS, MATERIALS, MALEUM_SHOP, MALEUM_SHOP_CAP, NATIVE_SHOP, nativePrice, GATHER_TYPES, ITEMS, CHARM_SETS, RECIPES, charmLine,
+  charmDef, charmRankOf, charmRankable, shardProgress, CHARM_RANK_MAX, SITUATION,
 } from '../data/items.js';
 import { sysSay, sysLine, sfx } from './stats.js';
 import { NATIVE_SKILLS } from '../data/maleum.js';
 
 const _v = new THREE.Vector3(), _c = new THREE.Color();
+/** 세이브에 남기는 버프 시간(초). 불러오면 이어진다. */
+const SAVED_PROCS = ['whetT', 'tonicT', 'tonicRate', 'flaskT', 'parryT', 'dodgeT', 'rushT', 'wardT', 'wardUp', 'podUsed', 'badgeCd', 'hitN'];
 
 // ------------------------------------------------------------------ 파티클 풀 (A5 공용, Points 1개)
 export class SparkPool {
@@ -98,8 +101,16 @@ export const itemsSystem = {
   _checkT: 0,
   _eq: new Set(),      // 착용 중인 부적 id
   _sets: [],           // 발동한 세트
-  /** 조건부 부적 상태: hitN(적중 횟수), combo(연속 적중)·comboT, parryT·dodgeT·flaskT·whetT(남은 초), tonicT·tonicRate */
-  _p: { hitN: 0, combo: 0, comboT: 0, extCombo: 0, extT: 0, parryT: 0, dodgeT: 0, flaskT: 0, whetT: 0, tonicT: 0, tonicRate: 0 },
+  /**
+   * 조건부 부적·소모품 상태(전부 숫자). combo: combat:combo가 알려 준 연속 타격 수(단일 출처).
+   * 남은 초: parryT·dodgeT·flaskT·whetT·tonicT·burrowT(등 뒤 판정)·staHoldT(기력 유지)·rushT(지휘 호각)·sipT(포자주머니)·immuneT·dashT·badgeCd
+   * wardT(보호막이 설 때까지)·wardUp·wardPend, podUsed(씨방 사용함), sproutRefund, calmT(싸움이 멎은 뒤 초)
+   */
+  _p: { hitN: 0, combo: 0, parryT: 0, dodgeT: 0, flaskT: 0, whetT: 0, tonicT: 0, tonicRate: 0, burrowT: 0, staHoldT: 0, staHold: 0, rushT: 0, sipT: 0,
+    immuneT: 0, dashT: 0, badgeCd: 0, wardT: 0, wardUp: 0, wardPend: 0, wardInit: 0, podUsed: 0, sproutRefund: 0, calmT: 0 },
+  _scope: { tag: null, bell: null },   // 다음 '공격 한 번'에 묶이는 버프(이름표·방울): 그 공격 객체가 끝날 때까지 유지
+  _dashHit: new Set(),
+  _thornDst: null,
   _hud: { weapon: null, alt: null, flask: 0, flaskMax: 0, shards: 0, oil: 0, quick: [], quickIdx: 0, quickId: null, quickCount: 0, quickName: '' },
 
   init(game) {
@@ -107,7 +118,7 @@ export const itemsSystem = {
     fx.pool = new SparkPool(game.scene);
     const ev = game.events;
     ev.on('rest', (p) => this.refill(p?.kind || 'lamp'));
-    // 꺾기 처치의 병 조각 10%는 enemies가 items.addFlaskShard(1)로 직접 준다. enemies가 없을 때만 여기서 굴린다.
+    // 마무리 일격 처치의 병 조각 10%는 enemies가 items.addFlaskShard(1)로 직접 준다. enemies가 없을 때만 여기서 굴린다.
     ev.on('combat:execute', () => {
       if (game.sys.enemies) return;
       if (Math.random() < 0.10) this.addFlaskShard(1);
@@ -117,34 +128,121 @@ export const itemsSystem = {
   },
 
   onNewGame(state) { this._ensure(state); this._fxDirty = true; this._resetProcs(); },
-  onLoad(state) { this._ensure(state); this._fxDirty = true; this._resetProcs(); },
-  _resetProcs() { const P = this._p; for (const k in P) P[k] = 0; },
+  onLoad(state) {
+    this._ensure(state); this._fxDirty = true; this._resetProcs();
+    // 걸려 있던 버프(숫돌·약초 등)의 남은 시간을 되살린다. 소모품은 이미 줄어 있으므로 시간도 이어져야 한다.
+    const T = state.items.timers, P = this._p;
+    if (T && typeof T === 'object') for (const k of SAVED_PROCS) if (typeof T[k] === 'number' && Number.isFinite(T[k]) && T[k] > 0) P[k] = T[k];
+  },
+  onSave(state) {
+    if (!state?.items) return;
+    const P = this._p, T = {};
+    for (const k of SAVED_PROCS) if (P[k] > 0) T[k] = +P[k].toFixed(2);
+    state.items.timers = T;
+  },
+  _resetProcs(keep = null) {
+    const P = this._p;
+    for (const k in P) if (!(keep && keep.includes(k))) P[k] = 0;
+    this._scope.tag = null; this._scope.bell = null; this._dashHit.clear(); this._thornDst = null;
+    this._fxDirty = true;
+  },
 
   // ---------------------------------------------------------------- 조건부 부적 엔진 (docs/FUN_REWARDS.md §2)
   // 정적 효과는 fxSum → stats.derived. 조건부 효과는 여기서 combat:modify(피해 배율)와 전투 이벤트로 처리한다.
   has(id) { this.fxSum(); return this._eq.has(id); },
   hasSet(id) { this.fxSum(); return this._sets.some((s) => s.id === id); },
   activeSets() { this.fxSum(); return this._sets; },
-  /** 지금의 연속 적중 수(자체 집계와 combat:combo 중 큰 값). 맞으면 0. */
-  combo() { const P = this._p; return Math.max(P.comboT > 0 ? P.combo : 0, P.extT > 0 ? P.extCombo : 0); },
+  /** 부적 단계(1~3). 조각 수로 정해진다. 단계가 없는 부적은 1. */
+  charmRank(id) { return charmRankable(id) ? charmRankOf(this.game?.state?.gear?.shards?.[id]) : 1; },
+  _c(id) { return charmDef(id, this.charmRank(id)); },
+  _r3(id) { return this._eq.has(id) && this.charmRank(id) >= 3; },
+  /** 지금의 연속 타격 수. combat:combo {count}가 유일한 출처다(HUD 숫자와 같다). */
+  combo() { return this._p.combo | 0; },
   _bindCharms(ev) {
     const g = this.game, P = this._p;
     ev.on('combat:modify', (ctx) => this._charmModify(ctx));
-    ev.on('combat:hit', (p) => {
-      if (!p || p.src !== g.player || p.dst === g.player) return;
-      P.combo++; P.comboT = 5;
+    ev.on('combat:combo', (p) => { P.combo = Math.max(0, p?.count | 0); });
+    ev.on('combat:hit', (p) => this._charmHit(p));
+    ev.on('player:hurt', (p) => this._charmHurt(p));
+    ev.on('combat:parry', () => {
+      this.fxSum();
+      if (this._eq.has('shell_tag')) P.parryT = CHARMS.shell_tag.dur;
+      if (this._eq.has('second_band')) this._stamina(this._c('second_band').stamina);
     });
-    ev.on('combat:combo', (p) => { P.extCombo = p?.count | 0; P.extT = P.extCombo > 0 ? 5 : 0; });
-    ev.on('player:hurt', (p) => { if (p && p.dmg > 0 && !p.blocked) { P.combo = 0; P.comboT = 0; P.extCombo = 0; P.extT = 0; } });
-    const parried = () => { if (this.has('shell_tag')) P.parryT = CHARMS.shell_tag.dur; };
-    ev.on('combat:parry', parried);
-    ev.on('combat:perfectparry', parried);
+    ev.on('combat:perfectparry', () => {
+      this.fxSum();
+      const pl = g.player;
+      if (!pl) return;
+      if (this._eq.has('shell_tag')) P.parryT = CHARMS.shell_tag.dur;
+      if (this._r3('shell_tag')) this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 3.5, { dmg: this.weaponAP() * 0.4, poise: 30, push: 5, color: COLORS.bone });
+      if (this._r3('second_band')) { this._stamina(999); if (typeof pl.skillCd === 'number') pl.skillCd = 0; }
+    });
     const dodged = () => { if (this.has('pilgrim_bell')) P.dodgeT = CHARMS.pilgrim_bell.dur; };
-    ev.on('combat:justdodge', dodged);
+    ev.on('combat:justdodge', () => {
+      dodged();
+      const pl = g.player;
+      if (!pl) return;
+      if (this._r3('pilgrim_bell')) { this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 4, { stun: 1.5, color: COLORS.bone }); sfx(g, 'chime', { volume: 0.6, pitch: 1.3 }); }
+      if (this._r3('mole_claw')) P.burrowT = 3;
+    });
     ev.on('player:evade', dodged);
-    ev.on('player:flask', () => { if (this.has('root_sprout')) P.flaskT = CHARMS.root_sprout.dur; });
+    ev.on('player:dodge', (p) => {
+      const pl = g.player;
+      if (!pl) return;
+      this.fxSum();
+      if (p?.back && this._eq.has('back_step')) {
+        this._stamina(this._c('back_step').stamina);
+        if (this._r3('back_step')) this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 3, { stun: 1, color: COLORS.ash });
+      }
+      if (this._r3('wolf_fang') && this.combo() >= CHARMS.wolf_fang.n) { P.dashT = 0.5; this._dashHit.clear(); }
+      if (this._r3('scale_beam') && typeof pl.stamina === 'number') { P.staHoldT = 1; P.staHold = pl.stamina; }
+    });
+    ev.on('player:flask', () => {
+      const pl = g.player;
+      this.fxSum();
+      if (this._eq.has('root_sprout')) { P.flaskT = this._c('root_sprout').dur; P.sproutRefund = 0; }
+      if (this._eq.has('spore_sac')) {
+        P.sipT = CHARMS.spore_sac.dur;
+        if (pl && this._r3('spore_sac')) this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 3, { stun: 1, color: COLORS.salt });
+      }
+    });
+    ev.on('player:block', (p) => {
+      const at = p?.hit?.attacker;
+      if (!at || !this._r3('crab_plate')) return;
+      g.sys.enemies?.applyHit?.(at, { dmg: this.weaponAP() * 0.5, poiseDmg: 8, kind: 'charm', source: 'charm', attacker: g.player, bossReduced: false });
+      if (at.pos) fx.emit(at.pos.x, at.pos.y + 1.1, at.pos.z, 8, COLORS.bone, { speed: 1.6, up: 0.8, life: 0.4, size: 0.09, grav: -3 });
+    });
+    ev.on('enemy:broken', () => { if (this._r3('scale_weight')) this._stamina(30); });
+    ev.on('player:land', (p) => {
+      const pl = g.player;
+      if (!pl || p?.type !== 'hard' || !this.has('root_knot')) return;
+      this._burst(pl.pos.x, pl.pos.y, pl.pos.z, this._c('root_knot').radius, { dmg: this.weaponAP() * 0.3, poise: 20, stun: 1.5, color: COLORS.ash });
+      g.rig?.shake?.(0.12, 0.25);
+      if (this._r3('root_knot')) P.burrowT = 3;
+    });
     ev.on('combat:kill', (p) => this._charmKill(p));
-    ev.on('player:death', () => this._resetProcs());
+    // 죽으면 조건부 상태는 지운다. 이미 쓴 숫돌의 남은 시간은 남긴다(되살아난 뒤에도 이어진다).
+    ev.on('player:death', () => this._resetProcs(['whetT']));
+  },
+  _stamina(n) { const pl = this.game.player; if (pl && typeof pl.stamina === 'number' && n > 0) pl.stamina = Math.min(pl.staminaMax ?? this.game.sys.stats?.derived?.staminaMax ?? 100, pl.stamina + n); },
+  /** 부적이 내는 범위 효과: (x,y,z) 반경 r 안의 적에게 피해·자세 흔들기·멈칫. 닿은 수를 돌려준다. */
+  _burst(x, y, z, r, o = {}) {
+    const g = this.game, E = g.sys.enemies;
+    fx.emit(x, y + 0.6, z, 16, o.color || COLORS.bone, { speed: 2 + r * 0.6, up: 0.6, life: 0.45, size: 0.11, grav: -2 });
+    if (!E?.nearby) return 0;
+    let list = [];
+    try { list = E.nearby(_v.set(x, y, z), r) || []; } catch (_) { list = []; }
+    let n = 0;
+    for (const e of list) {
+      if (!e || e.alive === false || e === o.except || !e.pos) continue;
+      const dir = new THREE.Vector3(e.pos.x - x, 0, e.pos.z - z);
+      if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1); else dir.normalize();
+      if (o.dmg > 0 || o.poise > 0) E.applyHit?.(e, { dmg: o.dmg || 0, poiseDmg: o.poise || 0, kind: 'charm', source: 'charm', dir, attacker: g.player, bossReduced: false });
+      if (o.push > 0 && e.vel && !e.isBoss && e.alive !== false) { e.vel.x += dir.x * o.push; e.vel.z += dir.z * o.push; }
+      if (o.stun > 0 && !e.isBoss && e.alive !== false) { try { E.stun?.(e, o.stun); } catch (_) { /* 보스·부위는 멈추지 않는다 */ } }
+      n++;
+    }
+    return n;
   },
   /** combat:modify {src,dst,kind,back,mul,poiseMul,incoming}. 플레이어 공격의 피해·붕괴 배율과 받는 피해 배율. */
   _charmModify(ctx) {
@@ -152,66 +250,188 @@ export const itemsSystem = {
     this.fxSum();
     const E = this._eq, P = this._p, pl = this.game.player;
     if (ctx.incoming) {
-      if (E.has('minkyu_rank')) ctx.mul = (ctx.mul ?? 1) * CHARMS.minkyu_rank.takenMul;
+      let k = 1;
+      if (E.has('minkyu_rank')) { k *= CHARMS.minkyu_rank.takenMul; if (this.charmRank('minkyu_rank') >= 3 && pl && pl.hp >= pl.hpMax - 0.5) k *= 0.5; }
+      if (P.sipT > 0 && E.has('spore_sac')) k *= this._c('spore_sac').takenMul;
+      if (P.immuneT > 0) k = 0;
+      else if (P.wardUp && E.has('ward_shard')) { k = 0; P.wardPend = 0.25; } // 실제로 맞았을 때(player:hurt) 깨진다. 튕겨내거나 피하면 그대로 남는다.
+      if (k !== 1) ctx.mul = (ctx.mul ?? 1) * k;
       return;
     }
-    let m = 1;
+    // 조건부 피해 부적끼리는 더한다(add). 숫돌과 벌점(가시의 나머지 타격, 뿔의 약공격)만 곱한다(m).
+    let add = 0, m = 1;
     if (P.whetT > 0) m *= CONSUMABLES.whetstone.mul;
     const exec = ctx.kind === 'execute';
-    if (E.has('husk_thorn') && !exec) { P.hitN++; if (P.hitN % CHARMS.husk_thorn.n === 0) m *= CHARMS.husk_thorn.mul; }
-    if (E.has('shell_tag') && P.parryT > 0) { m *= CHARMS.shell_tag.mul; P.parryT = 0; }
-    if (E.has('pilgrim_bell') && P.dodgeT > 0) { m *= CHARMS.pilgrim_bell.mul; P.dodgeT = 0; }
-    if (E.has('deer_antler')) { if (ctx.kind === 'heavy') m *= CHARMS.deer_antler.mul; else if (ctx.kind === 'light') m *= CHARMS.deer_antler.lightMul; }
-    if (ctx.back) {
-      if (E.has('mole_claw')) m *= CHARMS.mole_claw.mul;
-      if (this._sets.some((s) => s.proc === 'set_back')) m *= CHARM_SETS.find((s) => s.proc === 'set_back').mul;
+    const atk = pl?.attack || null, S = this._scope;
+    if (E.has('husk_thorn') && !exec) {
+      const C = this._c('husk_thorn');
+      P.hitN++;
+      if (P.hitN % C.n === 0) { add += C.mul - 1; if (this.charmRank('husk_thorn') >= 3) this._thornDst = ctx.dst || null; } else m *= C.offMul;
     }
-    if (E.has('wolf_fang') && this.combo() >= CHARMS.wolf_fang.n) m *= CHARMS.wolf_fang.mul;
+    // 이름표·방울: '다음 공격 한 번' 전체에 붙는다(여러 번 치는 기술은 마지막 타격까지). 공격 객체가 바뀌면 끝난다.
+    if (P.parryT > 0 && E.has('shell_tag')) { P.parryT = 0; S.tag = atk || 1; }
+    if (S.tag) { if (S.tag === 1 || S.tag === atk) add += this._c('shell_tag').mul - 1; if (S.tag !== atk) S.tag = null; }
+    if (P.dodgeT > 0 && E.has('pilgrim_bell')) { P.dodgeT = 0; S.bell = atk || 1; }
+    if (S.bell) { if (S.bell === 1 || S.bell === atk) add += this._c('pilgrim_bell').mul - 1; if (S.bell !== atk) S.bell = null; }
+    if (E.has('deer_antler')) { if (ctx.kind === 'heavy') add += this._c('deer_antler').mul - 1; else if (ctx.kind === 'light') m *= CHARMS.deer_antler.lightMul; }
+    let back = !!ctx.back;
+    if (!back && P.burrowT > 0 && !exec) { back = true; P.burrowT = 0; m *= SITUATION.back; } // 3단계 발톱·매듭: 어디서 치든 등 뒤 타격(기본 ×1.5 포함)
+    if (back) {
+      if (E.has('mole_claw')) add += this._c('mole_claw').mul - 1;
+      for (const s of this._sets) if (s.proc === 'set_back') add += s.mul - 1;
+    }
+    if (E.has('wolf_fang') && this.combo() >= CHARMS.wolf_fang.n) add += this._c('wolf_fang').mul - 1;
     if (pl && pl.hpMax > 0) {
-      if (E.has('hunter_badge') && pl.hp < pl.hpMax * CHARMS.hunter_badge.hp) m *= CHARMS.hunter_badge.mul;
-      if (E.has('minkyu_rank') && pl.hp >= pl.hpMax - 0.5) m *= CHARMS.minkyu_rank.mul;
+      if (E.has('hunter_badge')) { const C = this._c('hunter_badge'); if (pl.hp < pl.hpMax * C.hp) add += C.mul - 1; }
+      if (E.has('minkyu_rank') && pl.hp >= pl.hpMax - 0.5) add += this._c('minkyu_rank').mul - 1;
     }
-    if (E.has('root_sprout') && P.flaskT > 0) m *= CHARMS.root_sprout.mul;
+    if (E.has('root_sprout') && P.flaskT > 0) add += CHARMS.root_sprout.mul - 1;
+    m *= 1 + add;
     if (m !== 1) ctx.mul = (ctx.mul ?? 1) * m;
-    if (E.has('scale_weight')) ctx.poiseMul = (ctx.poiseMul ?? 1) * CHARMS.scale_weight.poiseMul;
+    if (E.has('scale_weight')) ctx.poiseMul = (ctx.poiseMul ?? 1) * this._c('scale_weight').poiseMul;
   },
-  /** combat:kill {src,dst,kind,execute}: 처치 시 회복 계열 */
-  _charmKill(p) {
-    const pl = this.game.player;
-    if (!pl || pl.state === 'dead' || !this.game?.state?.gear) return;
+  /** combat:hit: 플레이어 타격이 들어간 뒤(가시 튀기기, 뿔 휘청임, 싸움 시계). */
+  _charmHit(p) {
+    const g = this.game, pl = g.player, P = this._p;
+    if (!p || !pl) return;
+    if (p.src === pl || p.dst === pl) P.calmT = 8;
+    if (p.src !== pl || p.dst === pl || !p.dst) return;
+    const e = p.dst;
+    if (this._thornDst && this._thornDst === e) {
+      this._thornDst = null;
+      if (e.pos && p.dmg > 0) this._burst(e.pos.x, e.pos.y, e.pos.z, 3, { dmg: p.dmg * 0.5, except: e, color: COLORS.amber });
+    }
+    if (p.charged && !p.killed && this._r3('deer_antler') && !e.isBoss) { try { g.sys.enemies?.stun?.(e, 1.2); } catch (_) { /* 멈추지 않는 대상 */ } }
+  },
+  /** player:hurt {dmg, src, blocked, hp}: 보호막, 씨방(죽을 피해 한 번 버티기). walker는 사망 판정 전에 이 이벤트를 낸다. */
+  _charmHurt(p) {
+    const g = this.game, pl = g.player, P = this._p;
+    if (!p || !pl) return;
     this.fxSum();
     const E = this._eq;
+    if (P.wardPend > 0 && !p.blocked) {
+      // 보호막이 한 대를 삼켰다
+      P.wardPend = 0; P.wardUp = 0; P.wardT = this._c('ward_shard').cd;
+      if (typeof pl.stamina === 'number') pl.stamina = Math.max(0, pl.stamina - CHARMS.ward_shard.loss);
+      sfx(g, 'shieldHit', { volume: 0.7 });
+      if (this.charmRank('ward_shard') >= 3) this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 2.5, { stun: 0.9, dmg: this.weaponAP() * 0.3, color: COLORS.maleum });
+      else fx.emit(pl.pos.x, pl.pos.y + 1.1, pl.pos.z, 14, COLORS.maleum, { speed: 2.2, up: 0.8, life: 0.4, size: 0.1, grav: -2 });
+      g.events.emit('charm:proc', { id: 'ward_shard' });
+    } else if (p.dmg > 0) {
+      P.calmT = 8;
+      if (E.has('ward_shard')) { P.wardUp = 0; P.wardT = this._c('ward_shard').cd; }
+    }
+    if (pl.hp <= 0 && E.has('volatile_pod') && !P.podUsed && p.src?.kind !== 'fall') {
+      const C = this._c('volatile_pod');
+      P.podUsed = 1;
+      pl.hp = Math.max(1, Math.round((pl.hpMax || 100) * (C.revive || 0)));
+      this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 3.5, { dmg: this.weaponAP() * 0.8, poise: 30, push: 6, stun: 1, color: COLORS.ember });
+      sfx(g, 'fireCrackle', { volume: 0.9 });
+      g.rig?.shake?.(0.14, 0.3);
+      if (this.charmRank('volatile_pod') >= 3) { P.immuneT = 3; if (typeof pl.iframe === 'number') pl.iframe = Math.max(pl.iframe, 0.6); }
+      g.sys.hud?.cue?.('터지는 씨방이 대신 터졌다', { tone: 'warn' });
+      g.events.emit('charm:proc', { id: 'volatile_pod' });
+    }
+  },
+  /** combat:kill {src,dst,kind,execute}: 처치 시 회복·자원 계열 */
+  _charmKill(p) {
+    const g = this.game, pl = g.player;
+    if (!pl || pl.state === 'dead' || !g?.state?.gear) return;
+    this.fxSum();
+    const E = this._eq, P = this._p, I = g.state.items, at = p?.dst?.pos || null;
     let sta = 0, heal = 0;
-    if (E.has('unripe_pit')) sta += CHARMS.unripe_pit.stamina;
+    if (E.has('unripe_pit')) { sta += this._c('unripe_pit').stamina; }
     for (const s of this._sets) if (s.proc === 'set_kill_stamina') sta += s.stamina;
-    if (E.has('seed_husk')) heal += CHARMS.seed_husk.heal;
-    if (E.has('reaper_hook') && p?.execute) heal += CHARMS.reaper_hook.heal;
-    if (sta > 0 && typeof pl.stamina === 'number') pl.stamina = Math.min(pl.staminaMax ?? 100, pl.stamina + sta);
+    if (E.has('seed_husk')) heal += this._c('seed_husk').heal;
+    if (E.has('reaper_hook') && p?.execute) heal += this._c('reaper_hook').heal;
+    if (sta > 0) this._stamina(sta);
     if (heal > 0) pl.heal?.(pl.hpMax * heal);
     if (sta > 0 || heal > 0) fx.emit(pl.pos.x, pl.pos.y + 1.1, pl.pos.z, 8, heal > 0 ? COLORS.amber : COLORS.salt, { speed: 0.9, up: 1.3, life: 0.5, size: 0.1, grav: 1 });
+    if (this._r3('unripe_pit') && typeof pl.stamina === 'number') { P.staHoldT = 2; P.staHold = pl.stamina; }
+    if (at && this._r3('seed_husk')) this._burst(at.x, at.y, at.z, 2.5, { dmg: this.weaponAP() * 0.5, except: p.dst, color: COLORS.amber });
+    if (at && p?.execute && this._r3('reaper_hook')) this._burst(at.x, at.y, at.z, 3.5, { dmg: this.weaponAP() * 1.5, poise: 20, except: p.dst, color: COLORS.violet });
+    if (E.has('command_whistle')) {
+      if (!(P.rushT > 0)) this._fxDirty = true;
+      P.rushT = CHARMS.command_whistle.dur;
+      if (at && this._r3('command_whistle')) this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 6, { stun: 0.8, except: p.dst, color: COLORS.bone });
+    }
+    const refill = (id) => { if (I.flask < I.flaskMax) { I.flask++; g.events.emit('item:flask', { left: I.flask, max: I.flaskMax }); g.events.emit('charm:proc', { id }); sfx(g, 'flask', { volume: 0.4, pitch: 1.5 }); return true; } return false; };
+    if (this._r3('hunter_badge') && P.badgeCd <= 0 && pl.hp < pl.hpMax * 0.3 && refill('hunter_badge')) P.badgeCd = 60;
+    if (this._r3('root_sprout') && P.flaskT > 0 && !P.sproutRefund && refill('root_sprout')) P.sproutRefund = 1;
   },
   _tickProcs(dt) {
-    const P = this._p, pl = this.game.player;
-    if (P.comboT > 0) { P.comboT -= dt; if (P.comboT <= 0) P.combo = 0; }
-    if (P.extT > 0) { P.extT -= dt; if (P.extT <= 0) P.extCombo = 0; }
+    const P = this._p, g = this.game, pl = g.player;
     if (P.parryT > 0) P.parryT -= dt;
     if (P.dodgeT > 0) P.dodgeT -= dt;
     if (P.flaskT > 0) P.flaskT -= dt;
     if (P.whetT > 0) P.whetT -= dt;
+    if (P.burrowT > 0) P.burrowT -= dt;
+    if (P.sipT > 0) P.sipT -= dt;
+    if (P.immuneT > 0) P.immuneT -= dt;
+    if (P.badgeCd > 0) P.badgeCd -= dt;
+    if (P.wardPend > 0) P.wardPend -= dt;
+    if (P.calmT > 0) P.calmT -= dt;
+    if (P.rushT > 0) { P.rushT -= dt; if (P.rushT <= 0) this._fxDirty = true; }
     if (P.tonicT > 0 && pl && pl.state !== 'dead') {
       const step = Math.min(dt, P.tonicT);
       P.tonicT -= step;
       pl.hp = Math.min(pl.hpMax, pl.hp + P.tonicRate * step);
     }
+    if (!pl || pl.state === 'dead') return;
+    const E = this._eq;
+    // 보호막: 맞지 않고 cd초가 지나면 선다
+    if (E.has('ward_shard')) {
+      if (!P.wardInit) { P.wardInit = 1; if (!P.wardUp && !(P.wardT > 0)) P.wardT = this._c('ward_shard').cd; } // 막 끼웠을 때는 처음부터 채운다
+      if (!P.wardUp) { P.wardT -= dt; if (P.wardT <= 0) { P.wardUp = 1; P.wardT = 0; } }
+    } else if (P.wardUp || P.wardT || P.wardInit) { P.wardUp = 0; P.wardT = 0; P.wardInit = 0; }
+    // 기력 유지(덜 익은 씨·기운 저울대 3단계): 그 동안 기력이 줄지 않는다
+    if (P.staHoldT > 0 && typeof pl.stamina === 'number') { P.staHoldT -= dt; if (pl.stamina < P.staHold) pl.stamina = P.staHold; else P.staHold = pl.stamina; }
+    // 늘봄 따개비 3단계: 싸움이 멎으면 천천히 찬다
+    if (P.calmT <= 0 && pl.hp < pl.hpMax && this._r3('neulbom_barnacle')) pl.hp = Math.min(pl.hpMax, pl.hp + pl.hpMax * 0.015 * dt);
+    // 재눈 송곳니 3단계: 구르는 동안 스친 적을 한 번씩 문다
+    if (P.dashT > 0) {
+      P.dashT -= dt;
+      const En = g.sys.enemies;
+      let list = [];
+      try { list = En?.nearby?.(pl.pos, 1.6) || []; } catch (_) { list = []; }
+      for (const e of list) {
+        if (!e || e.alive === false || this._dashHit.has(e)) continue;
+        this._dashHit.add(e);
+        En.applyHit?.(e, { dmg: this.weaponAP() * 0.8, poiseDmg: 12, kind: 'charm', source: 'charm', attacker: pl, bossReduced: false });
+        if (e.pos) fx.emit(e.pos.x, e.pos.y + 1.0, e.pos.z, 10, COLORS.bone, { speed: 1.8, up: 0.9, life: 0.35, size: 0.1, grav: -3 });
+        sfx(g, 'hitFlesh', { volume: 0.7, pitch: 1.2 });
+      }
+    }
   },
-  /** HUD·화면용: 지금 걸려 있는 버프 [{id, name, left}] */
+  /**
+   * HUD·화면용: 지금 걸려 있는 버프 [{id, name, left?, max?, pips?, of?, ready?}]
+   * left/max: 남은 초(막대), pips/of: 쌓인 수(점), ready: 조건이 채워져 다음 한 번에 발동한다.
+   */
   buffs() {
     const P = this._p, out = [];
-    if (P.whetT > 0) out.push({ id: 'whetstone', name: '숫돌', left: P.whetT });
-    if (P.tonicT > 0) out.push({ id: 'tonic', name: '약초', left: P.tonicT });
-    if (P.parryT > 0) out.push({ id: 'shell_tag', name: '이름표', left: P.parryT });
-    if (P.dodgeT > 0) out.push({ id: 'pilgrim_bell', name: '방울', left: P.dodgeT });
-    if (P.flaskT > 0) out.push({ id: 'root_sprout', name: '새순', left: P.flaskT });
+    this.fxSum();
+    const E = this._eq;
+    if (P.whetT > 0) out.push({ id: 'whetstone', name: '숫돌', left: P.whetT, max: CONSUMABLES.whetstone.dur });
+    if (P.tonicT > 0) out.push({ id: 'tonic', name: '약초', left: P.tonicT, max: CONSUMABLES.tonic.dur });
+    if (P.parryT > 0) out.push({ id: 'shell_tag', name: '이름표', left: P.parryT, max: CHARMS.shell_tag.dur, ready: true });
+    else if (this._scope.tag) out.push({ id: 'shell_tag', name: '이름표', ready: true });
+    if (P.dodgeT > 0) out.push({ id: 'pilgrim_bell', name: '방울', left: P.dodgeT, max: CHARMS.pilgrim_bell.dur, ready: true });
+    else if (this._scope.bell) out.push({ id: 'pilgrim_bell', name: '방울', ready: true });
+    if (P.flaskT > 0) out.push({ id: 'root_sprout', name: '새순', left: P.flaskT, max: this._c('root_sprout').dur });
+    if (E.has('husk_thorn')) { const n = CHARMS.husk_thorn.n, k = P.hitN % n; out.push({ id: 'husk_thorn', name: '가시', pips: k, of: n - 1, ready: k === n - 1 }); }
+    if (E.has('wolf_fang')) { const n = CHARMS.wolf_fang.n, c = Math.min(n, this.combo()); out.push({ id: 'wolf_fang', name: '송곳니', pips: c, of: n, ready: c >= n }); }
+    if (P.burrowT > 0) out.push({ id: 'burrow', name: '등 뒤', left: P.burrowT, max: 3, ready: true });
+    if (P.rushT > 0) out.push({ id: 'command_whistle', name: '호각', left: P.rushT, max: CHARMS.command_whistle.dur });
+    if (P.sipT > 0) out.push({ id: 'spore_sac', name: '포자', left: P.sipT, max: CHARMS.spore_sac.dur });
+    if (P.staHoldT > 0) out.push({ id: 'stahold', name: '기력 유지', left: P.staHoldT, max: 2 });
+    if (P.immuneT > 0) out.push({ id: 'immune', name: '무적', left: P.immuneT, max: 3 });
+    if (E.has('ward_shard')) { const cd = this._c('ward_shard').cd; out.push(P.wardUp ? { id: 'ward_shard', name: '보호막', ready: true } : { id: 'ward_shard', name: '보호막', left: cd - Math.max(0, P.wardT), max: cd, charging: true }); }
+    if (E.has('volatile_pod')) out.push({ id: 'volatile_pod', name: '씨방', ready: !P.podUsed, spent: !!P.podUsed });
+    const pl = this.game.player;
+    if (pl && pl.hpMax > 0) {
+      if (E.has('hunter_badge') && pl.hp < pl.hpMax * this._c('hunter_badge').hp) out.push({ id: 'hunter_badge', name: '배지', ready: true });
+      if (E.has('minkyu_rank') && pl.hp >= pl.hpMax - 0.5) out.push({ id: 'minkyu_rank', name: '완장', ready: true });
+    }
     return out;
   },
 
@@ -230,6 +450,7 @@ export const itemsSystem = {
     G.owned.lamps = Array.isArray(G.owned.lamps) ? G.owned.lamps : ['old'];
     if (!G.owned.lamps.includes('old')) G.owned.lamps.unshift('old');
     G.owned.charms = Array.isArray(G.owned.charms) ? G.owned.charms : [];
+    if (!G.shards || typeof G.shards !== 'object' || Array.isArray(G.shards)) G.shards = {}; // 부적 조각 수(부적 id → 개수)
     if (!Array.isArray(G.charms)) G.charms = [null, null];
     while (G.charms.length < 2) G.charms.push(null);
     if (!Array.isArray(G.quick) || G.quick.length !== 4) G.quick = QUICK_DEFAULT.slice();
@@ -417,15 +638,43 @@ export const itemsSystem = {
   // ---------------------------------------------------------------- 부적
   charms() {
     const G = this.game.state.gear;
-    return { slots: G.charms.slice(), owned: G.owned.charms.slice(), max: CHARM_SLOTS_MAX, sets: this.activeSets().map((s) => s.id), list: G.owned.charms.map((id) => ({ ...CHARMS[id], line: charmLine(id), equipped: G.charms.includes(id) })) };
+    return {
+      slots: G.charms.slice(), owned: G.owned.charms.slice(), max: CHARM_SLOTS_MAX, sets: this.activeSets().map((s) => s.id),
+      list: G.owned.charms.map((id) => this.charmInfo(id)),
+    };
+  },
+  /** 화면용: 부적 하나의 단계·조각·설명. {…CHARMS[id], rank, rankable, shards, next:{have,need}|null, line, nextLine, equipped} */
+  charmInfo(id) {
+    const G = this.game.state.gear, C = CHARMS[id];
+    if (!C) return null;
+    const rank = this.charmRank(id), rankable = charmRankable(id), shards = G.shards?.[id] | 0;
+    return {
+      ...C, rank, rankable, shards, next: rankable ? shardProgress(shards) : null, line: charmLine(id, rank),
+      nextLine: rankable && rank < CHARM_RANK_MAX ? (rank === 1 ? C.t2 || C.text : C.r3) : '', equipped: G.charms.includes(id),
+    };
   },
   giveCharm(id) {
     const G = this.game.state.gear;
     if (!CHARMS[id]) return false;
     const fresh = !G.owned.charms.includes(id);
     if (fresh) G.owned.charms.push(id);
+    this._fxDirty = true;
     this.game.events.emit('gear:get', { kind: 'charm', id, fresh });
     return true;
+  },
+  /**
+   * 부적 조각 n개를 더한다(같은 부적이 또 나왔을 때). 조각 3개에 2단계, 6개 더 모으면 3단계.
+   * 아직 그 부적이 없어도 조각은 쌓인다(얻는 순간 그 단계로 시작한다). 반환 {ok, rank, up, shards, next}
+   */
+  addCharmShard(id, n = 1) {
+    const G = this.game.state.gear;
+    if (!charmRankable(id) || !(n > 0)) return { ok: false, rank: this.charmRank(id), up: false };
+    const before = this.charmRank(id);
+    G.shards[id] = Math.min(99, (G.shards[id] | 0) + Math.round(n));
+    const rank = this.charmRank(id), up = rank > before;
+    if (up) this._fxDirty = true;
+    this.game.events.emit('charm:shard', { id, n, shards: G.shards[id], rank, up });
+    return { ok: true, rank, up, shards: G.shards[id], next: shardProgress(G.shards[id]) };
   },
   equipCharm(slot, id) {
     const G = this.game.state.gear;
@@ -455,7 +704,9 @@ export const itemsSystem = {
     const st = this.game?.state, G = st?.gear;
     if (!G) return out;
     this._eq.clear();
-    for (const id of G.charms) { if (id && CHARMS[id]) this._eq.add(id); const f = id && CHARMS[id]?.fx; if (f) for (const k in f) out[k] = (out[k] || 0) + f[k]; }
+    for (const id of G.charms) { if (id && CHARMS[id]) this._eq.add(id); const f = id && charmDef(id, this.charmRank(id))?.fx; if (f) for (const k in f) out[k] = (out[k] || 0) + f[k]; }
+    // 지휘 호각: 처치 뒤 잠깐 구르기가 가벼워진다(시작·끝에 _fxDirty)
+    if (this._p.rushT > 0 && this._eq.has('command_whistle')) out.dodgeCostAdd = (out.dodgeCostAdd || 0) + charmDef('command_whistle', this.charmRank('command_whistle')).dodge;
     // 세트 효과(두 부적을 함께 낀 경우)
     this._sets.length = 0;
     for (const S of CHARM_SETS) {
@@ -526,12 +777,13 @@ export const itemsSystem = {
     this.game.events.emit('item:flask', { left: I.flask, max: I.flaskMax });
     return true;
   },
-  /** 불씨터 휴식: 병 충전(이빨문 저주면 화덕에서 1개 덜), 등불 기름 가득, 음식 버프 소모 */
+  /** 쉼터 휴식: 병 충전(이빨문 저주면 화덕에서 1개 덜), 등불 기름 가득, 음식 버프 소모 */
   refill(kind = 'lamp') {
     const g = this.game, I = g.state.items;
     const minus = kind === 'hearth' ? (g.sys.stats?.derived?.hearthFlaskMinus || 0) : 0;
     I.flask = Math.max(0, I.flaskMax - minus);
     I.oil = OIL_MAX;
+    this._p.podUsed = 0; // 터지는 씨방은 쉬면 다시 찬다
     if (I.food && g.state.playTime - (I.food.at || 0) > 20) { I.food = null; this._fxDirty = true; }
     const d = g.sys.stats?.derived;
     if (d?.restHealAdd && g.player && g.player.state !== 'dead') g.player.heal(g.player.hpMax * d.restHealAdd);
@@ -556,7 +808,7 @@ export const itemsSystem = {
     return true;
   },
 
-  // ---------------------------------------------------------------- 채비(불씨터에서 재료 → 소모품)
+  // ---------------------------------------------------------------- 제작(쉼터에서 재료 → 소모품)
   /** [{id, label, name, need, have, max, can, reason}] */
   recipes() {
     const I = this.game.state.items;
