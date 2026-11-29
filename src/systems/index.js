@@ -14,6 +14,8 @@ import { weaponFxSystem } from './weaponFx.js';
 import { steerSystem } from './steer.js';
 import { enemiesSystem } from './enemies.js';
 import { bossesSystem } from './bosses.js';
+import { directorSystem } from './director.js';
+import { lootSystem } from './loot.js';
 import { dejaSystem } from './deja.js';
 import { regressionSystem } from './regression.js';
 import { rankingSystem } from './ranking.js';
@@ -52,6 +54,8 @@ export function registerSystems(game) {
   game.addSystem(steerSystem);
   game.addSystem(enemiesSystem);
   game.addSystem(bossesSystem);
+  game.addSystem(directorSystem);
+  game.addSystem(lootSystem);
   game.addSystem(dejaSystem);
   game.addSystem(regressionSystem);
   game.addSystem(rankingSystem);
