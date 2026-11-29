@@ -144,7 +144,17 @@ ok(game.sky.hours >= 7 && game.sky.hours <= 16, 'daytime start: ' + game.sky.hou
   const S = restSitesSystem.site('first'), p = game.player.pos;
   ok(Math.hypot(p.x - S.x, p.z - S.z) < 5, 'spawn at the first rest site');
   const A = B.arenaOf('scale');
-  ok(Math.hypot(p.x - A.x, p.z - A.z) > OPEN_TRIGGER_R.scale + 5, 'spawn is outside the scale boss trigger');
+  ok(A.x === BOSSES.scale.open.arena.x && A.r === BOSSES.scale.open.arena.r, 'open mode uses the relocated scale arena');
+  ok(Math.hypot(p.x - A.x, p.z - A.z) > A.r + 8, 'spawn is outside the scale arena / fog wall: ' + Math.hypot(p.x - A.x, p.z - A.z).toFixed(1) + ' m from a ' + A.r + ' m arena');
+  // no outdoor rest site sits inside any open-mode arena (a respawn after a boss death is always outside the fog wall)
+  for (const id of ['scale', 'neulbom', 'minkyu']) {
+    const Ar = B.arenaOf(id);
+    let near = Infinity, who = '';
+    for (const S2 of SITES) { if (S2.interior != null) continue; const sp = restSitesSystem.spawnFor(S2.id); const d = Math.min(Math.hypot(S2.x - Ar.x, S2.z - Ar.z), Math.hypot(sp.x - Ar.x, sp.z - Ar.z)) - Ar.r; if (d < near) { near = d; who = S2.id; } }
+    ok(near > 3, `${id}: nearest rest site (${who}) and its respawn point are ${near.toFixed(1)} m outside the arena`);
+    const c = B.challengePos(id);
+    ok(Math.hypot(c.x - Ar.x, c.z - Ar.z) < Ar.r - 3 && Math.hypot(c.x - Ar.x, c.z - Ar.z) > 5, `${id}: challenge marker stands inside the arena, away from the boss`);
+  }
 }
 ok(questsSystem.active().length === 0 && !st().flags['q.M01'] && questsSystem.storyOn() === false, 'no quest active, story engine off');
 ok(questsSystem.start('M01') === false && !st().flags['q.M01'], 'quests.start is a no-op');
@@ -205,13 +215,26 @@ section('쉼터: 발견하면 열린다');
 }
 
 // ================================================================ 4. bosses without quests, abyss gate
-section('보스: 퀘스트 없이 걸어 들어가면 시작한다');
+section('보스: 퀘스트 없이, 도전 표식에서 E로 시작한다(걸어 들어가서는 시작하지 않는다)');
 const xpBefore = () => st().essence;
 async function fightAndKill(id, how) {
   const b = B.bosses[id], A = B.arenaOf(id);
   if (how === 'walk') {
+    // walking to the middle of the arena must NOT start the fight in open mode
     place(A.x + 3, A.z + 2, A.interior ? A.y + 0.05 : undefined);
-    await tick(0.6);
+    await tick(0.8);
+    ok(!B.active && b.state === 'dormant', `${id}: no proximity start`);
+    const c = B.challengePos(id);
+    place(c.x + 1, c.z + 0.5, A.interior ? A.y + 0.05 : undefined);
+    await tick(0.1);
+    const lbl = B.challengeLabel(id);
+    ok(B.canChallenge(id) === true && /^보스에 도전한다: /.test(lbl) && lbl.includes(`권장 레벨 ${BOSSES[id].open.level}`) && lbl.includes(BOSSES[id].open.name), `${id}: prompt "${lbl}"`);
+    const it = game.interactables.find((x) => x.enabled && x.enabled() && typeof x.label === 'function' && x.label() === lbl);
+    ok(!!it && it.pos().distanceTo(game.player.pos) < it.radius, `${id}: the challenge interactable is in reach at the marker`);
+    it?.onInteract(game);
+    await tick(0.1);
+    ok(b.name === BOSSES[id].open.name && !/작황|선별관|마름/.test(b.name), `${id}: plain boss name "${b.name}"`);
+    ok(b.hpMax === (BOSSES[id].open.hp ?? BOSSES[id].open.phaseHp[0]), `${id}: open-mode HP ${b.hpMax}`);
   } else ok(B.rematch(id) === true, `${id}: rematch starts`);
   const started = B.active === b && b.fighting;
   ok(started, `${id}: fight started (${how})`);
@@ -503,6 +526,209 @@ section('경험치 곡선');
   ok(levels[3] <= 30, 'everything cleared stays well under the level cap: ' + levels[3]);
   ok(M.levelNeed(1) <= 120 && M.levelTotal(5) < 1200, 'early levels come fast');
   ok(Math.abs(M.ripenNeed(1) - 100) < 1 && M.RIPEN_CURVE.b === 1.30, 'story curve unchanged');
+}
+
+// ================================================================ 9b. QA pass: bosses by challenge, saves, balance, words
+section('QA 후속: 보스전 저장 · 균형 · 낱말 · 길가 조우');
+{
+  const { ENEMIES, OPEN_DMG_REGION_MUL, scaleStats } = await import('../src/data/enemies.js');
+  const { CHARMS } = await import('../src/data/items.js');
+  const { POIS, GLIDE_CHEST_CHARMS, glideChestCharm } = await import('../src/data/pois.js');
+  const { MAIN_NPCS, OPEN_NPCS, openNpc } = await import('../src/data/npcs.js');
+  const { plain, openText } = await import('../src/data/strings.js');
+  const { NATIVE_SKILLS } = await import('../src/data/maleum.js');
+  const { segSegDist2 } = await import('../src/systems/combat.js');
+  const { weaponAPCalc } = await import('../src/data/items.js');
+  const { WEAPONS } = await import('../src/data/weapons.js');
+  const { DirectorCore, OPEN_PACE, DIRECTOR } = await import('../src/systems/director.js');
+  const { roadsidePoints, ROADSIDE } = await import('../src/systems/roadside.js');
+  const { normal } = await import('../src/world/heightfield.js');
+
+  // ---- boss order: recommended level, HP and damage rise in the intended order (저울 → 늘봄 → 탁민규 → 뿌리)
+  const order = ['scale', 'neulbom', 'minkyu', 'root'];
+  const O = order.map((id) => BOSSES[id].open);
+  const hpOf = (o) => o.hp ?? (o.phaseHp[0] + o.coreHp * BOSSES.root.cores.count + o.phaseHp[2]);
+  ok(O.map((o) => o.level).join() === '5,9,13,17', 'recommended levels 5 / 9 / 13 / 17');
+  ok(O.every((o, i) => i === 0 || hpOf(o) > hpOf(O[i - 1])) && O.every((o, i) => i === 0 || o.dmg >= O[i - 1].dmg), 'boss HP and damage rise in order: ' + O.map((o) => `${o.name} ${hpOf(o)} ×${o.dmg}`).join(' · '));
+  ok(BOSSES.scale.open.hp <= BOSSES.scale.hp * 0.6 && BOSSES.scale.open.dmg <= 0.75, '저울 is gentler in open mode (story 2400 HP → ' + BOSSES.scale.open.hp + ', damage ×' + BOSSES.scale.open.dmg + ')');
+  ok(BOSSES.root.open.phaseHp[0] > BOSSES.scale.open.hp * 2 && hpOf(BOSSES.root.open) > hpOf(BOSSES.scale.open) * 4, '뿌리 is clearly tougher than 저울');
+  // reference player at the recommended level: weapon +lv, half the points in strength; 0.4 landed hits a second
+  const ref = [[5, 'pipe', 1], [9, 'mace', 2], [13, 'mace', 3], [17, 'mace', 4]];
+  console.log('  보스           권장  체력   피해   기준 타격  잡는 데(초, 0.4타/초)');
+  const ttk = order.map((id, i) => {
+    const [L, w, lv] = ref[i], ap = weaponAPCalc(WEAPONS[w], lv, 10 + Math.floor((L - 1) / 2), 10), hit = ap * 1.1 * BOSS_COMMON.damageTakenMul;
+    const t = hpOf(O[i]) / (hit * 0.4);
+    console.log(`  ${O[i].name.padEnd(12)} ${String(L).padStart(4)}  ${String(hpOf(O[i])).padStart(5)}  ×${O[i].dmg.toFixed(2)}  ${hit.toFixed(0).padStart(6)}     ${t.toFixed(0).padStart(4)}`);
+    return t;
+  });
+  ok(ttk[0] >= 60 && ttk[0] <= 150, '저울 at level 5: about 1–2.5 minutes of landed hits (' + ttk[0].toFixed(0) + ' s; story numbers gave ' + (BOSSES.scale.hp / (weaponAPCalc(WEAPONS.pipe, 1, 12, 10) * 1.1 * 0.85 * 0.4)).toFixed(0) + ' s)');
+  ok(ttk.every((t) => t >= 60 && t <= 330) && ttk[3] > ttk[0] * 1.5, 'every boss fits its recommended level, the last one is the longest: ' + ttk.map((t) => t.toFixed(0)).join(' / '));
+  ok(BOSSES.scale.hp === 2400 && BOSSES.root.phaseHp.join() === '2000,2000,1500' && BOSSES.scale.arena.r === 28, 'story-mode boss numbers untouched');
+
+  // ---- kill is saved at once (final boss too); an unfinished fight reloads at the last rested site
+  {
+    // every boss is already down in this run: a rematch kill must also be written immediately
+    place(-280, 349); await restSitesSystem.rest('first', { instant: true });
+    const A = B.arenaOf('minkyu'), c = B.challengePos('minkyu');
+    place(c.x + 1, c.z, undefined); await tick(0.1);
+    ok(/^보스에 다시 도전한다: 탁민규 · 권장 레벨 13/.test(B.challengeLabel('minkyu')) && B.canChallenge('minkyu'), 'rematch prompt: ' + B.challengeLabel('minkyu'));
+    ok(B.challenge('minkyu') === true && B.active === B.bosses.minkyu, 'rematch through the same marker');
+    await tick(0.3);
+    // mid-fight save, then reload → last rested site, no fight, no flag left in the save
+    game.save();
+    ok(readSlot(1).progress.inBoss === 'minkyu', 'a save taken mid-fight is marked');
+    ok(game.loadSlot(1) === true, 'reload mid-fight');
+    game.mode = 'play';
+    await tick(0.3);
+    const F = restSitesSystem.site('first');
+    ok(!B.active && Math.hypot(game.player.pos.x - F.x, game.player.pos.z - F.z) < 6 && Math.hypot(game.player.pos.x - A.x, game.player.pos.z - A.z) > A.r, 'reload during an unfinished boss fight starts at the last rested site, outside the arena');
+    ok(!readSlot(1).progress.inBoss && !st().progress.inBoss, 'the mark is cleared after the move');
+    // kill → saved in the same frame
+    place(-280, 349); await restSitesSystem.rest('first', { instant: true });
+    place(c.x + 1, c.z, undefined); await tick(0.1);
+    ok(B.challenge('minkyu') === true, 'rematch again');
+    await tick(0.3);
+    const k0 = progressSystem.bossKills('minkyu'), xp0 = st().essence;
+    B.bosses.minkyu.defeat('killed');
+    const saved = readSlot(1);
+    ok(saved.progress.bosses.minkyu === k0 + 1 && saved.flags['boss.minkyu.dead'] === true && saved.essence > xp0 && !saved.progress.inBoss, 'boss kill written to the slot immediately (kills ' + saved.progress.bosses.minkyu + ', xp +' + (saved.essence - xp0) + ')');
+    await tick(4);
+    // autosave gate: Game.tick skips the 60 s autosave while a boss fight runs in open mode
+    ok(/bossFight/.test(Game.prototype.tick.toString()), 'autosave waits for the end of a boss fight');
+  }
+  // ---- a modal / dialogue freezes the fight and its damage
+  {
+    place(-280, 349); await restSitesSystem.rest('first', { instant: true });
+    const c = B.challengePos('scale');
+    place(c.x + 1, c.z); await tick(0.1);
+    ok(B.challenge('scale') === true, 'scale rematch for the modal check');
+    await tick(4);
+    const bs = B.bosses.scale, t0 = bs.time, hp0 = game.player.hp;
+    game.ui.modalOpen = true;
+    B.zoneReset('test'); for (let i = 0; i < 200; i++) B.zoneTick('test', 0.05, 50, bs);
+    await tick(2);
+    ok(bs.time === t0 && game.player.hp === hp0, 'boss simulation and zone damage stop while a modal is open');
+    game.ui.modalOpen = false;
+    game.player.lock('dialog'); await tick(1);
+    ok(bs.time === t0, 'and while an NPC dialogue holds the player');
+    game.player.unlock();
+    await tick(0.2);
+    ok(bs.time > t0, 'the fight resumes afterwards');
+    B.abort('test');
+  }
+  // ---- abyss gate refusal: pushed back, no damage (bosses < 3 simulated)
+  {
+    const keep = { ...st().progress.bosses }, flags = ['scale', 'neulbom', 'minkyu', 'root'].map((id) => st().flags['boss.' + id + '.dead']);
+    st().progress.bosses = {}; for (const id of ['scale', 'neulbom', 'minkyu', 'root']) st().flags['boss.' + id + '.dead'] = false;
+    game.player.hp = game.player.hpMax;
+    place(0, 0, 150); abyssSystem._checkThroat?.();
+    ok(!game.interior && game.player.hp === game.player.hpMax && Math.hypot(game.player.pos.x, game.player.pos.z) > 50, 'closed abyss: pushed back to the bowl with no damage');
+    st().progress.bosses = keep; ['scale', 'neulbom', 'minkyu', 'root'].forEach((id, i) => { st().flags['boss.' + id + '.dead'] = flags[i]; });
+  }
+  // ---- objective inside the abyss, tracker with bounties
+  {
+    const keepRoot = st().progress.bosses.root, f = st().flags['boss.root.dead'];
+    st().progress.bosses.root = 0; st().flags['boss.root.dead'] = false;
+    const realAbyss = game.sys.abyss, realInt = game.interior;
+    game.interior = { abyss: true };
+    for (const fl of [1, 2, 3]) { game.sys.abyss = { floor: fl }; ok(progressSystem.objectives()[2].text === `최종 던전: 아래로 내려간다 (B${fl}/4)`, 'abyss objective on B' + fl + ': ' + progressSystem.objectives()[2].text); }
+    game.sys.abyss = { floor: 4 }; ok(/뿌리에 도전한다 \(B4\/4\)/.test(progressSystem.objectives()[2].text), 'abyss objective on B4: ' + progressSystem.objectives()[2].text);
+    game.sys.abyss = realAbyss; game.interior = realInt;
+    st().progress.bosses.root = keepRoot; st().flags['boss.root.dead'] = f;
+    const acts = [1, 2, 3, 4].map((i) => ({ id: 'b' + i, n: i }));
+    game.sys.bounties = { active: () => acts, describe: (b) => ({ title: '처치 ' + b.n, progress: `${b.n} / 5` }) };
+    progressSystem._questKey = null; progressSystem._tracker(game);
+    const html = game.sys.hud.quest[1];
+    ok(game.sys.hud.quest[0] === '목표' && /보스 \d\/4/.test(html) && /봉화 \d\/5/.test(html) && /최종 던전/.test(html) && (html.match(/의뢰 · /g) || []).length === 3, 'tracker: main objectives plus 3 of 4 accepted bounties');
+    delete game.sys.bounties; progressSystem._questKey = null;
+  }
+  // ---- field pressure (real enemy system + director, tools/openpace.sim.mjs)
+  {
+    // the sim runs in its own process: flat unbaked ground, no colliders left by this file, its own seeded random stream
+    const { execFileSync } = await import('node:child_process');
+    const { fileURLToPath } = await import('node:url');
+    const R = JSON.parse(execFileSync(process.execPath, ['--import', fileURLToPath(new URL('./_nocss.mjs', import.meta.url)), fileURLToPath(new URL('./openpace.sim.mjs', import.meta.url)), '--json'], { encoding: 'utf8' }).trim().split('\n').pop());
+    const idleS = R.story.idle, idleO = R.open.idle, mixO = R.open.idleMix, campS = R.story.camp, campO = R.open.camp;
+    console.log(`  가만히 서서 들판 적 셋에게 쓰러지기까지(체력 100, 방어 0): 이야기 ${idleS.toFixed(1)}초 → 자유 탐험 ${idleO.toFixed(1)}초 (쭉정이 2 + 껍데기 병사 1: ${mixO.toFixed(1)}초)`);
+    console.log(`  레벨 3 보통 플레이어의 정예 야영지(적 6): 잃는 체력 이야기 수치 ${Math.round(campS * 100)}% → 자유 탐험 ${Math.round(campO * 100)}%`);
+    ok(idleO >= 12 && idleO <= 21 && mixO >= 12 && mixO <= 21, 'standing still among 3 field enemies: about 15–20 s with starting armour (bare-skin sim ' + idleO.toFixed(1) + ' / ' + mixO.toFixed(1) + ' s)');
+    ok(idleS > idleO * 2, 'the story-mode pacing is unchanged and much gentler (' + idleS.toFixed(1) + ' s)');
+    ok(campO >= 0.35 && campO <= 0.65 && campO > campS * 2, 'elite camp at its recommended level costs about half the health bar: ' + Math.round(campO * 100) + '%');
+    ok(scaleStats(ENEMIES.chaff, 0, 0, 1, 1, true).dmgMul === OPEN_DMG_REGION_MUL[0] && scaleStats(ENEMIES.chaff, 0, 0).dmgMul === 1, 'open damage multiplier only in open mode');
+    const dc = new DirectorCore(); dc.struggling = true; dc.phase = 'buildup';
+    ok(dc.attackGap() === DIRECTOR.gapStruggle && dc.tokens() === 1, 'director: story values by default');
+    dc.open = true;
+    ok(dc.attackGap() === OPEN_PACE.gapStruggle && dc.hitGap() === OPEN_PACE.hitGapStruggle && dc.tokens() === OPEN_PACE.struggleTokens, 'director: open pacing when core.open is set');
+  }
+  // ---- seedbug hit volume: a waist-high swing reaches it now
+  {
+    const d = ENEMIES.seedbug, WR = 0.25;
+    const test = (er, eh) => { const y0 = Math.min(er, eh / 2), y1 = Math.max(eh - er, eh / 2); return segSegDist2(0, 1.1, 0, 1.6, 1.1, 0, 1.2, y0, 0.3, 1.2, y1, 0.3) <= (WR + er) ** 2; };
+    ok(test(d.radius, d.height) === false && test(d.hit.r, d.hit.h) === true, 'seedbug: body capsule missed a waist-high swing, the hit volume catches it');
+    ok(scaleStats(d, 0, 0, 1, 1, true).hpMax <= weaponAPCalc(WEAPONS.pipe, 0, 10, 10) * 0.8, 'seedbug dies to one light pipe hit in the field (hp ' + scaleStats(d, 0, 0, 1, 1, true).hpMax + ')');
+    ok(scaleStats(d, 5, 0, 1, 1, true).hpMax <= weaponAPCalc(WEAPONS.mace, 3, 16, 10) * 0.8 * 2, 'and to two hits at most in the last region');
+  }
+  // ---- words
+  {
+    const g1 = { state: { mode: 'open' } }, g0 = { state: { mode: 'story' } };
+    ok(plain(g1, '낙하 당시 옷') === '여행자의 옷' && plain(g0, '낙하 당시 옷') === '낙하 당시 옷', 'starting armour name');
+    ok(plain(g1, '잔향 조각 +1') === '빛바랜 조각 +1' && plain(g1, '이미 거둬진 마을') === '사람이 떠난 마을', 'reward / village banner words');
+    ok(!/당도|수확|작황|선별관|마름/.test(order.map((id) => BOSSES[id].open.name + (BOSSES[id].open.progressLabel || '')).join('')), 'open boss names and gauges carry no story terms');
+    ok(!openNpc('minkyu') && !openNpc('boreum') && !openNpc('byeongtae'), 'no boss-duplicate NPC, nobody left inside the 저울 arena');
+    const bad = /당도|수확|작황|마름|낙과|숙성|진액|선별|잔향|안내\]/;
+    let lines = 0, leak = null;
+    for (const [id, o] of Object.entries(OPEN_NPCS)) { ok(!!MAIN_NPCS[id], 'open NPC exists: ' + id); for (const L of o.lines) for (const t of L) { lines++; if (bad.test(t)) leak = t; } if (o.name && bad.test(o.name)) leak = o.name; }
+    ok(lines >= 20 && !leak, `open NPC lines (${lines}) are plain` + (leak ? ': ' + leak : ''));
+    const As = B.arenaOf('scale');
+    for (const [id, o] of Object.entries(OPEN_NPCS)) { const h2 = o.home || MAIN_NPCS[id].home; ok(Math.hypot(h2.x - As.x, h2.z - As.z) > As.r + 4, id + ' stands outside the 저울 arena'); }
+    ok(Object.values(NATIVE_SKILLS).filter((d2) => d2.openLevel).length === 1 && NATIVE_SKILLS.saltThrow.openLevel === 4, 'village skills in open mode: only the level-gated one');
+    const lv = st().ripen; st().ripen = 3; const k3 = itemsSystem._knowsSalt(); st().ripen = 4; const k4 = itemsSystem._knowsSalt(); st().ripen = lv;
+    ok(k3 === false && k4 === true, 'salt throw is learned at level 4 in open mode');
+    const e0 = st().essence; st().items.echoShard = 1; itemsSystem.useItem?.('echoShard');
+    ok(st().essence >= e0, 'the faded shard does not ask for a burned memory');
+  }
+  // ---- glide-only chests carry a guaranteed rare+ charm
+  {
+    const gl = POIS.filter((Pp) => Pp.glide && Pp.type === 'chest');
+    ok(gl.length >= 4 && gl.every((Pp) => { const c = glideChestCharm(Pp, []); return CHARMS[c] && ['rare', 'epic', 'legend'].includes(CHARMS[c].tier) && GLIDE_CHEST_CHARMS[Pp.id] === c; }), 'every glide chest has a rare+ charm: ' + gl.map((Pp) => `${Pp.id} ${CHARMS[glideChestCharm(Pp, [])]?.name}`).join(' · '));
+    ok(new Set(gl.map((Pp) => glideChestCharm(Pp, []))).size === gl.length, 'each one is different');
+    ok(glideChestCharm(gl[0], [GLIDE_CHEST_CHARMS[gl[0].id]]) !== GLIDE_CHEST_CHARMS[gl[0].id], 'an owned charm is replaced by another one');
+    ok(glideChestCharm(POIS.find((Pp) => Pp.type === 'chest' && !Pp.glide), []) === null, 'ordinary chests are unchanged');
+  }
+  // ---- roadside encounters
+  {
+    const R = roadsidePoints();
+    const by = {}; for (const q of R) by[q.region] = (by[q.region] || 0) + 1;
+    console.log(`  길가 조우 ${R.length}곳 (지역별 ${JSON.stringify(by)})`);
+    ok(R.length >= 12 && R.length <= 40, 'roadside encounters: ' + R.length);
+    let minRest = Infinity, minApart = Infinity, minArena = Infinity;
+    for (const q of R) {
+      for (const S2 of SITES) if (S2.interior == null) minRest = Math.min(minRest, Math.hypot(q.x - S2.x, q.z - S2.z));
+      for (const o of R) if (o !== q) minApart = Math.min(minApart, Math.hypot(q.x - o.x, q.z - o.z));
+      for (const id of ['scale', 'neulbom', 'minkyu']) { const Ar = B.arenaOf(id); minArena = Math.min(minArena, Math.hypot(q.x - Ar.x, q.z - Ar.z) - Ar.r); }
+    }
+    ok(minRest >= ROADSIDE.restClear - 1 && minApart >= ROADSIDE.apart - 1 && minArena > 30, `clear of rest sites (${minRest.toFixed(0)} m), each other (${minApart.toFixed(0)} m) and boss arenas (${minArena.toFixed(0)} m)`);
+    ok(R.every((q) => q.foes.reduce((a, f2) => a + f2[1], 0) <= 3 && q.foes.every(([k]) => ENEMIES[k].regions.includes(q.region))), 'small packs (≤ 3) of enemies native to the region');
+  }
+  // ---- slopes steeper than 55°: no standing, no hop-climbing (open mode)
+  {
+    let spot = null;
+    for (let x = -900; x <= 900 && !spot; x += 6) for (let z = -900; z <= 900; z += 6) { const n = normal(x, z, 1.5); if (n.y < 0.5 && n.y > 0.42 && physics.groundAt(x, z, 9999).y > 3) { spot = { x, z, n }; break; } }
+    ok(!!spot, 'found a 60–65° slope to test on');
+    if (spot) {
+      place(spot.x, spot.z);
+      const y0 = game.player.pos.y, x0 = game.player.pos.x, z0 = game.player.pos.z;
+      game.player.input.jumpPressed = true;
+      await tick(0.05);
+      const jumped = game.player.state === 'air' && game.player.vel.y > 1;
+      for (let i = 0; i < 20; i++) { game.player.input.jumpPressed = true; await tick(0.05); }
+      const p2 = game.player.pos, moved = Math.hypot(p2.x - x0, p2.z - z0);
+      ok(p2.y < y0 - 0.5 && moved > 0.5 && (p2.x - x0) * spot.n.x + (p2.z - z0) * spot.n.z > 0, `on a ${(Math.acos(spot.n.y) * 180 / Math.PI).toFixed(0)}° slope the player slides down (${moved.toFixed(1)} m, y ${(p2.y - y0).toFixed(1)}) even while mashing jump`);
+      void jumped;
+      game.player.input.jumpPressed = false;
+      place(-280, 349);
+    }
+  }
 }
 
 // ================================================================ 10. beacons free in open mode

@@ -5,6 +5,7 @@ import { height } from '../world/heightfield.js';
 import { clamp, lerp } from '../core/noise.js';
 import { angLerp } from './wingboard.js';
 import { physics } from '../world/physicsWorld.js';
+import { occlude } from '../world/restore.js';
 
 export class CameraRig {
   constructor(camera) {
@@ -47,7 +48,11 @@ export class CameraRig {
       this.freePitch = clamp(lerp(this.freePitch, d < 2.5 ? 0.16 : 0.26, 1 - Math.exp(-3 * dt)), -0.35, 1.15);
       if (t.isBoss) dist = L.bossDist || 6.5;
     }
-    const yaw = this.freeYaw, pitch = this.freePitch;
+    // large boss (늘봄 40 m, 뿌리): the body fills the frame at melee range. Near it the camera pulls back, rises and
+    // widens so the player stays in view; the boss material fades what still covers the player (restore.js patchOccluder).
+    const big = this._bigK = lerp(this._bigK || 0, this._bigBoss(player), 1 - Math.exp(-2.2 * dt));
+    if (big > 0.001) dist += (L.bigDist ?? 2.9) * big;
+    const yaw = this.freeYaw, pitch = Math.max(this.freePitch, (L.bigPitch ?? 0.46) * big);
     // shoulder offset to the right of the view
     const sh = L.shoulder || 0.6;
     const rx = -Math.cos(yaw), rz = Math.sin(yaw);
@@ -82,10 +87,22 @@ export class CameraRig {
       cam.position.x += rx * sx; cam.position.z += rz * sx; cam.position.y += (Math.random() - 0.5) * a;
     }
     cam.lookAt(lookAt);
-    const tf = this.fovOverride ?? 58 + (this.punch || 0);
+    // player's position in view space (negated: z = metres in front of the camera) for the occluder fade
+    cam.updateMatrixWorld();
+    const pv = (this._pv || (this._pv = new THREE.Vector3())).set(player.pos.x, player.pos.y + 1.0, player.pos.z).applyMatrix4(cam.matrixWorldInverse);
+    occlude.uOccPos.value.set(-pv.x, -pv.y, -pv.z);
+    const tf = this.fovOverride ?? 58 + (this.motionComfort ? 3 : 6) * big + (this.punch || 0);
     this.punch = (this.punch || 0) * Math.exp(-6 * dt);
     cam.fov = lerp(cam.fov, tf, 1 - Math.exp(-8 * dt));
     cam.updateProjectionMatrix();
+  }
+
+  /** 1 while the player is close to a large fighting boss (body radius >= 3 m), else 0. */
+  _bigBoss(player) {
+    const b = player.game?.sys?.bosses?.active;
+    if (!b || !b.pos || b.fighting === false || !((b.radius || 0) >= 3)) return 0;
+    const reach = Math.max(b.radius * 2, (b.def?.length || 0) * 0.5) + 10;
+    return Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z) < reach ? 1 : 0;
   }
 
   /** Punch zoom (negative = zoom in), used on executions. */
@@ -134,6 +151,7 @@ export class CameraRig {
     const C = TUNING.camera;
     const cam = this.camera;
     if (this.mode === 'cinematic' && this.cine) {
+      occlude.uOccPos.value.z = 0; // no occluder fade in cutscene shots
       const s = this.cine;
       s.t += dt;
       const k = Math.min(1, s.t / s.duration);
@@ -152,6 +170,7 @@ export class CameraRig {
       return;
     }
     if (player.isWalker && player.state !== 'glide') { this._walkerUpdate(dt, player, look); return; }
+    occlude.uOccPos.value.z = 0;
     const speed = player.state === 'glide' ? player.speed : player.vel.length();
     // mouse orbit
     if (look && (Math.abs(look.x) > 1e-4 || Math.abs(look.y) > 1e-4)) {

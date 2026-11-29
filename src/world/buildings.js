@@ -389,6 +389,23 @@ export function toned(c, tone) {
   return v;
 }
 
+const _lifted = new Map();
+/**
+ * Lifted copy of a colour (cached): HSL lightness x up to `gain`, strongest on dark colours, fading to nothing at white.
+ * A whole cluster built from a soot palette (쇠울음) stays in its hue family but stops rendering as black at noon.
+ */
+export function lifted(c, gain) {
+  const key = gain + '|' + c.getHexString();
+  let v = _lifted.get(key);
+  if (!v) {
+    v = c.clone();
+    v.getHSL(_hsl);
+    v.setHSL(_hsl.h, _hsl.s, Math.min(1, _hsl.l * (1 + (gain - 1) * Math.pow(1 - _hsl.l, 1.5))));
+    _lifted.set(key, v);
+  }
+  return v;
+}
+
 const _e = new THREE.Euler(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0), _dir = new THREE.Vector3();
 export function mat(x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
@@ -407,6 +424,7 @@ export class GeoBuilder {
     this.stack = [new THREE.Matrix4()];
     this.groups = [];
     this.tone = opts.tone || null;
+    this.gain = opts.gain || 1; // lightness lift for every colour of this builder (see lifted())
   }
   /** Run fn with another tone (null = exact colors), then restore the previous one. */
   withTone(tone, fn) { const t = this.tone; this.tone = tone; try { return fn(); } finally { this.tone = t; } }
@@ -418,7 +436,8 @@ export class GeoBuilder {
 
   add(g, local, color, uvRect) {
     const m = local ? _m.multiplyMatrices(this.top, local) : _m.copy(this.top);
-    const c = this.tone ? toned(color, this.tone) : col(color);
+    let c = this.tone ? toned(color, this.tone) : col(color);
+    if (this.gain !== 1) c = lifted(c, this.gain);
     const pos = g.attributes.position.array;
     const n = pos.length / 3;
     const P = this.P, C = this.C;

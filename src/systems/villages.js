@@ -15,7 +15,7 @@ import {
 import { ARENAS, REST_SITES, NAMELESS_CAVE } from '../data/landmarks.js';
 import { REGIONS } from '../data/regions.js';
 import * as BL from '../world/buildings.js';
-import { patchRestore } from '../world/restore.js';
+import { patchRestore, patchLandmark } from '../world/restore.js';
 import { height } from '../world/heightfield.js';
 
 const V3 = (o) => (o ? new THREE.Vector3(o.x, o.y, o.z) : null);
@@ -149,6 +149,8 @@ const LED_C = [0.8, 0.84, 0.88]; // 낙과 LED lanterns
 const COLD_C = [0.72, 0.82, 0.92]; // dying fluorescent / vending glow
 
 const CLUSTER_TONE = { yeommak: BL.TONES.coast, soeul: BL.TONES.rust, iki: BL.TONES.moss, bingmak: BL.TONES.ash, binul: null };
+// Lightness lift per cluster (BL.lifted): 쇠울음's soot stone and timber rendered black at noon against the rust canyon.
+const CLUSTER_GAIN = { soeul: 2.3 };
 const BANNER_COOLDOWN = 180; // s between repeat banners for the same village
 
 export const villagesSystem = {
@@ -189,7 +191,8 @@ export const villagesSystem = {
 
     this.Wn = new BL.GeoBuilder({ uv: false, normal: false });
     const atlas = BL.getAtlas();
-    this.mat = patchRestore(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, map: atlas }));
+    // patchLandmark: night fill so walls away from the moon are not black cut-outs (world/restore.js)
+    this.mat = patchLandmark(patchRestore(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, map: atlas })));
     this.mat.name = 'villages.world';
 
     // houses → API records (positions filled while building)
@@ -237,7 +240,7 @@ export const villagesSystem = {
 
   // ---------------------------------------------------------------- cluster helpers
   _cluster(key, x, y, z, cull, tone = null) {
-    const c = { key, center: new THREE.Vector3(x, y, z), cull, B: new BL.GeoBuilder({ tone }), mesh: null };
+    const c = { key, center: new THREE.Vector3(x, y, z), cull, B: new BL.GeoBuilder({ tone, gain: CLUSTER_GAIN[key] || 1 }), mesh: null };
     this.clusters.push(c);
     return c;
   },
@@ -295,7 +298,7 @@ export const villagesSystem = {
     const lmBlock = [];
 
     // --- plaza (빈울 keeps its pale flagstones; native plazas are beaten earth and slag)
-    const plazaHex = key === 'binul' ? '#d9cdb8' : key === 'soeul' ? '#3f342c' : key === 'iki' ? '#38423a' : key === 'bingmak' ? '#7d7f82' : '#6a665c';
+    const plazaHex = key === 'binul' ? '#d9cdb8' : key === 'soeul' ? '#8a6652' : key === 'iki' ? '#38423a' : key === 'bingmak' ? '#7d7f82' : '#6a665c';
     BL.buildPlaza(B, V.plaza.x, height(V.plaza.x, V.plaza.z), V.plaza.z, V.plaza.r, plazaHex);
 
     // --- landmarks

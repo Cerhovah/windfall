@@ -44,6 +44,12 @@ export const DIRECTOR = {
   peakDurStrong: 1.5,
 };
 
+/**
+ * 자유 탐험의 압박(core.open): 몰린 플레이어에게 주는 틈을 줄이고 기본 간격을 당긴다. 이야기 모드 값은 그대로다.
+ * 들판 적 셋 사이에 가만히 서 있으면 15~20초에 쓰러지는 정도(전에는 52초). 표는 tools/openworld.test.mjs가 찍는다.
+ */
+export const OPEN_PACE = { aggr: 1.15, struggleAggr: 0.85, struggleTokens: 2, gapStruggle: 2.2, gapRelief: 0.8, hitGapStruggle: 2.7, hitGapNormal: 0.5 };
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const decay = (v, half, dt) => v * Math.pow(0.5, dt / half);
@@ -151,6 +157,7 @@ export class DirectorCore {
   /** 동시에 공격할 수 있는 수: 몰리거나 이완이면 1, 평소 2, 잘 싸우는 플레이어의 절정에서 3 */
   tokens() {
     if (this.neutral) return 2;
+    if (this.open && this.struggling && this.phase !== 'relief') return OPEN_PACE.struggleTokens;
     if (this.phase === 'relief' || this.struggling) return 1;
     if (this.phase === 'peak' && this.strong && this.diff >= 0.12) return 3;
     return 2;
@@ -162,18 +169,21 @@ export class DirectorCore {
     if (this.phase === 'buildup') a *= 1 + 0.15 * clamp(this.buildT / lerp(DIRECTOR.buildMax[0], DIRECTOR.buildMax[1], this.diff), 0, 1);
     else if (this.phase === 'peak') a *= this.strong ? 1.3 : 1.2;
     else a *= 0.7;
-    if (this.struggling) a *= DIRECTOR.struggleAggr; else if (this.strong) a *= 1.15;
-    return clamp(a, 0.4, 1.7);
+    if (this.struggling) a *= this.open ? OPEN_PACE.struggleAggr : DIRECTOR.struggleAggr; else if (this.strong) a *= 1.15;
+    if (this.open) a *= OPEN_PACE.aggr;
+    return clamp(a, 0.4, this.open ? 2 : 1.7);
   }
   /** 한 공격이 끝난 뒤 다음 공격권을 내주기까지의 틈(초) */
   attackGap() {
     if (this.neutral) return 0;
-    return this.struggling ? DIRECTOR.gapStruggle : this.phase === 'relief' ? DIRECTOR.gapRelief : 0;
+    const C = this.open ? OPEN_PACE : DIRECTOR;
+    return this.struggling ? C.gapStruggle : this.phase === 'relief' ? C.gapRelief : 0;
   }
   /** 낙과가 맞은 뒤 다음 공격권을 내주기까지의 틈(초) */
   hitGap() {
     if (this.neutral) return 0;
-    return this.struggling ? DIRECTOR.hitGapStruggle : this.strong ? 0 : DIRECTOR.hitGapNormal;
+    const C = this.open ? OPEN_PACE : DIRECTOR;
+    return this.struggling ? C.hitGapStruggle : this.strong ? 0 : C.hitGapNormal;
   }
   /** 정예 등장 확률 배율(스폰 때만 쓴다) */
   eliteBonus() { return this.struggling ? 0.5 : this.strong ? 1.25 : 1; }
@@ -313,6 +323,7 @@ export const directorSystem = {
     _inp.threat = E?.threat ?? _inp.aggro;
     _inp.diff = difficultyOf(chapterEq(game), region, st?.ledger?.clock || 0);
     _inp.neutral = !!game.sys?.bosses?.active || !!p.lockReason || p.state === 'dead';
+    c.open = st?.mode === 'open';
     c.step(dt, _inp);
     if (c.changed) { c.changed = false; game.events?.emit('director:phase', { phase: c.phase, intensity: c.intensity, strain: c.strain() }); }
     this._watch(dt, p, E);

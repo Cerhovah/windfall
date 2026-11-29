@@ -20,6 +20,12 @@ export const ESSENCE_REGION_MUL = [0.25, 0.3, 0.55, 1.0, 1.0, 1.6];
  * 들판 적 18~20마리(쭉정이 위주)로 레벨 4, 처치 300회(지역마다 고르게)로 약 12,700. 예산 표는 tools/openworld.test.mjs.
  */
 export const OPEN_ESSENCE_REGION_MUL = [1.2, 1.0, 0.8, 0.72, 0.7, 0.75];
+/**
+ * 자유 탐험의 지역별 일반 적 피해 보정(이야기 모드는 1). 들판 적이 너무 순했다(가만히 서서 셋에게 맞아도 52초).
+ * 연출가의 자유 탐험 간격(systems/director.js OPEN_PACE)과 함께 "들판 적 셋 사이에 가만히 서 있으면 15~20초"에 맞춘 값.
+ * 뒤쪽 지역은 REGION_MUL이 이미 크므로 덜 올린다.
+ */
+export const OPEN_DMG_REGION_MUL = [1.15, 1.15, 1.15, 1.1, 1.1, 1.05];
 
 /** 감지 상수 (§12.1) */
 export const SENSE = {
@@ -174,6 +180,8 @@ export const ENEMIES = {
     id: 'seedbug', name: '씨앗벌레', grade: '하품', model: 'seedbug', regions: [0, 1, 2, 3, 4, 5],
     hp: 15, atk: 6, poiseMax: 10, armor: 0, speed: 4.0, walk: 1.6, essence: 3,
     sense: { sight: 7, near: true, cone: 360, sound: 0.8 }, radius: 0.25, height: 0.3, group: [1, 3], leash: 25, turn: 9,
+    // 맞는 판정은 몸보다 크다: 땅에 붙은 0.3 m짜리 몸은 허리 높이로 휘두르는 무기에 닿지 않았다(33번 휘둘러 2마리)
+    hit: { r: 0.6, h: 1.3 },
     noCorpse: true, grows: 'chaff', pool: 16,
     desc: '태우지 않은 시체에서 깨어난다. 내버려 두면 자라서 쭉정이가 된다.',
     attacks: [
@@ -356,7 +364,7 @@ export function scaleStats(def, region = 0, clock = 0, extraMul = 1, cycMul = 1,
   const rm = REGION_MUL[ri] * extraMul;
   return {
     hpMax: Math.round(def.hp * rm * clockHpMul(clock) * cycMul),
-    dmgMul: rm * cycMul,
+    dmgMul: rm * cycMul * (open ? OPEN_DMG_REGION_MUL[ri] : 1),
     poiseMax: Math.round(def.poiseMax * (1 + (rm - 1) * 0.5) * cycMul),
     essence: Math.max(1, Math.round(def.essence * rm * (open ? OPEN_ESSENCE_REGION_MUL : ESSENCE_REGION_MUL)[ri])),
     regionMul: rm,

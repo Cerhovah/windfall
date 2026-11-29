@@ -629,7 +629,7 @@ export const screensSystem = {
       const req = Object.entries(W.req || {}).map(([k, v]) => `${{ str: '근', dex: '민', vit: '지', sen: '감', wil: '의' }[k]} ${v}`).join(', ');
       wgrid.appendChild(h('div.tw-card.tw-weapon' + (i === gear.main ? '.on' : ''), {},
         h('div.nm', {}, info?.name || ((w.settled ? '정산된 ' : '') + (W.name || w.id) + (w.lv ? ` +${w.lv}` : '')), info && info.reqMet === false ? h('span.tw-chip.bad', {}, '요구 미달') : null, info?.alt ? h('span.tw-chip', {}, 'X 교체 대상') : null),
-        h('div.tw-sub', {}, `AP ${Math.round(ap)} · 무게 ${W.weight ?? '—'}${req ? ` · 요구 ${req}` : ''}`),
+        h('div.tw-sub', {}, `${isOpen(game) ? '공격력' : 'AP'} ${Math.round(ap)} · 무게 ${W.weight ?? '—'}${req ? ` · 요구 ${req}` : ''}`),
         W.desc ? h('div.tw-desc', {}, W.desc + (w.settled ? ' 반품 불가.' : '')) : null,
         i === gear.main ? h('span.tw-chip', {}, '손에 쥠') : h('button.btn.sm', { onclick: () => {
           if (items?.setMain) items.setMain(i); else { gear.main = i; game.events.emit('gear:change', { main: i }); }
@@ -776,7 +776,10 @@ export const screensSystem = {
         h('div.tw-sub', {}, g ? g.skillText : '죽은 신의 잔해와 계약하면 채워진다.'));
     });
     const nat = st.skills?.native || [];
-    const natRows = Object.entries(NATIVE_SKILLS).map(([id, d]) => {
+    const openMode = isOpen(game);
+    // 자유 탐험: 신뢰·동료 조건은 없다. 레벨로 익히는 기술만 보인다(조건도 레벨로 적는다).
+    const natRows = Object.entries(NATIVE_SKILLS).filter(([, d]) => !openMode || d.openLevel).map(([id, d]) => {
+      if (openMode) { const ok = (st.ripen || 1) >= d.openLevel; return h('div.tw-card.ember' + (ok ? '' : '.locked'), {}, h('div.nm', {}, d.name), h('div.tw-sub', {}, ok ? d.desc : `조건: 레벨 ${d.openLevel}`)); }
       let trustHas = false;
       try { trustHas = !!(d.flag && game.sys.trust?.has?.(d.flag)); } catch (_) { trustHas = false; }
       const comp = game.sys.companions;
@@ -952,7 +955,7 @@ export const screensSystem = {
     const put = (el, x, z, tipText, onClick) => {
       items.push({ el, x, z });
       if (tipText) { el.addEventListener('mouseenter', () => { tip.textContent = typeof tipText === 'function' ? tipText() : tipText; }); el.addEventListener('mouseleave', () => { tip.textContent = ''; }); }
-      if (onClick) el.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(ev); });
+      if (onClick) el.addEventListener('click', (ev) => { ev.stopPropagation(); if (performance.now() - (V._dragEnd || -1e9) < 250) return; onClick(ev); });
       layer.appendChild(el);
       return el;
     };
@@ -1021,12 +1024,15 @@ export const screensSystem = {
     };
     // 끌어서 옮기기 · 휠로 확대 · 눌러서 표식
     let drag = null;
-    view.addEventListener('pointerdown', (ev) => { if (ev.button !== 0) return; drag = { x: ev.clientX, y: ev.clientY, cx: V.cx, cz: V.cz, moved: false }; try { view.setPointerCapture(ev.pointerId); } catch (_) { /* ignore */ } });
+    // 포인터 캡처는 실제로 끌기 시작한 뒤에만 건다(누르자마자 걸면 아이콘의 click이 지도 바탕으로 넘어가 쉼터·장소·표식이 눌리지 않는다)
+    const isBg = (t) => t === view || t === cv || t === layer || !!t?.classList?.contains('tw-map-label');
+    view.addEventListener('pointerdown', (ev) => { if (ev.button !== 0) return; drag = { x: ev.clientX, y: ev.clientY, cx: V.cx, cz: V.cz, moved: false, bg: isBg(ev.target), id: ev.pointerId }; });
     view.addEventListener('pointermove', (ev) => {
       if (!drag) return;
       const r = view.getBoundingClientRect(), span = 2048 / V.zoom;
       const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      if (!drag.moved) { try { view.setPointerCapture(drag.id); } catch (_) { /* ignore */ } }
       drag.moved = true; view.classList.add('drag');
       V.cx = drag.cx - (dx / r.width) * span; V.cz = drag.cz - (dy / r.height) * span;
       redraw();
@@ -1034,8 +1040,9 @@ export const screensSystem = {
     const endDrag = (ev) => {
       if (!drag) return;
       const d = drag; drag = null; view.classList.remove('drag');
-      if (d.moved || ev.type !== 'pointerup') return;
-      if (ev.target !== view && ev.target !== cv && ev.target !== layer && !ev.target.classList?.contains('tw-map-label')) return;
+      if (d.moved) { try { view.releasePointerCapture(d.id); } catch (_) { /* ignore */ } V._dragEnd = performance.now(); return; }
+      if (ev.type !== 'pointerup') return;
+      if (!d.bg || !isBg(ev.target)) return; // 아이콘 위에서 누른 것은 아이콘의 click이 맡는다
       const [wx, wz] = toWorld(ev);
       M.setWaypoint(wx, wz); sfx(game, 'ui'); refreshWp();
     };
@@ -1302,7 +1309,7 @@ export const screensSystem = {
         if (cost && open) { cost = { ...cost }; if (!cost.essence) delete cost.essence; delete cost.trust; }
         const apNow = Math.round(info?.apNow ?? weaponAPFallback(w.id, lv, w.settled)), apNext = Math.round(info?.apNext ?? weaponAPFallback(w.id, next, w.settled));
         const card = h('div.tw-card.tw-smith', {}, h('div.nm', {}, `${w.settled ? '정산된 ' : ''}${W.name}${lv ? ` +${lv}` : ''}`),
-          h('div.tw-sub', {}, `AP ${apNow}${lv < 5 ? ` → ${apNext}` : ''}`));
+          h('div.tw-sub', {}, `${open ? '공격력' : 'AP'} ${apNow}${lv < 5 ? ` → ${apNext}` : ''}`));
         if (!cost || lv >= 5) { card.appendChild(h('div.tw-sub', {}, '더 손볼 데가 없다.')); body.appendChild(card); return; }
         const lacks = Object.entries(cost).filter(([k]) => k !== 'trust').filter(([k, n]) => have(k) < n);
         const trustLack = open ? false : info ? info.reason === 'trust' : (cost.trust || 0) > trust;
@@ -1311,7 +1318,7 @@ export const screensSystem = {
         card.appendChild(h('button.btn.accent.sm', { disabled: lacks.length || trustLack ? true : false, onclick: () => { if (this._upgrade(i, cost)) { sfx(game, 'build'); render(); } } }, `+${next} 강화`));
         body.appendChild(card);
       });
-      body.appendChild(h('div.tw-fine', {}, open ? '강화마다 AP +10%. 은화와 재료가 든다.' : '강화마다 AP +10%. +3부터는 쇠울음의 신뢰가 필요하다.'));
+      body.appendChild(h('div.tw-fine', {}, open ? '강화 한 단계마다 무기의 기본 공격력이 10% 오른다(능력치로 붙는 몫은 그대로다). 은화와 재료가 든다.' : '강화마다 AP +10%. +3부터는 쇠울음의 신뢰가 필요하다.'));
     };
     const el = h('div.panel.tw.tw-shop.ember', {}, isOpen(game) ? head('대장간', '은화와 재료로 무기를 강화한다.', ref) : head('쇠말의 대장간', '“…두고 가. 해 지기 전에 와.”', ref), body);
     ref.close = this._open(el);

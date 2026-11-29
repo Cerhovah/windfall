@@ -25,6 +25,7 @@ import { BOSSES, BOSS_ORDER, BOSS_COMMON, phaseForFraction, harvestProgressStep,
 import { QUEST_BY_ID } from '../data/quests.js';
 import { cycleMul } from '../data/enemies.js';
 import { isOpen } from './progress.js';
+import { bossOpenName, bossOpenLevel } from '../data/bosses.js';
 import { OPEN_BOSS_XP, OPEN_BOSS_COIN, OPEN_BOSS_REMATCH } from '../data/memories.js';
 
 const TAU = Math.PI * 2;
@@ -603,7 +604,7 @@ class BossBase {
     this.placeAtSpawn();
   }
   /** 보스 몸 재질: 인물 보조광·테두리(world/restore.js patchCharacter)를 얹어 어두운 땅에서도 윤곽이 보인다. */
-  mat(color, opts) { const m = patchCharacter(lambert(color, opts), { rim: 1.15, key: 'boss' }); this.mats.push(m); return m; }
+  mat(color, opts) { const m = patchCharacter(lambert(color, opts), { rim: 1.15, key: 'boss', occlude: true }); this.mats.push(m); return m; }
   register() {
     if (this.registered) return;
     const E = this.game.sys.enemies;
@@ -623,8 +624,12 @@ class BossBase {
   resetStats() {
     // 다음 회차: 보스도 체력·피해·붕괴 ×1.4^회차. 싸움을 시작할 때(begin → resetStats) 한 번 정한다.
     // 체력과 붕괴는 수치 자체를 키우므로 출혈·계약·아이템·동료 피해에도 똑같이 버틴다. 피해는 dealPlayer·zoneTick에서 곱한다.
-    const cm = this.cycMul = cycleMul(this.game?.state?.loot?.cycle);
-    this.hpMax = Math.round(this.def.hp * cm); this.hp = this.hpMax;
+    // 자유 탐험: 보스마다 권장 레벨에 맞춘 체력·피해(data/bosses.js open). hpMul은 체력에, cycMul은 피해에 곱한다.
+    const cm = cycleMul(this.game?.state?.loot?.cycle);
+    const T = this.openTune = isOpen(this.game) ? (BOSSES[this.bossId]?.open || (this.bossId === 'mumyeong' ? BOSSES.root.open : null)) : null;
+    this.hpMul = cm; this.cycMul = cm * (T?.dmg ?? 1);
+    this.name = (this.bossId !== 'mumyeong' && T?.name) || this.def.name;
+    this.hpMax = Math.round((T?.hp ?? this.def.hp) * cm); this.hp = this.hpMax;
     this.poiseMax = Math.round(this.def.poiseMax * cm);
     this.poise = 0; this.broken = false; this.phase = 1;
     this.windupMul = 1; this.dmgMul = 1;
@@ -2090,7 +2095,7 @@ class Duelist extends BossBase {
 // ================================================================== B4 작황 1위 '탁민규' (미러전)
 class MinkyuBoss extends Duelist {
   constructor(sys) {
-    super(sys, BOSSES.minkyu, { cloth: '#4b4a3e', dark: '#2e2d2a', skin: COL.skin, metal: COL.iron, weapon: 'axe', weaponLen: 1.0, detail: '#d8d4c8' });
+    super(sys, BOSSES.minkyu, { cloth: '#a8873f', dark: '#5a544c', skin: COL.skin, metal: '#8d9096', weapon: 'axe', weaponLen: 1.0, detail: '#d8d4c8' });
     this.progress = 0; this.sugar = this.def.mirror.sugarStart; this.outcome = null; this.flakeT = 0;
   }
   build() {
@@ -2107,7 +2112,7 @@ class MinkyuBoss extends Duelist {
     if (this.rig) { this.rig.skinMat.color.copy(this.skinBase); this.rig.clothMat.color.copy(this.clothBase); this.root.scale.set(1, 1, 1); }
     this._sugarText();
   }
-  _sugarText() { this.sugarSpr?.userData.set(`${this.def.text.sugarLabel} ${Math.round(this.sugar)}`, COL.violet); }
+  _sugarText() { if (this.sugarSpr) this.sugarSpr.userData.set(`${this.def.text.sugarLabel} ${Math.round(this.sugar)}`, COL.violet); }
   onBegin(short) {
     if (!short) { this.sys.say(stageText(this.def.text.intro, this.stage)); this.sys.voice(this.def.short, this.def.text.voiceIntro, 0.4); }
     this.shotDist = 5; this.shotHeight = 1.4; this.shotLook = 1.5;
@@ -2199,12 +2204,12 @@ class MinkyuBoss extends Duelist {
     if (this.dyingT > 6) { this.state = 'dead'; }
   }
   hudInfo() {
-    if (this.phase >= 2) return { name: this.name, hp: this.progress, max: 100, extra: { mode: 'harvest', label: this.def.text.progressLabel, phase: 2 } };
+    if (this.phase >= 2) return { name: this.name, hp: this.progress, max: 100, extra: { mode: 'harvest', label: this.openTune?.progressLabel || this.def.text.progressLabel, phase: 2 } };
     return null;
   }
   animate(dt) {
     super.animate(dt);
-    if (this.sugarSpr) this.sugarSpr.visible = this.fighting || this.state === 'dormant';
+    if (this.sugarSpr) this.sugarSpr.visible = !isOpen(this.game) && (this.fighting || this.state === 'dormant'); // '당도' 이름표는 이야기 모드에만
     if (this.buffT > 0) this.rig.metalMat.emissive.copy(VIOLET).multiplyScalar(0.5 + 0.3 * Math.sin(this.time * 10));
   }
 }
@@ -2553,16 +2558,17 @@ class RootBoss extends BossBase {
     if (p.state === 'air') p.setState?.('idle');
   }
   onResetStats() {
-    this.hpMax = Math.round(this.def.phaseHp[0] * (this.cycMul || 1)); this.hp = this.hpMax;
+    this.hpMax = Math.round(this._phaseHp(0) * (this.hpMul || 1)); this.hp = this.hpMax;
     this.trunkK = 0; this.tentT = 2; this.letterT = 2.5; this.flipT = 8; this.lineT = 4;
     this.mumyeongMode = null;
     if (this.floorBuilt) this._restoreFloor();
-    for (const c of this.cores) { c.hpMax = Math.round(this.def.cores.hp * (this.cycMul || 1)); c.hp = c.hpMax; c.dead = false; c.crystal.visible = true; c.group.visible = false; }
+    for (const c of this.cores) { c.hpMax = Math.round((this.openTune?.coreHp ?? this.def.cores.hp) * (this.hpMul || 1)); c.hp = c.hpMax; c.dead = false; c.crystal.visible = true; c.group.visible = false; }
     for (const t of this.tentacles) { t.state = 'off'; t.mesh.visible = false; }
     this.mumyeong.despawn();
     this.sys.setupShields(0);
     this.radius = this.def.radius; this.height = this.def.height;
   }
+  _phaseHp(i) { return (this.openTune?.phaseHp || this.def.phaseHp)[i]; }
   onReset() { this.clearHazards(); }
   clearHazards() {
     for (const t of this.tentacles) { t.state = 'off'; if (t.mesh) t.mesh.visible = false; if (t.decal) this.sys.decals.hide(t.decal); }
@@ -2590,7 +2596,9 @@ class RootBoss extends BossBase {
     const T = this.def.text;
     this.sys.banner(T.phaseName[n - 1], this.def.short);
     if (n === 2) {
-      this.hpMax = Math.round(this.def.phaseHp[1] * (this.cycMul || 1)); this.hp = this.hpMax;
+      this.hpMax = Math.round(this._phaseHp(1) * (this.hpMul || 1)); this.hp = this.hpMax;
+      // 자유 탐험: 줄기가 다치지 않는 까닭을 화면에 적는다(핵을 먼저 부숴야 한다)
+      if (this.openTune?.p2Hint) { this.game.ui?.subtitle?.(this.openTune.p2Hint, 6); this._hintT = 14; }
       for (const c of this.cores) { c.group.visible = true; c.dead = false; c.hp = c.hpMax; c.crystal.visible = true; this.game.sys.enemies?.register?.(c); }
       const f = this.game.flag('mumyeong.ally');
       this.mumyeongMode = f === true || f === 'ally' ? 'ally' : f === false || f === 'enemy' ? 'enemy' : null;
@@ -2603,11 +2611,13 @@ class RootBoss extends BossBase {
     } else if (n === 3) {
       for (const c of this.cores) { this.game.sys.enemies?.unregister?.(c); c.group.visible = false; }
       if (this.mumyeongMode === 'ally') this.mumyeong.despawn();
-      this.hpMax = Math.round(this.def.phaseHp[2] * (this.cycMul || 1)); this.hp = this.hpMax;
+      this.hpMax = Math.round(this._phaseHp(2) * (this.hpMul || 1)); this.hp = this.hpMax;
       this.radius = 2.6; this.height = 8;
       const mem = this.sys.readMemories();
       this.burned = mem.burned.length; this.kept = mem.kept.length;
-      this.letterNames = mem.burned.slice(0, 32).map((s) => (s.length > 9 ? s.slice(0, 8) + '…' : s));
+      const openLetters = !!this.openTune;
+      if (openLetters) { this.burned = this.openTune.letters | 0; this.kept = 0; }
+      this.letterNames = openLetters ? [this.def.short] : mem.burned.slice(0, 32).map((s) => (s.length > 9 ? s.slice(0, 8) + '…' : s));
       if (!this.letterNames.length) this.letterNames = [T.letterFallback];
       this.sys.setLetterAtlas(this.letterNames);
       this.sys.setupShields(this.kept);
@@ -2715,6 +2725,7 @@ class RootBoss extends BossBase {
     // P2: tentacles + cores + mumyeong
     if (this.phase === 2 && this.state === 'fight') {
       const T = this.def.attacks.tentacle;
+      if (this.openTune?.p2Hint) { this._hintT = (this._hintT || 0) - dt; if (this._hintT <= 0) { this._hintT = 14; this.game.ui?.subtitle?.(this.openTune.p2Hint, 5); } }
       this.tentT -= dt;
       if (this.tentT <= 0) {
         this.tentT = T.period * (this.mumyeongMode === 'enemy' ? 1.6 : 1);
@@ -2778,7 +2789,9 @@ class RootBoss extends BossBase {
       const hp = this.cores.reduce((s, c) => s + c.hp, 0);
       const M = this.mumyeong;
       const sub = this.mumyeongMode === 'enemy' ? { name: M.name, hp: M.alive ? M.hp : 0, max: M.hpMax } : null;
-      return { name: this.name, hp, max: Math.round(this.def.phaseHp[1] * (this.cycMul || 1)), extra: { phase: 2, label: this.def.text.phaseName[1], sub } };
+      const left = this.cores.filter((c) => !c.dead).length;
+      const max = this.cores.reduce((a, c) => a + c.hpMax, 0) || Math.round(this._phaseHp(1) * (this.hpMul || 1));
+      return { name: this.name, hp, max, extra: { phase: 2, label: this.openTune ? `핵 ${left}/${this.cores.length} — 핵을 먼저 부순다` : this.def.text.phaseName[1], sub } };
     }
     return { name: this.name, hp: this.hp, max: this.hpMax, extra: { phase: this.phase, label: this.def.text.phaseName[this.phase - 1] } };
   }
@@ -2881,14 +2894,16 @@ export const bossesSystem = {
       // open world: a rest re-arms every defeated boss for a rematch (reduced rewards)
       if (isOpen(game)) for (const id of BOSS_ORDER) if (this.isDead(id)) game.setFlag(`boss.${id}.rematch`, true);
     });
+    // 자유 탐험: 보스는 걸어 들어가서 시작하지 않는다. 자리 안의 도전 표식에서 E로 건다(첫 도전·재도전 모두).
+    this._marks = {};
     if (typeof game.addInteractable === 'function') for (const id of BOSS_ORDER) {
       const pos = new THREE.Vector3(0, -9999, 0);
       game.addInteractable({
-        pos: () => { const A = this.arenaOf(id); return A ? pos.set(A.x, A.y + 1, A.z) : pos; },
-        radius: 5, priority: 0.3,
-        label: () => `${BOSSES[id].short} — 다시 도전한다`,
-        enabled: () => this.canRematch(id),
-        onInteract: () => this.rematch(id),
+        pos: () => { const c = isOpen(game) ? this.challengePos(id) : null; return c ? pos.set(c.x, c.y + 1, c.z) : pos.set(0, -9999, 0); },
+        radius: 3.6, priority: 0.6,
+        label: () => this.challengeLabel(id),
+        enabled: () => this.canChallenge(id),
+        onInteract: () => this.challenge(id),
       });
     }
     ev.on('player:parry', (e) => {
@@ -2916,7 +2931,7 @@ export const bossesSystem = {
     this.wall(id).close();
     this.game.setFlag(`boss.${id}.seen`, true);
     this.introShot(b, short);
-    if (!short) this.banner(b.def.name, b.def.epithet);
+    if (!short) this.banner(this.nameOf(id), (isOpen(this.game) && b.def.open?.epithet) || b.def.epithet);
     this._hudT = 0;
     this.game.events.emit('boss:start', { id, short });
     return true;
@@ -2951,6 +2966,72 @@ export const bossesSystem = {
     this.game.setFlag(`boss.${id}.rematch`, false);
     return this.start(id, { force: true, short: true });
   },
+  // ---------------------------------------------------------------- open world: explicit challenge
+  /** 도전 표식의 자리(자리 안쪽, 보스에게서 떨어진 곳). */
+  challengePos(id) {
+    const A = this.arenaOf(id), d = BOSSES[id];
+    if (!A || !d) return null;
+    const key = id + ':' + A.x + ':' + A.z + ':' + A.y;
+    const c = this._chal?.[id];
+    if (c && c.key === key) return c;
+    let x = A.x, z = A.z;
+    if (A.interior) {
+      // 깊은목 바닥: 내려선 자리(층 입구)에서 줄기 쪽으로 몇 걸음
+      let e = null;
+      try { e = this.game.sys.abyss?.entry?.(d.arena.floor) || null; } catch (_) { e = null; }
+      const dx = (e?.x ?? A.x) - A.x, dz = (e?.z ?? A.z - 1) - A.z, L = Math.hypot(dx, dz) || 1;
+      const k = Math.min(L - 5, A.r - 12);
+      x = A.x + (dx / L) * k; z = A.z + (dz / L) * k;
+    } else {
+      const m = d.open?.mark || [0, A.r * 0.6];
+      x = A.x + m[0]; z = A.z + m[1];
+    }
+    const y = A.interior ? A.y : this.groundY(x, z, A.y);
+    (this._chal || (this._chal = {}))[id] = { key, x, y, z };
+    return this._chal[id];
+  },
+  challengeLabel(id) {
+    const again = this.isDead(id);
+    return `${again ? '보스에 다시 도전한다' : '보스에 도전한다'}: ${this.nameOf(id)} · 권장 레벨 ${bossOpenLevel(id)}${again ? ' (보상 25%)' : ''}`;
+  },
+  /** 지금 이 보스에게 도전을 걸 수 있는가(자유 탐험). 쓰러뜨린 보스는 쉰 뒤에만. */
+  canChallenge(id) {
+    const g = this.game, b = this.bosses[id];
+    if (!isOpen(g) || !b || this.active || g.mode !== 'play') return false;
+    if (this.isDead(id)) return this.canRematch(id);
+    if (b.state !== 'dormant') return false;
+    const A = this.arenaOf(id), p = g.player;
+    if (!A || !p || !p.alive) return false;
+    return A.interior ? p.pos.y < -500 && !!g.interior : !g.interior;
+  },
+  challenge(id) {
+    if (!this.canChallenge(id)) return false;
+    if (this.isDead(id)) return this.rematch(id);
+    return this.start(id);
+  },
+  /** 도전 표식(돌기둥 + 붉은 불빛): 보스가 기다리는 동안 자리 가까이에서만 보인다. */
+  _markUpdate(id, show, time) {
+    let m = this._marks[id];
+    if (!show) { if (m) m.visible = false; return; }
+    const c = this.challengePos(id);
+    if (!c) return;
+    if (!m) {
+      m = this._marks[id] = new THREE.Group();
+      const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.5, 1.5, 6), new THREE.MeshLambertMaterial({ color: '#4a4640', flatShading: true }));
+      stone.position.y = 0.75;
+      const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), new THREE.MeshBasicMaterial({ color: '#ff5a3c', fog: false }));
+      flame.position.y = 2.05;
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 9, 5, 1, true), new THREE.MeshBasicMaterial({ color: '#ff5a3c', transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      beam.position.y = 6.6;
+      m.add(stone, flame, beam);
+      m.userData.flame = flame;
+      this.game.scene.add(m);
+    }
+    m.visible = true;
+    m.position.set(c.x, c.y, c.z);
+    const f = m.userData.flame;
+    f.rotation.y = time * 1.4; f.position.y = 2.05 + Math.sin(time * 2.2) * 0.08;
+  },
   open(id) { this.game.setFlag(`boss.${id}.open`, true); },
   isOpen(id) {
     const g = this.game;
@@ -2979,11 +3060,20 @@ export const bossesSystem = {
     return false;
   },
   isDead(id) { return !!this.game.flag(`boss.${id}.dead`); },
-  list() { return BOSS_ORDER.map((id) => ({ id, name: BOSSES[id].name, state: this.bosses[id].state, dead: this.isDead(id), open: this.isOpen(id), arena: this.arenaOf(id) })); },
+  /** 화면에 보이는 보스 이름(자유 탐험: 평범한 이름). */
+  nameOf(id) { return isOpen(this.game) ? bossOpenName(id) : (BOSSES[id]?.name || id); },
+  list() { return BOSS_ORDER.map((id) => ({ id, name: this.nameOf(id), state: this.bosses[id].state, dead: this.isDead(id), open: this.isOpen(id), arena: this.arenaOf(id) })); },
   arenaOf(id) {
     if (id === 'mumyeong') id = 'root';
-    const d = BOSSES[id]?.arena;
-    if (!d) return null;
+    const B0 = BOSSES[id];
+    if (!B0?.arena) return null;
+    // 자유 탐험의 자리는 따로 있다(쉼터가 안개 벽 안에 들지 않게). 모드가 바뀌면 자리·벽·표식 자리를 다시 만든다.
+    const mode = isOpen(this.game) ? 'open' : 'story';
+    if (this._arenaMode !== mode) {
+      this._arenaMode = mode; this._arena = {}; this._chal = {};
+      for (const k of Object.keys(this.walls || {})) { const w = this.walls[k]; w.open(0); w.mesh.parent?.remove(w.mesh); w.mesh.geometry.dispose(); w.mat.dispose(); delete this.walls[k]; }
+    }
+    const d = mode === 'open' && !B0.arena.interior && B0.open?.arena ? B0.open.arena : B0.arena;
     let a = this._arena[id];
     if (a && (a.final || !d.interior)) return a;
     if (d.interior) {
@@ -3126,7 +3216,7 @@ export const bossesSystem = {
     if (z.acc < 0.5) return;
     z.acc -= 0.5;
     const p = this.game.player;
-    if (!p.alive || p.state === 'locked') return;
+    if (!p.alive || p.state === 'locked' || this._held(this.game)) return;
     const def = this.game.sys.stats?.derived?.defense ?? 0;
     const zo = src?.isPart ? src.owner : src;
     const dmg = dps * 0.5 * (zo?.cycMul || 1) * (1 - Math.min(0.7, def / (def + 60)));
@@ -3274,7 +3364,7 @@ export const bossesSystem = {
       g.setFlag(`boss.${id}.rematch`, false);
     }
     if (essence > 0) g.sys.stats?.addEssence?.(essence, 'boss:' + id);
-    if (open) g.sys.hud?.loot?.({ tier: first ? 'legend' : 'epic', tag: first ? '보스 처치' : '보스 재처치', text: b.def.short || b.def.name, sub: `경험치 +${essence.toLocaleString()} · 은화 +${coin.toLocaleString()}`, big: true });
+    if (open) g.sys.hud?.loot?.({ tier: first ? 'legend' : 'epic', tag: first ? '보스 처치' : '보스 재처치', text: this.nameOf(id), sub: `경험치 +${essence.toLocaleString()} · 은화 +${coin.toLocaleString()}`, big: true });
     if (id === 'scale') {
       // GDD 13 B1 reward: 숙성 자격 + 특성 '선별 생존자'
       g.setFlag('ripen.qualified', true);
@@ -3292,6 +3382,8 @@ export const bossesSystem = {
     }
     this._saveT = 2.5;
     g.events.emit('boss:dead', { id, outcome, essence, coin, first, rematch: open && !first });
+    // 자유 탐험: 처치는 그 자리에서 저장한다(보상·처치 기록·progress.bosses). 끝 카드가 뜨기 전에 닫아도 잃지 않는다.
+    if (open && g.mode === 'play') { try { g.save?.(); this._saveT = 0; } catch (e) { console.error('[bosses save]', e); } }
   },
   introShot(b, short) {
     const g = this.game;
@@ -3392,8 +3484,11 @@ export const bossesSystem = {
   },
 
   // ---------------------------------------------------------------- loop
+  /** 자유 탐험: 창(책·쉼터 메뉴·상점)이나 대화가 열려 있는 동안 보스전은 멈춘다. */
+  _held(game) { return isOpen(game) && (!!game.ui?.modalOpen || game.player?.lockReason === 'dialog'); },
   fixed(dt, game) {
     const p = game.player;
+    if (this._held(game)) return;
     for (const id of BOSS_ORDER) {
       const b = this.bosses[id];
       if (b.root || b.state !== 'dormant') b.fixedStep(dt);
@@ -3418,13 +3513,14 @@ export const bossesSystem = {
   _gates() {
     const g = this.game, p = g.player;
     if (this.active || g.mode !== 'play' || !p || !p.alive || p.state === 'locked') return;
+    if (isOpen(g)) return; // 자유 탐험: 가까이 갔다고 시작하지 않는다. 도전 표식에서 E(challenge)
     for (const id of BOSS_ORDER) {
       const b = this.bosses[id];
       if (b.dead || b.state === 'dying') continue;
       if (!this.isOpen(id)) continue;
       const A = this.arenaOf(id);
       if (A.interior && p.pos.y > -500) continue;
-      const trig = isOpen(g) && OPEN_TRIGGER_R[id] ? Math.min(OPEN_TRIGGER_R[id], A.r - BOSS_COMMON.triggerInset) : A.r - BOSS_COMMON.triggerInset;
+      const trig = A.r - BOSS_COMMON.triggerInset;
       if (Math.hypot(p.pos.x - A.x, p.pos.z - A.z) > trig) continue;
       if (Math.abs(p.pos.y - A.y) > (A.interior ? 6 : 25)) continue;
       this.start(id);
@@ -3433,6 +3529,13 @@ export const bossesSystem = {
   },
   update(dt, game) {
     if (game.mode === 'title' || game.mode === 'loading') return;
+    if (this._evac && game.mode === 'play') {
+      this._evac = false;
+      try {
+        const RS = game.sys.restSites, sp = RS?.placePlayer?.(game.state.rest?.last);
+        if (sp) { game.player.safe?.set?.(sp.x, sp.y, sp.z); game.player.hp = Math.max(game.player.hp, game.player.hpMax * 0.5); game.ui?.toast?.('보스전 도중에 끊긴 기록이다. 마지막으로 쉰 쉼터에서 다시 시작한다.', '', 5000); game.save?.(); }
+      } catch (e) { console.error('[bosses evac]', e); }
+    }
     const vdt = game.mode === 'paused' ? 0 : dt;
     this.time += vdt;
     const p = game.player;
@@ -3456,6 +3559,7 @@ export const bossesSystem = {
         b.updateVisual(vdt);
       } else if (b.root) b.root.visible = false;
       if (id === 'root' && b.floorMesh) { const vis = p.pos.y < -500 && d < 400; b.floorMesh.visible = vis; b.pit.visible = vis; }
+      this._markUpdate(id, isOpen(game) && near && d < 160 && !this.active && (open || this.canRematch(id)), this.time);
       // fog wall
       if (open || b.fighting || this.walls[id]?.alpha > 0.01) {
         const w = this.wall(id);
@@ -3519,6 +3623,9 @@ export const bossesSystem = {
   onNewGame() { this._resetAll(); },
   onLoad(state, game) {
     this._resetAll();
+    // 끝나지 않은 보스전 도중에 저장된 기록: 자리 안에서 다시 시작하지 않고 마지막으로 쉰 쉼터로 돌려보낸다(첫 프레임에 옮긴다)
+    this._evac = !!(isOpen(game) && state?.progress?.inBoss);
+    if (state?.progress) delete state.progress.inBoss;
     const nb = this.bosses.neulbom;
     if (game.flag('boss.neulbom.dead')) {
       nb.choice = game.flag('boss.neulbom.choice') || null;
@@ -3526,7 +3633,11 @@ export const bossesSystem = {
       if (!nb.choice) this.pendingChoice = { id: 'neulbom', pos: new THREE.Vector3(BOSSES.neulbom.arena.x, 0, BOSSES.neulbom.arena.z), options: BOSSES.neulbom.choice.options.map((o) => ({ ...o })), prompt: BOSSES.neulbom.choice.prompt };
     }
   },
-  onSave() { /* boss progress lives in state.flags (boss.<id>.seen/open/dead/outcome/choice) */ },
+  /** boss progress lives in state.flags (boss.<id>.seen/open/dead/outcome/choice). 자유 탐험: 싸움 도중의 저장에는 표시를 남긴다. */
+  onSave(state) {
+    if (!state || state.mode !== 'open' || !state.progress) return;
+    if (this.active && this.active.fighting) state.progress.inBoss = this.active.bossId; else delete state.progress.inBoss;
+  },
 };
 
 export { BossBase, ScaleBoss, NeulbomBoss, MinkyuBoss, RootBoss, MumyeongFigure, contractKit };

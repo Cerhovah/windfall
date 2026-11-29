@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../core/noise.js';
 import { regionWeights } from './heightfield.js';
 import { REGIONS } from '../data/regions.js';
-import { charLight } from './restore.js';
+import { charLight, landLight } from './restore.js';
 
 export const DAY_MINUTES = 24;
 export const DAWN = 4.6; // 04:36
@@ -147,6 +147,10 @@ const EXPOSURE = 0.92;       // 노출(ACES). 그대로 둔다(GDD 3.3)
 const HEMI_DAY = ['#b9c0c9', '#8f887b'], HEMI_NIGHT = ['#7f8cab', '#474a58'];
 // 인물 보조광(restore.js patchCharacter): 낮 / 밤 / 등불
 const CHAR_FILL = [0.30, 0.13, 0.20];
+// 건물·유적 보조광(restore.js patchLandmark): 낮 / 밤. 밤에는 자기 색의 일부를 스스로 내고 달빛 색을 조금 얹어 검은 실루엣이 되지 않게 한다.
+const LAND_FILL = [0.06, 0.34], LAND_LIFT = new THREE.Color(0.0045, 0.0055, 0.0085);
+// 실내(깊은목): 시각과 상관없이 같은 조명. 해는 위에서 비추는 약한 찬 빛으로만 쓴다(인물 그림자가 바닥에 붙는다).
+const INTERIOR = { sun: 0.2, sunColor: new THREE.Color('#9aa3bd'), fill: 0.34, rim: new THREE.Color('#aab4d6'), rimLamp: new THREE.Color('#ffb070'), rimK: 0.3 };
 const RIM_DAY = new THREE.Color('#d9d2c0'), RIM_NIGHT = new THREE.Color('#7f93c9'), RIM_LAMP = new THREE.Color('#ffb070');
 export class Sky {
   constructor(scene, renderer) {
@@ -387,7 +391,19 @@ export class Sky {
       const rim = charLight.uCharRim.value.copy(RIM_DAY).lerp(c.sun, 0.35).lerp(RIM_NIGHT, night).lerp(RIM_LAMP, lampOn * 0.5);
       rim.multiplyScalar(lerp(0.30, 0.20, night) * (1 - 0.4 * this.dim));
     }
-    const lightDir = this.sunDir.y > -0.03 ? this.sunDir : _tmpV.copy(this.sunDir).negate(); // moon light at night
+    landLight.uLandFill.value = lerp(LAND_FILL[0], LAND_FILL[1], night);
+    landLight.uLandLift.value.copy(LAND_LIFT).multiplyScalar(night);
+    const inside = this._interior || !!this.game?.interior;
+    if (inside) {
+      // 깊은목 안: 바깥 시계의 해·반구광이 새어 들어와 밤에는 층 전체가 검게 죽던 것을 막는다. 주변광은 abyss.js 의 반구광이 맡는다.
+      this.sun.color.copy(INTERIOR.sunColor);
+      this.sun.intensity = INTERIOR.sun * LIGHT_GAIN;
+      this.hemi.intensity = 0;
+      const lamp = this.game?.player?.lantern ? 1 : 0;
+      charLight.uCharFill.value = INTERIOR.fill;
+      charLight.uCharRim.value.copy(INTERIOR.rim).lerp(INTERIOR.rimLamp, lamp * 0.5).multiplyScalar(INTERIOR.rimK);
+    }
+    const lightDir = inside ? _tmpV.set(0.24, 0.95, 0.18).normalize() : this.sunDir.y > -0.03 ? this.sunDir : _tmpV.copy(this.sunDir).negate(); // moon light at night
     const ly = Math.max(0.18, Math.abs(lightDir.y));
     this.sun.position.set(focus.x + lightDir.x * 300, focus.y + ly * 300 + 20, focus.z + lightDir.z * 300);
     this.sun.target.position.copy(focus);

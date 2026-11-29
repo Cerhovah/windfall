@@ -59,7 +59,15 @@ export const titleSystem = {
     const cx = -300, cz = 330;
     const r = 340;
     const x = cx + Math.cos(this.t) * r, z = cz + Math.sin(this.t) * r;
-    const y = Math.max(height(x, z), 0) + 70;
+    // 시선이 언덕에 묻히지 않게: 보는 곳은 착지 고원 바로 위, 카메라는 그 사이의 땅보다 늘 높이 뜬다
+    let y = Math.max(height(x, z), 0) + 70;
+    const ly = Math.max(height(cx, cz), 0) + 25;
+    for (let i = 1; i < 10; i++) {
+      const k = i / 10, need = (Math.max(height(x + (cx - x) * k, z + (cz - z) * k), 0) + 16 - ly * k) / (1 - k);
+      if (need > y) y = need;
+    }
+    this._camY = this._camY == null ? y : this._camY + (y - this._camY) * Math.min(1, dt * 1.2);
+    y = Math.max(this._camY, Math.max(height(x, z), 0) + 30);
     game.camera.position.set(x, y, z);
     const wp = this._whale();
     if (this.sil) {
@@ -73,7 +81,7 @@ export const titleSystem = {
     }
     const tgt = wp || (this.sil?.visible ? this.sil.position : LOOK_SKY);
     // 섬 원경을 대부분 담도록 시선을 섬 쪽으로 기울인다
-    this._look.set(cx, 40, cz).lerp(tgt, 0.42);
+    this._look.set(cx, ly, cz).lerp(tgt, 0.42);
     game.camera.lookAt(this._look);
     game.camera.fov = 52; game.camera.updateProjectionMatrix();
   },

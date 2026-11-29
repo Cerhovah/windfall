@@ -39,9 +39,9 @@ const TRAIN_AT = 6;                       // the last train comes on the 6th rep
 const ENEMY = { pilgrim: 'pilgrim', husk: 'husk' }; // data/enemies.js kind ids (A3)
 
 export const FLOORS = [
-  { k: 0, code: 'B1', name: '빛을 먹는 층', bounds: { type: 'disc', cx: 0, cz: 0, r: 76 }, entry: { x: 0, z: 68, yaw: -Math.PI / 2 }, lamp: { x: 3.4, z: 71 }, shaft: { x: 0, z: 0 }, fog: 0.045, fogDark: 0.24 },
-  { k: 1, code: 'B2', name: '말 없는 층', bounds: { type: 'disc', cx: 0, cz: 0, r: 69 }, entry: { x: 0, z: 2, yaw: Math.PI }, lamp: { x: 4.5, z: 5 }, shaft: { x: 0, z: -55 }, fog: 0.05 },
-  { k: 2, code: 'B3', name: '잔향의 층', bounds: { type: 'box', x0: B3O.x - 14.2, x1: B3O.x + 4.3, z0: B3O.z - 200, z1: B3O.z + 82 }, entry: { x: 0, z: -55, yaw: Math.PI }, lamp: { x: B3O.x - 11, z: B3O.z + 78 }, shaft: { x: B3O.x, z: B3O.z - 192 }, fog: 0.07 },
+  { k: 0, code: 'B1', name: '빛을 먹는 층', bounds: { type: 'disc', cx: 0, cz: 0, r: 76 }, entry: { x: 0, z: 68, yaw: -Math.PI / 2 }, lamp: { x: 3.4, z: 71 }, shaft: { x: 0, z: 0 }, fog: 0.034, fogDark: 0.06 },
+  { k: 1, code: 'B2', name: '말 없는 층', bounds: { type: 'disc', cx: 0, cz: 0, r: 69 }, entry: { x: 0, z: 2, yaw: Math.PI }, lamp: { x: 4.5, z: 5 }, shaft: { x: 0, z: -55 }, fog: 0.05, fogLamp: 0.034 },
+  { k: 2, code: 'B3', name: '잔향의 층', bounds: { type: 'box', x0: B3O.x - 14.2, x1: B3O.x + 4.3, z0: B3O.z - 200, z1: B3O.z + 82 }, entry: { x: 0, z: -55, yaw: Math.PI }, lamp: { x: B3O.x - 11, z: B3O.z + 78 }, shaft: { x: B3O.x, z: B3O.z - 192 }, fog: 0.055, fogLamp: 0.04 },
   { k: 3, code: 'B4', name: '뿌리', bounds: { type: 'disc', cx: B3O.x, cz: B3O.z - 166, r: 35 }, entry: { x: B3O.x, z: B3O.z - 192, yaw: 0 }, lamp: null, shaft: null, fog: 0.04, arena: { x: B3O.x, z: B3O.z - 166, r: 36 } },
 ];
 const ECHO = { x0: -6, x1: 6, z0: -4, z1: 4, start: { x: -4.5, z: 3.0, yaw: Math.PI }, exit: { x: 5, z: -3.7 } };
@@ -52,13 +52,21 @@ const SHELF_LAYOUTS = [
   [[-2.0, 2.6, 0], [-3.6, -0.8, Math.PI / 2], [0.0, 0.0, Math.PI / 2], [3.6, 1.6, Math.PI / 2]],
 ];
 
+// Interior ambient (the only ambient down here: the sky switches its own hemisphere off inside, world/sky.js).
+// three r155+ physical light units: intensities carry the x pi the old 0.62 / 0.42 were missing, and the old colours
+// (#4a4652 / #141210) were themselves near-black. Now an up-facing floor shows ~0.45 of its albedo and a wall ~0.27
+// (outdoors at noon: ~1.1), so the floors stay dim but nothing on them is lost.
+const HEMI = { sky: '#c2c6da', ground: '#6a625c', floor: 0.8 * Math.PI, echo: 0.6 * Math.PI };
+
 /** Colour that ignores copy/lerp so the sky cannot repaint our interior fog every frame. */
 class FixedColor extends THREE.Color { copy() { return this; } lerp() { return this; } }
 
+// Stone and tile are mid-dark, not near-black: with the interior hemisphere light (HEMI below) the floor, the walls and
+// anything standing on them stay readable to about 20 m without the lantern.
 const COL = {
-  floor: '#2c2926', floor2: '#34302c', wall: '#3a3531', trim: '#23201e', pillar: '#3e3934', moss: '#b8c8a2',
-  cocoon: '#8a8276', cocoon2: '#6c665c', thread: '#4c463f', tile: '#4d4f50', tile2: '#5a5c5c', rail: '#2a2b2c',
-  wallB3: '#4a4c4c', ceil: '#2e3032', yellow: '#7a7048', train: '#5e6264', train2: '#474a4c', tube: '#2e2a27',
+  floor: '#645e57', floor2: '#70695f', wall: '#786e63', trim: '#48423c', pillar: '#84796c', moss: '#b8c8a2',
+  cocoon: '#8a8276', cocoon2: '#6c665c', thread: '#5a534b', tile: '#6a6c6e', tile2: '#77797a', rail: '#45474a',
+  wallB3: '#6e7172', ceil: '#4a4d50', yellow: '#94875a', train: '#6e7274', train2: '#55585a', tube: '#48423c',
   white: '#cfd8e6', navy: '#262a31', face: '#b8b4aa',
 };
 
@@ -182,11 +190,12 @@ export const abyssSystem = {
     game.scene.add(disc);
 
     // interior light + fog
-    this.hemi = new THREE.HemisphereLight('#4a4652', '#141210', 0);
+    this.hemi = new THREE.HemisphereLight(HEMI.sky, HEMI.ground, 0);
     game.scene.add(this.hemi);
     this.fog = new THREE.FogExp2(0x000000, 0.045);
-    this.fog.color = new FixedColor(0x0e0d10);
+    this.fog.color = new FixedColor(0x16151b);
     this._savedFog = null;
+    this._bg = new THREE.Color(0x16151b); // clear colour inside = fog colour, so open ceilings do not read as black holes
 
     game.events.on('interior', (e) => this._onInterior(e));
     game.events.on('player:dodge', () => this._addNoise(18));
@@ -318,9 +327,10 @@ export const abyssSystem = {
       if (g.terrain?.group) g.terrain.group.visible = vis;
     }
     this.throat.visible = vis;
-    this.hemi.intensity = on ? (echo ? 0.42 : 0.62) : 0;
+    this.hemi.intensity = on ? (echo ? HEMI.echo : HEMI.floor) : 0;
     this.group.visible = on && !echo;
     this.echoGroup.visible = on && echo;
+    g.scene.background = on ? this._bg : null;
     if (on) {
       if (g.scene.fog !== this.fog) this._savedFog = g.scene.fog;
       g.scene.fog = this.fog;
@@ -808,7 +818,7 @@ export const abyssSystem = {
     E.flickT = Math.max(0, E.flickT - dt);
     const fl = E.flickT > 0 ? 0.05 : (Math.sin(g.time * 23) > 0.93 ? 0.35 : 1);
     this.echoTubes.material.opacity = fl;
-    this.hemi.intensity = 0.42 * (0.4 + 0.6 * fl);
+    this.hemi.intensity = HEMI.echo * (0.4 + 0.6 * fl);
     // ghost drifts toward the player (it ignores the shelves)
     if (E.pause > 0) E.pause -= dt;
     else if (!this.busy) {
@@ -1078,9 +1088,9 @@ export const abyssSystem = {
     const a = Math.atan2(p.pos.x, p.pos.z) || 0.3;
     const x = Math.sin(a) * 72, z = Math.cos(a) * 72;
     const gy = g.physics.groundAt(x, z).y;
-    p.applyDamage?.(12, { kind: 'abyss' });
+    if (g.state?.mode !== 'open') p.applyDamage?.(12, { kind: 'abyss' }); // 자유 탐험: 피해 없이 밀어내기만 한다
     if (p.state !== 'dead') { p.teleport(x, gy + 0.1, z, a); g.rig?.snap?.(p); }
-    maleumStack(g, [byStage(g, ['[경고] 접근 권한이 없습니다.', '[경고] 접근 불가.', '[수확] 아직 덜 익었다.'])]);
+    if (g.state?.mode !== 'open') maleumStack(g, [byStage(g, ['[경고] 접근 권한이 없습니다.', '[경고] 접근 불가.', '[수확] 아직 덜 익었다.'])]);
     if (g.state?.mode === 'open') {
       const n = g.sys.progress?.bossesDown?.() ?? 0;
       g.sys.hud?.cue?.(`최종 던전은 아직 닫혀 있다. 보스 3체를 쓰러뜨려야 한다 (${Math.min(n, 3)}/3)`, { key: 'abyssGate', sec: 5, tone: 'warn' });
@@ -1174,9 +1184,10 @@ export const abyssSystem = {
     if (z && z.part === 'floor' && z.k !== prevK && prevK !== undefined) { game.interior.k = z.k; game.interior.floor = z.k + 1; this._enteredFloor(z.k); }
     else if (z && prevK === undefined) { game.interior.k = z.k; game.interior.floor = z.k + 1; }
     // fog per floor (B1 lantern rule)
-    let fog = FLOORS[z?.k ?? 0].fog;
+    // lantern rule: B1 is thick without it (sight ~20 m), every floor opens up with it lit
+    const F = FLOORS[z?.k ?? 0];
     const lantern = !!(game.sys.lantern?.on ?? p.lantern);
-    if (z?.k === 0 && !lantern) fog = FLOORS[0].fogDark;
+    let fog = lantern ? (F.fogLamp ?? F.fog) : (F.fogDark ?? F.fog);
     this.fog.density += (fog - this.fog.density) * Math.min(1, dt * 2.5);
     // floor rules
     if (z?.k === 0 && z.part === 'floor' && lantern && p.state !== 'dead') {

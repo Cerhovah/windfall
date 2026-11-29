@@ -381,7 +381,8 @@ export class Walker {
     if (this.state === 'idle' || this.state === 'move' || this.state === 'guard') {
       if (inp.flaskPressed) this._startFlask();
       else if (inp.interactPressed && this._tryExecute()) { /* executing (a failed execute falls through to the jump: pad A is both) */ }
-      else if ((inp.jumpPressed || this.jumpBufT > 0) && this.exhaustT <= 0) { this._jump(); return; }
+      // 자유 탐험: 미끄러지는 비탈(blockSlopeDeg 초과)에서는 뛰어오를 수 없다(연달아 뛰어 59~61° 비탈을 오르던 문제)
+      else if ((inp.jumpPressed || this.jumpBufT > 0) && this.exhaustT <= 0 && !(this.steepT > 0)) { this._jump(); return; }
     }
 
     // guard: a held button without a fresh press (after a stagger, a skill...) raises the guard with no parry window and no cost
@@ -503,6 +504,17 @@ export class Walker {
     // slide off very steep ground
     const n = normal(this.pos.x, this.pos.z, 1.5);
     if (!g2.platform && n.y < 0.55) { this.vel.x += n.x * 9 * dt; this.vel.z += n.z * 9 * dt; }
+    // 자유 탐험: blockSlopeDeg보다 가파른 땅에서는 서 있지 못하고 아래로 밀린다(그동안 뛰기 불가). 이야기 모드는 그대로.
+    if (this.steepT > 0) this.steepT -= dt;
+    if (!g2.platform && !noSlopeBlock && this.game?.state?.mode === 'open' && n.y < Math.cos((W.blockSlopeDeg ?? 55) * D2R)) {
+      const hl = Math.hypot(n.x, n.z);
+      if (hl > 1e-4) {
+        this.steepT = 0.35;
+        const sx = this.pos.x + (n.x / hl) * W.steepSlide * dt, sz = this.pos.z + (n.z / hl) * W.steepSlide * dt;
+        const g3 = physics.groundAt(sx, sz, this.pos.y + 0.3, W.stepUp);
+        if (!g3.platform && g3.y <= this.pos.y + 0.02 && this.pos.y - g3.y < 0.55) { this.pos.x = sx; this.pos.z = sz; this.pos.y = g3.y; }
+      }
+    }
   }
 
   // ---------------------------------------------------------------- air / glide / swim

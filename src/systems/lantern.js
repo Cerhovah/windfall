@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { GeoBuilder, maleumSay, sfx } from './bells.js';
 
-export const LANTERN = { range: 9, color: '#ffb070', intensity: 4.4, decay: 1, drainPerSec: 100 / 600, oilMax: 100 };
+export const LANTERN = { range: 9, color: '#ffb070', intensity: 4.4, decay: 1, drainPerSec: 100 / 600, oilMax: 100, indoorRange: 1.9, indoorGain: 1.5 };
 const _v = new THREE.Vector3();
 const HANG = -0.17; // lantern body centre below the belt hook (socket local)
 
@@ -151,8 +151,10 @@ export const lanternSystem = {
     }
     const fl = 0.93 + 0.05 * Math.sin(this._flickT * 11.3) + 0.03 * Math.sin(this._flickT * 27.1 + 1.3);
     const lowOil = this.oil < 10 ? 0.55 + 0.45 * (this.oil / 10) : 1;
-    this.light.intensity = this.on ? LANTERN.intensity * fl * lowOil : 0;
-    this.light.distance = this.radius;
+    // 깊은목 안에서는 등불이 유일한 손전등이다: 빛이 더 멀리(약 17 m), 더 세게 닿는다. radius(적 감지·규칙용)는 그대로 둔다.
+    const indoor = !!game.interior;
+    this.light.intensity = this.on ? LANTERN.intensity * fl * lowOil * (indoor ? LANTERN.indoorGain : 1) : 0;
+    this.light.distance = this.radius * (indoor ? LANTERN.indoorRange : 1);
     this.light.position.copy(_v);
     if (p.lantern !== this.on) p.lantern = this.on;
   },

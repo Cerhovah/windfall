@@ -111,11 +111,15 @@ export const progressSystem = {
     const b = this.bossesDown(), bc = this.beaconsLit();
     const rootDown = this.bossDown('root');
     const open = this.abyssOpen();
+    // 깊은목 안: 지금 몇 층인지와 할 일(아래로 내려간다 / 뿌리에 도전한다)
+    let fl = 0;
+    try { fl = this.game?.interior?.abyss ? (this.game.sys.abyss?.floor | 0) : 0; } catch (_) { fl = 0; }
+    const deep = fl > 0 && !rootDown ? (fl >= 4 ? '뿌리에 도전한다 (B4/4)' : `아래로 내려간다 (B${fl}/4)`) : null;
     return [
       { id: 'boss', label: '보스', cur: b, max: MAIN_BOSSES.length, done: b >= MAIN_BOSSES.length, text: `보스 ${b}/${MAIN_BOSSES.length}` },
       { id: 'beacon', label: '봉화', cur: bc, max: BEACON_COUNT, done: bc >= BEACON_COUNT, text: `봉화 ${bc}/${BEACON_COUNT}` },
       { id: 'final', label: '최종 던전', cur: Math.min(b, ABYSS_BOSSES_NEEDED), max: ABYSS_BOSSES_NEEDED, done: rootDown,
-        text: rootDown ? '최종 던전: 끝냈다' : open ? '최종 던전: 열렸다 (섬 한가운데 깊은목)' : `최종 던전: 보스 ${ABYSS_BOSSES_NEEDED}체 필요 (${Math.min(b, ABYSS_BOSSES_NEEDED)}/${ABYSS_BOSSES_NEEDED})` },
+        text: rootDown ? '최종 던전: 끝냈다' : deep ? `최종 던전: ${deep}` : open ? '최종 던전: 열렸다 (섬 한가운데 깊은목)' : `최종 던전: 보스 ${ABYSS_BOSSES_NEEDED}체 필요 (${Math.min(b, ABYSS_BOSSES_NEEDED)}/${ABYSS_BOSSES_NEEDED})` },
     ];
   },
   /** HUD·메뉴가 읽는 묶음(표시 담당용). */
@@ -362,19 +366,26 @@ export const progressSystem = {
     q('.coin').textContent = `은화 ${u.coins.toLocaleString()}`;
     this.rowEl.classList.toggle('can', !!u.canLevelUp);
   },
-  /** 추적 중인 의뢰(게시판)도 이야기 퀘스트도 없으면 목표 세 줄을 추적 칸에 쓴다. */
+  /** 추적 칸(화면 오른쪽 위): 주 목표(보스·봉화 한 줄 + 최종 던전 한 줄)와 받은 게시판 의뢰를 3개까지 함께 쓴다. */
   _tracker(game) {
     const hud = game.sys.hud;
     if (!hud?.setQuest) return;
-    let busy = false;
-    try { busy = (game.sys.bounties?.active?.() || []).length > 0; } catch (_) { busy = false; }
-    if (busy) { this._questKey = null; return; }
     const O = this.objectives();
-    const key = O.map((o) => o.text).join('|');
+    let act = [];
+    const BS = game.sys.bounties;
+    try { act = (BS?.active?.() || []).slice(0, 3); } catch (_) { act = []; }
+    const bl = act.map((b) => { const D = BS.describe(b); return `의뢰 · ${D.title}${D.progress ? ` (${D.progress})` : ''}`; });
+    const key = O.map((o) => o.text).join('|') + '#' + bl.join('|');
     const empty = hud.questEl ? hud.questEl.childElementCount === 0 : this._questKey == null;
     if (key === this._questKey && !empty) return;
     this._questKey = key;
-    hud.setQuest('목표', O.map((o) => `<div class="ow-obj${o.done ? ' done' : ''}">${o.text}</div>`).join(''));
+    const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const head = O.filter((o) => o.id !== 'final');
+    const fin = O.find((o) => o.id === 'final');
+    let html = `<div class="ow-obj">${head.map((o) => `<span class="${o.done ? 'done' : ''}">${esc(o.text)}</span>`).join(' · ')}</div>`;
+    if (fin) html += `<div class="ow-obj${fin.done ? ' done' : ''}">${esc(fin.text)}</div>`;
+    html += bl.map((t) => `<div class="ow-obj ow-bounty">${esc(t)}</div>`).join('');
+    hud.setQuest('목표', html);
   },
   _xpMarker(game) {
     const hud = game.sys.hud;
@@ -390,6 +401,8 @@ export const progressSystem = {
   update(dt, game) {
     if (!isOpen(game)) return;
     if (this.hintEl && this._hintT > 0 && game.mode === 'play') { this._hintT -= dt; if (this._hintT <= 0) this.hintEl.classList.remove('on'); }
+    // 조작 안내는 창(일시정지·책·쉼터 메뉴·상점) 위에 그려지지 않는다
+    if (this.hintEl) { const hide = !!game.ui?.modalOpen || game.mode !== 'play' || game.cutsceneDepth > 0; if (hide !== this._hintHid) { this._hintHid = hide; this.hintEl.classList.toggle('hid', hide); } }
     if (game.mode !== 'play') return;
     if (this._loadedEnded) {
       // 끝을 본 기록을 최종 던전 바닥에서 불러왔다(끝 카드가 떠 있을 때 닫았다): 지상 쉼터로 올린다
@@ -432,6 +445,9 @@ export const progressSystem = {
       .ow-obj.done{opacity:.5;text-decoration:line-through}
       .ow-hint{position:fixed;left:50%;top:92px;transform:translateX(-50%);max-width:min(880px,92vw);padding:10px 16px;background:rgba(12,12,14,.72);border:1px solid rgba(216,207,194,.28);color:#e2dacb;font-size:14px;line-height:1.7;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;word-break:keep-all;z-index:6}
       .ow-hint.on{opacity:1}
+      .ow-hint.hid{display:none}
+      .ow-obj span.done{opacity:.5;text-decoration:line-through}
+      .ow-obj.ow-bounty{color:#d9c98f;font-size:.94em}
       .ow-end{width:min(480px,92vw);padding:26px 28px 22px;background:rgba(14,13,12,.96);border:1px solid #6b5a42;color:#e2dacb;text-align:center;box-shadow:0 16px 60px rgba(0,0,0,.7)}
       .ow-end h2{margin:0 0 8px;font-size:30px;letter-spacing:.4em;font-weight:500;padding-left:.4em}
       .ow-end-sub{font-size:14px;line-height:1.7;opacity:.8;margin-bottom:16px;word-break:keep-all}

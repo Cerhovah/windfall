@@ -453,7 +453,7 @@ export const enemiesSystem = {
     this._burnPos = new THREE.Vector3(0, -9999, 0);
     if (game.addInteractable) {
       this._burnIt = game.addInteractable({
-        pos: () => this._burnPos, radius: 2.0, priority: -0.2,
+        pos: () => this._burnPos, radius: 2.0, priority: -0.2, low: true, // 상자·제단·게시판·쉼터·사람이 손 닿는 곳에 있으면 그쪽이 먼저다
         label: () => this._burnLabel(),
         enabled: () => this.burnPrompt && !!this._burnTarget && !game.player?.lockReason,
         onInteract: () => this._interactBurn(),
@@ -815,6 +815,7 @@ export const enemiesSystem = {
     e.hpMax = st.hpMax; e.hp = e.hpMax; e.poiseMax = st.poiseMax; e.poise = 0; e.broken = false;
     e.dmgMul = st.dmgMul * (opts.tutorial ? 0.8 : 1); e.essence = opts.essence ?? st.essence; e.region = region;
     e.radius = def.radius; e.height = def.height;
+    e.hitRadius = def.hit?.r ?? null; e.hitHeight = def.hit?.h ?? null; // 낙과의 무기가 닿는 판정(작은 적은 몸보다 크다). combat.fixed가 읽는다
     e.scale = opts.scale ?? (opts.leader ? 1.18 : 0.94 + rnd() * 0.12);
     if (afx && opts.scale === undefined) e.scale = Math.max(1, e.scale) * ELITE.scale;
     e.scale0 = e.scale;

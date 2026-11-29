@@ -2,7 +2,7 @@
 // - 게시판 앞에서 E: 의뢰 3개를 보고 받는다. 받은 의뢰만 진행이 센다. 끝내면 그 자리에서 보상을 받는다.
 // - 끝낸 의뢰는 쉼터에서 쉬면 새 의뢰로 바뀐다.
 // - 상태: state.bounties = { seq: {마을: 번호}, list: {마을: [의뢰 3]}, done: 끝낸 수, track: 추적 중인 의뢰 id }
-// - 이야기 퀘스트가 추적 중이 아니면 화면 왼쪽 위 추적 칸(hud.setQuest)에 받은 의뢰 하나를 보여 준다.
+// - 이야기 퀘스트가 추적 중이 아니면 화면 오른쪽 위 추적 칸의 글은 progress._tracker가 주 목표와 함께 쓴다(의뢰 3개까지).
 // - 이벤트: bounty:take {id, kind}, bounty:done {id, kind, village}
 import * as THREE from 'three';
 import { BOARDS, BOARD_BY_VILLAGE, SLOTS, makeBounty } from '../data/bounties.js';
@@ -233,7 +233,7 @@ export const bountiesSystem = {
       });
     };
     const el = h('div.panel.tw.tw-shop.ember', {},
-      h('div.tw-head', {}, h('div.tw-title', {}, h('h2', {}, B.name), h('div.tw-sub', {}, '의뢰를 받으면 화면 왼쪽 위에 진행이 보인다. 끝내면 그 자리에서 보상을 받는다.')),
+      h('div.tw-head', {}, h('div.tw-title', {}, h('h2', {}, B.name), h('div.tw-sub', {}, '의뢰를 받으면 화면 오른쪽 위 목표 칸에 진행이 보인다(3개까지). 끝내면 그 자리에서 보상을 받는다.')),
         h('button.tw-x', { title: '닫기 (Esc)', onclick: () => ref.close && ref.close() }, '×')),
       body);
     render();
@@ -268,6 +268,8 @@ export const bountiesSystem = {
     if (b && !story) { const D = this.describe(b); text = `${D.text}${D.progress ? ` (${D.progress})` : ''}`; }
     this._marker(b && !story && b.poi && b.kind !== 'vista' ? POI_BY_ID[b.poi] : null);
     const empty = hud.questEl ? hud.questEl.childElementCount === 0 : false;
+    // 추적 칸의 글은 progress가 주 목표와 함께 쓴다(의뢰 3개까지). progress가 없을 때만 여기서 쓴다.
+    if (game.sys.progress?._tracker) { this._hudText = text; return; }
     if (text === this._hudText && !(text && empty)) return;
     if (text) hud.setQuest(`의뢰 · ${this.describe(b).title}`, text);
     else if (this._hudText && !story) hud.setQuest('', '');

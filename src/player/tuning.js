@@ -42,7 +42,7 @@ TUNING.walk = {
   runStamina: 12,
   // 오르막(자유 탐험 이동): maxSlopeDeg까지는 제 속도, climbSlopeDeg까지는 느리지만 꾸준히(climbMul, 기력 소모 없음),
   // blockSlopeDeg까지는 겨우 기어오르고(blockMul까지 줄어든다), 그보다 가파르면 막히고 미끄러진다.
-  climbSlopeDeg: 50, climbMul: 0.55, blockSlopeDeg: 55, blockMul: 0.2,
+  climbSlopeDeg: 50, climbMul: 0.55, blockSlopeDeg: 55, blockMul: 0.2, steepSlide: 3.2, // steepSlide: 자유 탐험에서 blockSlopeDeg보다 가파른 땅 위에 서면 아래로 밀리는 속도(m/s)
   // 길 위(roadDist ≤ roadWidth)에서는 조금 빨리 걷는다. 조준 고정·막기 중에는 붙지 않는다(전투 이동은 그대로).
   roadBonus: 0.12, roadWidth: 5,
 };

@@ -5,12 +5,13 @@
 // - 이벤트: poi:discover {id, type, name}, poi:clear {id, type, name, first}, poi:trial {id, state:'start'|'wave'|'fail'|'done'}
 // - 조회(지도·의뢰용): list(), typeInfo(type), regionSummary(regionId), get(id), state(id)
 import * as THREE from 'three';
-import { POIS, POI_BY_ID, POI_TYPES, POI_TYPE_ORDER, POI_RULES, REGION_LEVEL, SIGNPOSTS, WAYSTONES, poiPayout } from '../data/pois.js';
+import { POIS, POI_BY_ID, POI_TYPES, POI_TYPE_ORDER, POI_RULES, REGION_LEVEL, SIGNPOSTS, WAYSTONES, poiPayout, glideChestCharm } from '../data/pois.js';
 import { AFFIXES, ENEMIES } from '../data/enemies.js';
 import { WEAPONS } from '../data/weapons.js';
 import { ARMOR, CHARMS, itemName } from '../data/items.js';
+import { plain } from '../data/strings.js';
 import { height } from '../world/heightfield.js';
-import { patchRestore } from '../world/restore.js';
+import { patchRestore, patchLandmark } from '../world/restore.js';
 import { mergeParts, xform } from '../player/avatar.js';
 
 const R = POI_RULES;
@@ -322,7 +323,7 @@ export const poisSystem = {
   // ---------------------------------------------------------------- 구조물
   _build(game) {
     if (!game.scene) return;
-    const mat = patchRestore(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    const mat = patchLandmark(patchRestore(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }))); // night fill: ruins and shrines are not black silhouettes
     this.mat = mat;
     this.meshes = {};
     const add = (mesh, name) => { mesh.name = name; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true; game.scene.add(mesh); return mesh; };
@@ -474,7 +475,7 @@ export const poisSystem = {
     s.d = 1;
     const g = this.game, T = POI_TYPES[P.type];
     if (how === 'near') {
-      g.sys.hud?.loot?.({ tier: 'rare', tag: '발견', text: P.name, sub: `${T.label} · 권장 레벨 ${P.level}${P.glide ? ' · 활공으로 닿는다' : ''}` });
+      g.sys.hud?.loot?.({ tier: 'rare', tag: '발견', text: P.name, sub: `${T.label} · 권장 레벨 ${P.level}${P.glide ? ' · 활공으로 닿는다 · 귀한 부적이 들어 있다' : ''}` });
       sfx(g, 'discover', { volume: 0.5 });
     }
     g.events.emit('poi:discover', { id: P.id, type: P.type, name: P.name, how });
@@ -501,8 +502,11 @@ export const poisSystem = {
     const ring = P.type === 'camp' ? [3.5, 7.5] : P.type === 'boss' ? [5, 9] : [2.6, 4.5];
     // 야영지와 우두머리 곁의 적은 처음부터 서 있다(멀리서 수를 셀 수 있게). 상자·유적을 지키는 쭉정이는 땅속에서 기다린다.
     const stand = P.type === 'camp' || P.type === 'boss';
-    flat.forEach((kind, i) => put(kind, i, flat.length, ring[0], ring[1], { noBurrow: stand }));
-    if (P.elite) put(P.elite[0], 0, 1, 1.5, 2.5, { affixes: P.elite[1], levelMul: 1.25, leader: true });
+    // 야영지의 적은 체력만 더 준다(피해·경험치는 그대로): 권장 레벨에서 한 번의 싸움이 되도록
+    const tough = (e, k) => { if (e && k > 1) { e.hpMax = Math.round(e.hpMax * k); e.hp = e.hpMax; } return e; };
+    const campHp = P.type === 'camp' ? (POI_RULES.campHp || 1) : 1;
+    flat.forEach((kind, i) => tough(put(kind, i, flat.length, ring[0], ring[1], { noBurrow: stand }), campHp));
+    if (P.elite) tough(put(P.elite[0], 0, 1, 1.5, 2.5, { affixes: P.elite[1], levelMul: 1.25, leader: true }), campHp * (P.type === 'camp' ? (POI_RULES.campEliteHp || 1) : 1));
     if (P.boss) {
       const B = P.boss;
       const e = put(B.kind, 0, 1, 0, 0.5, { affixes: B.affixes, levelMul: B.mul, scale: B.scale, leader: true, noBurrow: true, reserved: true });
@@ -599,10 +603,12 @@ export const poisSystem = {
       if (have) extraCoin(60, A.name);
       else { I?.giveArmor?.(RW.armor); hud?.loot?.({ tier: 'epic', tag: '방어구', text: A.name, sub: `방어 ${A.head} / ${A.body} · Tab 장비 화면에서 입는다`, big: true }); }
     }
-    if (RW.charm && CHARMS[RW.charm]) {
-      const Cm = CHARMS[RW.charm], have = (st.gear?.owned?.charms || []).includes(RW.charm);
-      if (have) extraCoin(30, Cm.name);
-      else { if (I?.giveCharm) I.giveCharm(RW.charm); else st.gear.owned.charms.push(RW.charm); hud?.loot?.({ tier: 'rare', tag: '부적', text: Cm.name, sub: `${Cm.text} · Tab 장비 화면에서 낀다` }); }
+    // 활공으로만 닿는 상자: 희귀 이상 부적 하나가 반드시 들어 있다(data/pois.js GLIDE_CHEST_CHARMS)
+    const charmId = RW.charm || glideChestCharm(P, st.gear?.owned?.charms || []);
+    if (charmId && CHARMS[charmId]) {
+      const Cm = CHARMS[charmId], have = (st.gear?.owned?.charms || []).includes(charmId);
+      if (have) extraCoin(P.glide ? 120 : 30, Cm.name);
+      else { if (I?.giveCharm) I.giveCharm(charmId); else st.gear.owned.charms.push(charmId); hud?.loot?.({ tier: !RW.charm && Cm.tier && Cm.tier !== 'common' ? Cm.tier : 'rare', tag: P.glide && !RW.charm ? '활공 상자의 부적' : '부적', text: plain(g, Cm.name), sub: `${plain(g, Cm.text)} · Tab 장비 화면에서 낀다`, big: !!P.glide && !RW.charm }); }
     }
     for (const [id, n] of RW.items || []) {
       let ok = true;

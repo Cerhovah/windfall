@@ -322,7 +322,7 @@ export const restSitesSystem = {
   async rest(id, opts = {}) {
     const g = this.game, S = this.site(id);
     if (!S || this.resting) return false;
-    if (g.sys.bosses?.active && !opts.force) { g.ui?.subtitle?.('지금은 앉을 수 없다. 무언가 아직 이쪽을 보고 있다.', 3); return false; }
+    if (g.sys.bosses?.active && !opts.force) { g.ui?.subtitle?.(isOpen(g) ? '보스와 싸우는 중에는 쉴 수 없다.' : '지금은 앉을 수 없다. 무언가 아직 이쪽을 보고 있다.', 3); return false; }
     this.resting = true;
     try {
       this.discover(S.id);
@@ -352,7 +352,7 @@ export const restSitesSystem = {
   async fastTravel(id) {
     const g = this.game, S = this.site(id);
     if (!S || !this.isUnlocked(S) || !this.isVisited(S.id) || this.resting) return false;
-    if (g.sys.bosses?.active) return false;
+    if (g.sys.bosses?.active) { if (isOpen(g)) g.ui?.toast?.('보스와 싸우는 중에는 빠른 이동을 할 수 없다.', '', 3000); return false; }
     this.resting = true;
     try {
       await g.ui?.fade?.(true, true);
@@ -463,7 +463,7 @@ export const restSitesSystem = {
     const st = g.state;
     const items = [];
     const fight = !!g.sys.bosses?.active;
-    items.push(this._btn(M.confirmRest ? '그래도 쉰다' : '쉬기', '', () => this._doRest(), fight));
+    items.push(this._btn(M.confirmRest ? '그래도 쉰다' : '쉬기', fight && isOpen(g) ? '보스전 중에는 쉴 수 없다' : '', () => this._doRest(), fight));
     if (isOpen(g)) { this._renderMainOpen(items, fight); return; }
     if (lamp) {
       if (g.sys.stats?.ripen) items.push(this._btn('숙성', '레벨 업', () => this._handOff(() => g.sys.stats.ripen())));
@@ -520,7 +520,8 @@ export const restSitesSystem = {
       const can = !!ST.canLevelUp?.();
       const need = ST.need?.() ?? 0, xp = Math.round(st.essence || 0);
       const tag = (st.ripen || 1) >= (ST.levelMax?.() ?? 99) ? '최고 레벨' : can ? '올릴 수 있다' : `경험치 ${Math.max(0, need - xp).toLocaleString()} 부족`;
-      items.push(this._btn('레벨 업', tag, () => this._handOff(() => ST.openLevelUp())));
+      // 레벨 업 화면을 닫으면 쉼터 메뉴로 돌아온다
+      items.push(this._btn('레벨 업', tag, () => this._handOff(() => ST.openLevelUp({ onClose: () => { if (!this.menu && g.mode === 'play' && this._here(S)) this.openMenu(S.id); } }))));
     }
     const C = g.sys.contracts;
     if (C?.openSwap) items.push(this._btn('계약', '', () => this._handOff(() => C.openSwap())));
@@ -547,10 +548,11 @@ export const restSitesSystem = {
       this._handOff(() => g.sys.loot.startNextCycle());
     }, fight));
     const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length;
-    items.push(this._btn('빠른 이동', ftN ? `${ftN}곳` : '발견한 쉼터 없음', () => this._renderTravel(), !ftN || fight));
+    items.push(this._btn('빠른 이동', fight ? '보스전 중에는 이동할 수 없다' : ftN ? `${ftN}곳` : '다른 쉼터를 아직 발견하지 못했다', () => this._renderTravel(), !ftN || fight));
     items.push(this._btn('떠나기', '', () => M.close()));
     M.list.replaceChildren(...items);
-    if (!M.note.textContent) M.note.textContent = '경험치는 레벨에만 쓰고, 은화는 상점과 대장간에서 쓴다.';
+    if (fight) M.note.textContent = '보스와 싸우는 중이다. 보스를 쓰러뜨리거나 자리를 벗어나야 쉬기와 빠른 이동을 쓸 수 있다.';
+    else if (!M.note.textContent) M.note.textContent = '경험치는 레벨에만 쓰고, 은화는 상점과 대장간에서 쓴다.';
   },
 
   /** 계약 교체 (GDD 10.5 / 16.3): gods met before (signed once, or flagged by the story) into an open slot. */

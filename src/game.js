@@ -57,7 +57,7 @@ export class Game {
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.05;
     r.shadowMap.enabled = this.settings.shadows !== false;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap is deprecated since three r186 (PCF is already soft)
     this.renderer = r;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 5000);
@@ -333,7 +333,9 @@ export class Game {
         // no autosave while the death rewind runs (it would store the corpse spot with 1 HP)
         let rewinding = false;
         try { rewinding = !!this.sys.regression?.isRewinding?.(); } catch (_) { /* ignore */ }
-        if (!rewinding && this.player.state !== 'dead') { this._autosaveT = 0; this.save(); }
+        // open world: not in the middle of a boss fight either (a reload would start inside the arena); it fires right after
+        const bossFight = this.state?.mode === 'open' && !!this.sys.bosses?.active;
+        if (!rewinding && !bossFight && this.player.state !== 'dead') { this._autosaveT = 0; this.save(); }
       }
     }
 
@@ -458,22 +460,29 @@ export class Game {
 
   _interactables() {
     const p = this.player;
-    let best = null, bestD = Infinity;
+    let best = null, bestD = Infinity, low = null, lowD = Infinity;
     if (this.mode === 'play' && !this.ui.modalOpen && (p.state === 'ground' || p.speed < 14)) {
       for (const it of this.interactables) {
         if (it.enabled && !it.enabled()) continue;
         const pos = typeof it.pos === 'function' ? it.pos() : it.pos;
         const d = pos.distanceTo(p.pos) - (it.priority || 0);
-        if (d < it.radius && d < bestD) { bestD = d; best = it; }
+        if (d >= it.radius) continue;
+        // low: last-resort prompts (corpse burning) never outrank a chest, altar, board, rest site or NPC in reach
+        if (it.low) { if (d < lowD) { lowD = d; low = it; } } else if (d < bestD) { bestD = d; best = it; }
       }
     }
+    if (!best) best = low;
     if (best) {
       // E executes first: while an execute runs or a broken enemy is in reach, the interactable (e.g. corpse burn) waits
       let exec = p.state === 'execute';
       if (!exec) { try { exec = !!this.sys.enemies?.findExecutable?.(p.pos, p.yaw, TUNING.combat.executeRange); } catch (_) { exec = false; } }
       const label = exec ? '마무리 일격' : (typeof best.label === 'function' ? best.label() : best.label);
       this.ui.prompt(`<span class="key">${this._keyLabel('interact')}</span> ${label}`);
-      if (!exec && this.input.pressed('interact')) { this.audio.sfx('ui'); best.onInteract(this); }
+      // a low prompt that takes over right after another interaction (chest opened, altar started) ignores E for a moment
+      if (!exec && this.input.pressed('interact') && !(best.low && this.time - (this._lastHiT ?? -9) < 1.2)) {
+        if (!best.low) this._lastHiT = this.time;
+        this.audio.sfx('ui'); best.onInteract(this);
+      }
     } else this.ui.prompt(null);
     this.currentInteractable = best;
   }

@@ -14,7 +14,7 @@ import {
 import { sysSay, sysLine, sfx } from './stats.js';
 import { NATIVE_SKILLS } from '../data/maleum.js';
 import { isOpen, chapterEq } from './progress.js';
-import { plain } from '../data/strings.js';
+import { plain, OPEN_SHARD_XP } from '../data/strings.js';
 
 // ------------------------------------------------------------------ 자유 탐험(state.mode 'open')의 규칙
 /** 부적 칸: 레벨 6에서 3칸, 레벨 12에서 4칸(이야기 모드는 화 번호와 보상 플래그). */
@@ -893,13 +893,15 @@ export const itemsSystem = {
         g.events.emit('lantern:oil', { v: I.oil });
         break;
       case 'saltPinch':
-        if (!this._knowsSalt()) { g.ui?.subtitle?.('소금을 어떻게 뿌리는지 아직 모른다.', 2.4); return false; }
+        if (!this._knowsSalt()) { g.ui?.subtitle?.(g.state?.mode === 'open' ? `소금을 뿌리는 법은 레벨 ${NATIVE_SKILLS.saltThrow?.openLevel || 4}에 익힌다.` : '소금을 어떻게 뿌리는지 아직 모른다.', 2.4); return false; }
         this._throwSalt();
         break;
       case 'emberPot':
         this._throwPot();
         break;
       case 'echoShard':
+        // 자유 탐험에는 되찾을 기억이 없다: 경험치로 바꾼다('빛바랜 조각')
+        if (g.state?.mode === 'open') { g.sys.stats?.addEssence?.(OPEN_SHARD_XP, 'shard'); fx.emit(p.pos.x, p.pos.y + 1.2, p.pos.z, 12, COLORS.bone, { speed: 1.0, up: 1.4, life: 0.6, size: 0.1, grav: 1 }); break; }
         if (!g.sys.stats?.regainMemory?.()) return false;
         break;
       case 'tonic':
@@ -930,6 +932,8 @@ export const itemsSystem = {
     let t = false;
     try { t = !!g.sys?.trust?.has?.(id); } catch (_) { /* trust 미기동 */ }
     const n = st.skills?.native || [];
+    // 자유 탐험: 마을 신뢰가 아니라 레벨로 익힌다(상자에서 소금 한 줌이 나오는데 쓸 길이 없었다)
+    if (st.mode === 'open' && (st.ripen || 1) >= (NATIVE_SKILLS.saltThrow?.openLevel || 4)) return true;
     return t || !!fl['trust.' + id] || n.includes('saltThrow') || n.includes('salt') || !!fl['skill.saltThrow'];
   },
 

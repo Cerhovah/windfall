@@ -13,7 +13,7 @@ import { h } from '../ui/ui.js';
 import {
   MAIN_NPCS, VIRTUAL_NPCS, PERSONALITY_STYLE, NAME_POOL, FALLEN_NAMES, HARVEST_NAMES, VILLAGE_PALETTES, TORI_QUIPS,
   VILLAGE_GROUP, VILLAGES, PLACE_NAMES, TAG,
-  pickMainChatter, residentChatter, personalityFor, hashStr, hash01, npcVisible, npcHome, echoLines, echoLevel,
+  pickMainChatter, residentChatter, personalityFor, hashStr, hash01, npcVisible, npcHome, echoLines, echoLevel, openNpc,
 } from '../data/npcs.js';
 
 const CULL = 150;            // m: NPCs farther than this are not drawn / animated (GDD 25: 70 m for enemies, NPCs a bit more)
@@ -805,11 +805,15 @@ export const npcsSystem = {
   _applyStory(force) {
     const game = this.game;
     const ff = this._flagFn();
+    const open = game.state?.mode === 'open';
     for (const [id, a] of this.actors) {
       const def = MAIN_NPCS[id];
       if (!def) continue;
-      a.storyHidden = !npcVisible(def, ff);
-      const hm = npcHome(def, ff);
+      // 자유 탐험: data/npcs.js OPEN_NPCS에 있는 인물만 선다(평범한 이름·자리·말). 이야기 규칙은 보지 않는다.
+      const O = open ? openNpc(id) : null;
+      a.name = O?.name || def.name;
+      a.storyHidden = open ? !O : !npcVisible(def, ff);
+      const hm = (O && O.home) || npcHome(def, ff);
       if (!hm) continue;
       const key = `${hm.x},${hm.z}`;
       if (key === a.homeKey && !force) continue;
@@ -984,6 +988,14 @@ export const npcsSystem = {
   /** Lines a main NPC says now, with echo (잔향) taking over when its level rose since it was last heard. */
   _mainLines(id) {
     const g = this.game, st = g.state;
+    const O = st.mode === 'open' ? openNpc(id) : null;
+    if (O) {
+      // 자유 탐험: 길·장소·보스를 알려 주는 한두 줄(같은 말을 잇달아 하지 않는다)
+      let i = Math.floor(Math.random() * O.lines.length);
+      if (O.lines.length > 1 && i === this.lastLine[id]) i = (i + 1) % O.lines.length;
+      this.lastLine[id] = i;
+      return O.lines[i].slice();
+    }
     const raw = st.ledger?.echo?.[id] | 0;
     const lv = echoLevel(id, raw);
     const heard = st.npc.echoHeard[id] | 0;
@@ -1174,6 +1186,7 @@ export const npcsSystem = {
   },
 
   _canQuip(game) {
+    if (game.state?.mode === 'open') return false; // 자유 탐험: 눈알새의 안내 문구(마름의 말투)는 나오지 않는다
     if (game.mode !== 'play' || this._busyTalk() || game.ui?.modalOpen) return false;
     if (game.flag?.('tori.quiet') || game.flag?.('husk.job')) return false;
     if (this.tori.hidden || this.tori.mode !== 'follow' || !this.tori.root.visible) return false;

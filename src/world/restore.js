@@ -283,6 +283,7 @@ export const charLight = { uCharFill: { value: 0.3 }, uCharRim: { value: new THR
  * Add the character fill + rim to a Lambert material. Composes with an earlier onBeforeCompile (enemy fx, restore).
  * opts.rim (default 1) scales the rim, opts.fill (default 1) the fill, opts.key = extra cache key.
  * opts.eliteExpr: GLSL float expression (0..1) that switches the rim to the elite accent colour (enemies).
+ * opts.occlude: also fade the parts that hide the player from the camera (patchOccluder; large bosses).
  */
 export function patchCharacter(material, opts = {}) {
   const rim = opts.rim ?? 1, fill = opts.fill ?? 1, elite = opts.eliteExpr || '';
@@ -305,6 +306,63 @@ export function patchCharacter(material, opts = {}) {
 }`);
   };
   material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + `|char${rim}:${fill}:${elite ? 'E' : ''}:${opts.key || ''}`;
+  material.needsUpdate = true;
+  return opts.occlude ? patchOccluder(material) : material;
+}
+
+// ------------------------------------------------------------------ landmark readability (buildings, ruins, shrines)
+// Static stonework is dark by palette; at night the moon side is the only lit face and the rest is a black cut-out.
+// Same idea as the character fill, with no rim: a fraction of the albedo is emitted (uLandFill, sky: day 0.06, night 0.34)
+// plus a faint moon-blue lift (uLandLift, night only). Fragment-shader only: no extra draw calls.
+export const landLight = { uLandFill: { value: 0.06 }, uLandLift: { value: new THREE.Color(0, 0, 0) } };
+
+/** Add the landmark fill to a Lambert material. opts.fill / opts.lift (default 1) scale the two terms. */
+export function patchLandmark(material, opts = {}) {
+  const fill = opts.fill ?? 1, lift = opts.lift ?? 1;
+  const prev = material.onBeforeCompile;
+  const prevKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev(shader, renderer);
+    shader.uniforms.uLandFill = landLight.uLandFill;
+    shader.uniforms.uLandLift = landLight.uLandLift;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uLandFill;\nuniform vec3 uLandLift;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+{
+  float lmL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+  totalEmissiveRadiance += diffuseColor.rgb * (uLandFill * ${fill.toFixed(2)}) + uLandLift * (${lift.toFixed(2)} * (0.4 + 2.4 * lmL));
+}`);
+  };
+  material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + `|land${fill}:${lift}`;
+  material.needsUpdate = true;
+  return material;
+}
+
+// ------------------------------------------------------------------ occluder fade (large bosses)
+// A boss body between the camera and the player hides the player (늘봄 fills the screen at melee range).
+// Patched materials screen-door away the fragments that lie in front of the player's depth inside a cone around the
+// camera->player line. The camera rig writes the player's view-space position every frame (uOccPos.z = distance in
+// front of the camera; 0 = off). Depth/shadow passes are untouched.
+export const occlude = { uOccPos: { value: new THREE.Vector3(0, 0, 0) } };
+
+export function patchOccluder(material) {
+  const prev = material.onBeforeCompile;
+  const prevKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev(shader, renderer);
+    shader.uniforms.uOccPos = occlude.uOccPos;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uOccPos;')
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+if (uOccPos.z > 0.0 && vViewPosition.z > 0.05) {
+  float ocFront = smoothstep(uOccPos.z - 0.35, uOccPos.z - 1.1, vViewPosition.z);
+  vec2 ocLat = vViewPosition.xy * (uOccPos.z / vViewPosition.z) - uOccPos.xy;
+  float ocK = ocFront * (1.0 - smoothstep(2.4, 4.2, length(ocLat * vec2(1.0, 0.8)))) * 0.86;
+  float ocB = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); // interleaved gradient noise
+  if (ocK > ocB) discard;
+}`);
+  };
+  material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + '|occ';
   material.needsUpdate = true;
   return material;
 }

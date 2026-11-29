@@ -31,6 +31,8 @@ export const POI_RULES = {
   beamShowR: 460,       // 빛기둥이 보이는 거리
   tierMul: 0.12,        // 진행 단계(1~6)마다 경험치·은화 +12%
   repeatMul: 0.25,      // 다시 소탕했을 때의 경험치·은화 비율
+  campHp: 1.5,          // 야영지에 모인 적의 체력 배율(피해·경험치는 그대로). 6체짜리 정예 야영지가 13초에 쓸려 나갔다
+  campEliteHp: 1.5,     // 야영지 정예는 여기에 더 곱한다
   xpMul: 0.4,           // 표의 경험치에 곱한다(은화는 그대로). 장소 60% + 보스 4 + 처치 300회가 레벨 21쯤에 오게 맞춘 값(tools/openworld.test.mjs)
 };
 
@@ -122,3 +124,17 @@ export const WAYSTONES = [[-332.4, 377], [-366.3, 399.7], [-395.6, 434.5], [-430
 // </poi-table>
 
 export const POI_BY_ID = Object.fromEntries(POIS.map((P) => [P.id, P]));
+
+/**
+ * 활공으로만 닿는 상자(glide: true)의 확정 보상: 희귀 이상 부적 하나. 표(<poi-table>)는 건드리지 않고 여기서 덧붙인다.
+ * 자유 탐험에서 달리 얻을 길이 없는 부적을 앞에 두었다. 이미 가진 부적이면 GLIDE_CHARM_FALLBACK에서 아직 없는 것을 준다.
+ */
+export const GLIDE_CHEST_CHARMS = { chest06: 'white_seal', chest07: 'receipt', chest08: 'back_step', chest13: 'pilgrim_bell' };
+export const GLIDE_CHARM_FALLBACK = ['ripener', 'deer_antler', 'hunter_badge', 'white_seal', 'receipt', 'back_step', 'pilgrim_bell'];
+/** owned: 가진 부적 id 배열. 줄 부적 id(모두 가졌으면 표의 것 — 받는 쪽이 은화로 바꿔 준다). */
+export function glideChestCharm(P, owned = []) {
+  if (!P?.glide || P.type !== 'chest') return null;
+  const first = GLIDE_CHEST_CHARMS[P.id] || GLIDE_CHARM_FALLBACK[0];
+  if (!owned.includes(first)) return first;
+  return GLIDE_CHARM_FALLBACK.find((id) => !owned.includes(id)) || first;
+}

@@ -50,8 +50,8 @@ export class UI {
   }
 
   showBanner(title, sub = '', seconds = 3.5) {
-    this.banner.querySelector('.b-title').textContent = title;
-    this.banner.querySelector('.b-sub').textContent = sub;
+    this.banner.querySelector('.b-title').textContent = plain(this.game, title);
+    this.banner.querySelector('.b-sub').textContent = plain(this.game, sub); // 자유 탐험: 이야기 속 부제(이미 거둬진 마을 등)를 평범한 말로
     this.banner.classList.add('show');
     clearTimeout(this._bannerTimer);
     this._bannerTimer = setTimeout(() => this.banner.classList.remove('show'), seconds * 1000);

@@ -200,7 +200,10 @@ export class WorldMap {
     return MAP_BOSSES.map((B) => {
       let down = false;
       try { down = !!pr?.bossDown?.(B.id); } catch (_) { down = false; }
-      return { ...B, down, found: down || this.seenAt(B.x, B.z) };
+      // 자유 탐험: 평범한 이름과 권장 레벨, 옮긴 자리(data/bosses.js open)
+      const O = this.game.state?.mode === 'open' ? BOSSES[B.id]?.open : null;
+      const x = O?.arena && !B.deep ? O.arena.x : B.x, z = O?.arena && !B.deep ? O.arena.z : B.z;
+      return { ...B, x, z, name: O?.name || B.name, full: O ? `${O.name} · 권장 레벨 ${O.level}` : B.full, down, found: down || this.seenAt(x, z) };
     });
   }
   beacons() {

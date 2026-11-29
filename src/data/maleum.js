@@ -206,7 +206,7 @@ export const MALEUM_SKILLS = {
 };
 export const NATIVE_SKILLS = {
   pulse: { name: '맥 짚기', desc: '진짜 체력을 붉은 실선으로 표시한다.', need: '염막 신뢰 2', flag: 'yeommak.pulse' },
-  saltThrow: { name: '소금 뿌리기', desc: '씨앗벌레 즉시 소멸, 쭉정이 2초 경직.', need: '염막 신뢰 3', flag: 'yeommak.saltScatter' },
+  saltThrow: { name: '소금 뿌리기', desc: '씨앗벌레 즉시 소멸, 쭉정이 2초 경직.', need: '염막 신뢰 3', flag: 'yeommak.saltScatter', openLevel: 4 }, // openLevel: 자유 탐험에서는 이 레벨에 익힌다(나머지 기술은 자유 탐험에 없다)
   diveBreath: { name: '잠수 숨', desc: '물속에서 30초 버틴다.', need: '염막 신뢰 4', flag: 'yeommak.diveBreath' },
   emberWhistle: { name: '잿불 휘파람', desc: '잿불이 지정한 대상을 추적해 문다.', need: '잿불 동료', companion: 'jaebul' },
   ironHand: { name: '쇠 다루기', desc: '무기 내구 소모 −30%.', need: '쇠울음 신뢰 3', flag: 'soeul.ironHand' },

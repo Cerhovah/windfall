@@ -316,7 +316,7 @@ export const combatSystem = {
     for (let n = 0; n < list.length; n++) {
       const e = list[n];
       if (!e || e.alive === false || a.hitIds.has(e.id) || e.invuln) continue;
-      const er = e.radius ?? 0.5, eh = e.height ?? 1.8;
+      const er = e.hitRadius ?? e.radius ?? 0.5, eh = e.hitHeight ?? e.height ?? 1.8; // hitRadius/hitHeight: small enemies get a hit volume larger than the body
       const hx = e.pos.x - b.x, hz = e.pos.z - b.z;
       if (hx * hx + hz * hz > (reach + er + 0.5) ** 2) continue;
       const y0 = e.pos.y + Math.min(er, eh / 2), y1 = e.pos.y + Math.max(eh - er, eh / 2);
@@ -654,6 +654,8 @@ export const combatSystem = {
   hitPlayer(attacker, atk = {}) {
     const g = this.game, p = g.player;
     if (!p || p.state === 'dead') return { result: 'ignored', dmg: 0 };
+    // 자유 탐험: 대화나 창(책·쉼터 메뉴·상점)이 열려 있는 동안에는 맞지 않는다
+    if (g.state?.mode === 'open' && (g.ui?.modalOpen || p.lockReason === 'dialog')) return { result: 'ignored', dmg: 0 };
     const ctx = this._modify({ src: attacker, dst: p, kind: atk.kind, mul: 1, poiseMul: 1, incoming: true, atk });
     // stats.derived.enemyDmgMul (trait '관측 대상', cycle scaling) arrives through combat:modify — it is not applied again here
     const raw = (+atk.dmg || 0) * (ctx.mul ?? 1);
