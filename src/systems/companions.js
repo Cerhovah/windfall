@@ -17,7 +17,7 @@
 //         companion:attack{id, target}, companion:aid{id, ok, target}, companion:scent{kind, pos}, companion:hurt{id, dmg, hp}
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { patchRestore } from '../world/restore.js';
+import { patchRestore, patchCharacter } from '../world/restore.js';
 import { physics } from '../world/physicsWorld.js';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -314,7 +314,7 @@ export const companionsSystem = {
 
   init(game) {
     this.game = game;
-    this.mat = patchRestore(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    this.mat = patchCharacter(patchRestore(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })), { key: 'comp' }); // 인물 보조광·테두리
     this.mat.name = 'companions.body';
     this.glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
     this.haloMat = new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 });

@@ -81,13 +81,16 @@ export class Game {
     this.avatar = new Avatar(this.scene);
     this.rig = new CameraRig(this.camera);
     this.ui = new UI(this);
-    progress(0.7, '마름이 장부를 펼치는 중…');
+    // 불러오는 글: 가장 최근 기록이 이야기 모드일 때만 마름의 말투를 쓴다(자유 탐험이 기본).
+    let storySave = false;
+    try { let best = null; for (let s = 1; s <= 3; s++) { const st = readSlot(s); if (st && (!best || (st.saved || 0) > (best.saved || 0))) best = st; } storySave = !!best && (best.mode || 'story') === 'story'; } catch (_) { storySave = false; }
+    progress(0.7, storySave ? '마름이 장부를 펼치는 중…' : '섬을 깨우는 중…');
     await nextFrame();
     // systems init
     for (const s of this.systems) {
       if (s.init) { try { await s.init(this); } catch (e) { console.error('[system init]', s.name, e); } }
     }
-    progress(1, '접수 준비 완료.');
+    progress(1, storySave ? '접수 준비 완료.' : '준비 완료.');
     this._bindGlobalKeys();
     this.mode = 'title';
     this.events.emit('game:ready', {});

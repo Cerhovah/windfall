@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { TUNING } from './tuning.js';
 import { Wingboard } from './wingboard.js';
 import { physics } from '../world/physicsWorld.js';
-import { normal } from '../world/heightfield.js';
+import { normal, roadDist } from '../world/heightfield.js';
 import { WEAPONS } from '../data/weapons.js';
 import { clamp, lerp } from '../core/noise.js';
 import { lineOfSight } from '../systems/steer.js';
@@ -398,6 +398,8 @@ export class Walker {
         const locked = !!this.lockTarget;
         const sprint = inp.sprint && mag > 0.5 && !locked && this.state !== 'guard' && this.exhaustT <= 0 && this.stamina > 0;
         targetSpeed = (sprint ? W.run : locked ? W.lockMove : W.jog) * mag;
+        // 길 위에서는 조금 빠르다(조준 고정·막기 중에는 붙지 않는다)
+        if (!locked && this.state !== 'guard' && mag > 0.1) targetSpeed *= this._roadMul(dt);
         if (this.state === 'guard') targetSpeed = Math.min(targetSpeed, W.walk);
         if (this.exhaustT > 0) targetSpeed *= C.exhaustMove;
         if (sprint) { this.stamina -= W.runStamina * dt; this.staminaDelay = 0.3; if (this.stamina <= 0) { this.stamina = 0; this.exhaustT = C.exhaustTime; } this.noise = Math.max(this.noise, 12); }
@@ -441,15 +443,51 @@ export class Walker {
     this._integrateGround(dt, g);
   }
 
+  /** 길 위 속도 배율(1 또는 1 + roadBonus). 0.25초마다 한 번만 잰다. 실내·물 위에서는 1. */
+  _roadMul(dt) {
+    const W = TUNING.walk;
+    this._roadT = (this._roadT || 0) - dt;
+    if (this._roadT <= 0) {
+      this._roadT = 0.25;
+      let on = false;
+      if (W.roadBonus > 0 && !physics.interior && !this.onWater) { try { on = roadDist(this.pos.x, this.pos.z) <= W.roadWidth; } catch (_) { on = false; } }
+      this.onRoad = on;
+    }
+    return this.onRoad ? 1 + W.roadBonus : 1;
+  }
+
+  /**
+   * 오르막 속도 배율(기울기 → 0..1). maxSlopeDeg 이하 1, climbSlopeDeg에서 climbMul(느리지만 꾸준히),
+   * blockSlopeDeg에서 blockMul, 그보다 가파르면 0(막힘). ny = 땅 법선의 y(= cos 기울기).
+   */
+  static slopeMul(ny) {
+    const W = TUNING.walk;
+    const deg = Math.acos(clamp(ny, -1, 1)) / D2R;
+    if (deg <= W.maxSlopeDeg) return 1;
+    const cDeg = W.climbSlopeDeg ?? W.maxSlopeDeg, bDeg = W.blockSlopeDeg ?? cDeg;
+    const cMul = W.climbMul ?? 0.2, bMul = W.blockMul ?? 0.2;
+    if (deg <= cDeg) return 1 + (cMul - 1) * ((deg - W.maxSlopeDeg) / Math.max(1e-6, cDeg - W.maxSlopeDeg));
+    if (deg <= bDeg) return cMul + (bMul - cMul) * ((deg - cDeg) / Math.max(1e-6, bDeg - cDeg));
+    return 0;
+  }
+
   _integrateGround(dt, g, noSlopeBlock = false) {
     const W = TUNING.walk;
-    // block walking up slopes steeper than maxSlope
-    const nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
-    const g2 = physics.groundAt(nx, nz, this.pos.y + W.stepUp + 0.05, W.stepUp);
-    const rise = g2.y - this.pos.y;
+    let nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
+    let g2 = physics.groundAt(nx, nz, this.pos.y + W.stepUp + 0.05, W.stepUp);
+    let rise = g2.y - this.pos.y;
+    this.slopeMul = 1;
     if (!noSlopeBlock && !g2.platform && rise > 0.02) {
+      // 오르막: 완만하면 그대로, 가파르면 걸음 폭을 줄이고(느리지만 꾸준히), 너무 가파르면 막는다.
       const n = normal(nx, nz, 1.5);
-      if (n.y < Math.cos(W.maxSlopeDeg * D2R)) { this.vel.x *= 0.2; this.vel.z *= 0.2; return; }
+      const k = Walker.slopeMul(n.y);
+      if (k <= 0) { this.slopeMul = 0; this.vel.x *= 0.2; this.vel.z *= 0.2; return; }
+      if (k < 1) {
+        this.slopeMul = k;
+        nx = this.pos.x + this.vel.x * dt * k; nz = this.pos.z + this.vel.z * dt * k;
+        g2 = physics.groundAt(nx, nz, this.pos.y + W.stepUp + 0.05, W.stepUp);
+        rise = g2.y - this.pos.y;
+      }
     }
     if (rise > W.stepUp + 0.05) { this.vel.x = 0; this.vel.z = 0; return; }
     this.pos.x = nx; this.pos.z = nz;

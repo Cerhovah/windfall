@@ -13,7 +13,7 @@ import {
   assignRoles, habitStyle, trickFamily, pickTrick, attackVariant, moraleRoll, staggerContact, tableRole, cycleMul,
 } from '../data/enemies.js';
 import { difficultyOf } from './director.js';
-import { chapterEq } from './progress.js';
+import { chapterEq, isOpen } from './progress.js';
 import * as ST from './steer.js';
 import { height as terrainHeight, normal as terrainNormal, regionAt } from '../world/heightfield.js';
 import { patchCharacter } from '../world/restore.js';
@@ -796,7 +796,7 @@ export const enemiesSystem = {
     }
     if (afx && !afx.length) afx = null;
     // 다음 회차: 체력·피해·붕괴 ×1.4^회차. 스폰 때 한 번 정해지므로 출혈·계약·아이템·동료 피해에도 똑같이 버틴다.
-    const st = scaleStats(def, region, clock, (opts.levelMul || opts.hpMul || 1) * ((opts.elite || afx) && !def.elite ? ELITE.hpMul : 1), opts.tutorial ? 1 : cycleMul(g.state?.loot?.cycle));
+    const st = scaleStats(def, region, clock, (opts.levelMul || opts.hpMul || 1) * ((opts.elite || afx) && !def.elite ? ELITE.hpMul : 1), opts.tutorial ? 1 : cycleMul(g.state?.loot?.cycle), isOpen(g));
     e.id = 'e' + (NEXT_ID++); // 풀 재사용 시에도 새 id(전투 hitIds·기시감이 이전 개체와 섞이지 않게)
     e.inUse = true; e.def = def; e.kind = kind; e.rig = rig; e.M = rig.M;
     e.name = def.name; e.displayName = def.name;

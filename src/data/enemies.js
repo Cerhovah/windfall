@@ -14,6 +14,12 @@ export const REGION_MUL = [1.0, 1.25, 1.6, 1.9, 2.2, 2.6];
  * 체력·피해 배율(REGION_MUL)만 곱하면 초반 처치 수입이 목표의 2~3.6배가 되어 숙성이 지나치게 빨랐다.
  */
 export const ESSENCE_REGION_MUL = [0.25, 0.3, 0.55, 1.0, 1.0, 1.6];
+/**
+ * 자유 탐험(state.mode 'open')의 지역별 처치 경험치 보정. 이야기 값은 초반이 아주 적어서(들판 한 마리 3~9) 탐험 장소 없이는 레벨이 오르지 않았다.
+ * 들판을 올리고 뒤쪽 지역을 낮춰 한 마리 평균이 지역마다 36 → 58로 완만히 오르게 했다(기본 진액 평균 29.6 × REGION_MUL × 이 값).
+ * 들판 적 18~20마리(쭉정이 위주)로 레벨 4, 처치 300회(지역마다 고르게)로 약 12,700. 예산 표는 tools/openworld.test.mjs.
+ */
+export const OPEN_ESSENCE_REGION_MUL = [1.2, 1.0, 0.8, 0.72, 0.7, 0.75];
 
 /** 감지 상수 (§12.1) */
 export const SENSE = {
@@ -344,15 +350,15 @@ export function clockHpMul(clock) { return 1 + Math.min(0.2, 0.02 * Math.max(0, 
 export const CYCLE_MUL = 1.4;
 export function cycleMul(cycle) { const c = Math.max(0, Math.min(20, cycle | 0)); return c > 0 ? Math.pow(CYCLE_MUL, c) : 1; }
 
-/** 지역·시계 스케일 수치. extraMul: 레벨 배율(정예 등, 진액에도 곱한다). cycMul: 회차 배율(체력·피해·붕괴에만 곱한다). */
-export function scaleStats(def, region = 0, clock = 0, extraMul = 1, cycMul = 1) {
+/** 지역·시계 스케일 수치. extraMul: 레벨 배율(정예 등, 진액에도 곱한다). cycMul: 회차 배율(체력·피해·붕괴에만 곱한다). open: 자유 탐험의 경험치 보정을 쓴다. */
+export function scaleStats(def, region = 0, clock = 0, extraMul = 1, cycMul = 1, open = false) {
   const ri = Math.max(0, Math.min(REGION_MUL.length - 1, region | 0));
   const rm = REGION_MUL[ri] * extraMul;
   return {
     hpMax: Math.round(def.hp * rm * clockHpMul(clock) * cycMul),
     dmgMul: rm * cycMul,
     poiseMax: Math.round(def.poiseMax * (1 + (rm - 1) * 0.5) * cycMul),
-    essence: Math.max(1, Math.round(def.essence * rm * ESSENCE_REGION_MUL[ri])),
+    essence: Math.max(1, Math.round(def.essence * rm * (open ? OPEN_ESSENCE_REGION_MUL : ESSENCE_REGION_MUL)[ri])),
     regionMul: rm,
     cycleMul: cycMul,
   };

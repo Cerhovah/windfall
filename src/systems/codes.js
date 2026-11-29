@@ -39,10 +39,20 @@ export function summarize(kind, data) {
   const rows = [];
   if (kind === 'S') {
     const o = d.origin || {};
-    rows.push(['낙과', d.name || o.name || '이름 없음']);
-    rows.push(['진행', `제${d.chapter || 1}화 ${chapterTitle(d.chapter || 1)}`]);
-    rows.push(['숙성', String(d.ripen || 1)]);
-    rows.push(['되감김', `${d.ledger?.deaths || 0}회`]);
+    if (d.mode === 'open') {
+      // 자유 탐험 기록: 화 대신 레벨과 보스 수
+      const bosses = ['scale', 'neulbom', 'minkyu', 'root'].filter((b) => (d.progress?.bosses?.[b] | 0) > 0 || d.flags?.['boss.' + b + '.dead']).length;
+      rows.push(['이름', d.name || '여행자']);
+      rows.push(['진행', '자유 탐험']);
+      rows.push(['레벨', String(d.ripen || 1)]);
+      rows.push(['보스', `${bosses}/4`]);
+      rows.push(['쓰러진 횟수', `${d.ledger?.deaths || 0}회`]);
+    } else {
+      rows.push(['낙과', d.name || o.name || '이름 없음']);
+      rows.push(['진행', `제${d.chapter || 1}화 ${chapterTitle(d.chapter || 1)}`]);
+      rows.push(['숙성', String(d.ripen || 1)]);
+      rows.push(['되감김', `${d.ledger?.deaths || 0}회`]);
+    }
     rows.push(['함께한 시간', fmtPlayTime(d.playTime || 0)]);
     if (d.demo) rows.push(['데모', '데모에서 발급']);
     if (d.saved) rows.push(['저장한 때', new Date(d.saved).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })]);
@@ -133,7 +143,7 @@ export const codesSystem = {
       if (!kind) { status.textContent = '코드 형식이 맞지 않는다.'; return; }
       if (kind !== 'S' && kind !== 'G') { status.textContent = '이 섬에서는 열 수 없는 코드다.'; return; }
       try { decoded = await decodeCode(code); } catch (e) { status.textContent = e.message || '코드가 손상되었다.'; return; }
-      status.textContent = CODE_KINDS[kind].desc;
+      status.textContent = kind === 'S' && decoded.data?.mode === 'open' ? '자유 탐험 기록 전체.' : CODE_KINDS[kind].desc;
       show(summarize(kind, decoded.data));
       if (kind === 'S') {
         for (const s of slotSummaries()) {
@@ -165,9 +175,9 @@ export const codesSystem = {
     input.addEventListener('input', check);
     input.addEventListener('keydown', (e) => e.stopPropagation());
     const el = h('div.panel.tw.wf-codes', {},
-      h('div.tw-head', {}, h('div.tw-title', {}, h('h2', {}, '코드'), h('div.tw-sub', {}, '세이브 코드나 유령 순위 코드를 붙여 넣는다.')), h('button.tw-x', { onclick: () => ref.close() }, '×')),
+      h('div.tw-head', {}, h('div.tw-title', {}, h('h2', {}, '코드'), h('div.tw-sub', {}, game.mode !== 'title' && game.state?.mode === 'open' ? '세이브 코드를 붙여 넣는다.' : '세이브 코드나 유령 순위 코드를 붙여 넣는다.')), h('button.tw-x', { onclick: () => ref.close() }, '×')),
       h('div.tw-body', {}, input, status, preview, actions,
-        game.mode !== 'title' ? h('div.tw-row', { style: { marginTop: '1em' } },
+        game.mode !== 'title' && game.state?.mode !== 'open' ? h('div.tw-row', { style: { marginTop: '1em' } },
           h('button.btn.ghost.sm', { onclick: async () => { const c = await this.makeGhostCode(); this.showCode(c, '유령 순위 코드'); } }, '내 유령 순위 코드 발급')) : null));
     ref.close = game.ui.openModal(el);
     setTimeout(() => input.focus(), 40);

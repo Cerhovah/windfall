@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { h } from './ui.js';
 import { burnedName } from '../data/maleum.js';
+import { plain } from '../data/strings.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const RING_R = 21, RING_C = 2 * Math.PI * RING_R;
@@ -260,7 +261,7 @@ export const hudSystem = {
     if (!e || !this.lootEl) return;
     const tier = ['common', 'rare', 'epic', 'legend'].includes(e.tier) ? e.tier : 'common';
     const el = h('div.ll.t-' + tier + (e.big ? '.big' : '') + (e.quiet ? '.quiet' : ''), {},
-      h('span.tg', {}, e.tag || ''), h('span.tx', {}, e.text || ''), e.sub ? h('span.sb', {}, e.sub) : null);
+      h('span.tg', {}, plain(this.game, e.tag || '')), h('span.tx', {}, plain(this.game, e.text || '')), e.sub ? h('span.sb', {}, plain(this.game, e.sub)) : null);
     this.lootEl.appendChild(el);
     this._loot.push({ el, t: e.quiet ? 2.6 : tier === 'legend' ? 8 : tier === 'epic' ? 6.5 : e.sub ? 5 : 3.6 });
     while (this._loot.length > 6) this._loot.shift().el.remove();

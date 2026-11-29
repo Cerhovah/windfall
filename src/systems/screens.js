@@ -11,6 +11,9 @@ import { REGIONS } from '../data/regions.js';
 import { WEAPONS } from '../data/weapons.js';
 import * as ITEMDATA from '../data/items.js';
 import { GODS, MALEUM_SKILLS, NATIVE_SKILLS, ORIGINS, chapterTitle } from '../data/maleum.js';
+import { isOpen } from './progress.js';
+import { plain } from '../data/strings.js';
+import { OPEN_SLOT2_LEVEL, OPEN_SWAP_COIN } from './contracts.js';
 
 // ------------------------------------------------------------------ shared helpers (exports kept for other modules)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -85,6 +88,8 @@ const MEM_KIND = { person: '사람', people: '사람', place: '장소', sense: '
 /** 강화 비용(§11.1). lv = 도달할 단계(1..5). trust = 쇠울음 신뢰 요구치. 원본은 data/items.js UPGRADE_COSTS 하나다. */
 export const UPGRADE_TABLE = [null, ...ITEMDATA.UPGRADE_COSTS.map((c) => ({ ...c.mats, ...(c.salt ? { salt: c.salt } : {}), essence: c.essence, trust: c.trust || 0 }))];
 export const MAT_NAMES = { scrap: '고철', iceShard: '재얼음', salt: '소금', coreStone: '과심석', essence: '진액', herb: '약초' };
+/** 자유 탐험의 이름: 소금 → 은화, 진액 → 경험치. */
+export const MAT_NAMES_OPEN = { ...MAT_NAMES, salt: '은화', essence: '경험치' };
 export function upgradeCost(lv) { return UPGRADE_TABLE[lv] || null; }
 /** 무기 AP 대체 계산: base × (1 + 0.1×강화) × (정산 1.25). */
 export function weaponAPFallback(id, lv = 0, settled = false) {
@@ -148,6 +153,9 @@ export const SETTINGS_DEFAULTS = {
 };
 const QUALITY = { low: { shadows: false, resScale: 0.75 }, normal: { shadows: true, resScale: 1 }, high: { shadows: true, resScale: 1.25 } };
 const BOOK_TABS = [['status', '상태'], ['gear', '장비'], ['skills', '기술'], ['contracts', '계약'], ['echo', '잔향첩'], ['rank', '작황표'], ['achieve', '수확 실적'], ['map', '지도']];
+/** 자유 탐험에서 가리는 탭(이야기 전용): 잔향첩, 작황표, 수확 실적. */
+const STORY_TABS = ['echo', 'rank', 'achieve'];
+function bookTabs(game) { return isOpen(game) ? BOOK_TABS.filter(([k]) => !STORY_TABS.includes(k)) : BOOK_TABS; }
 export const DEMO_LINKS = { wishlist: '' };
 
 function head(title, sub, ref) {
@@ -186,9 +194,10 @@ export const screensSystem = {
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
       if (this._book && this._isTop(this._book.el) && (e.code === 'KeyQ' || e.code === 'KeyE')) {
-        const i = BOOK_TABS.findIndex(([k]) => k === this._book.tab);
-        const n = (i + (e.code === 'KeyE' ? 1 : BOOK_TABS.length - 1)) % BOOK_TABS.length;
-        this._setBookTab(BOOK_TABS[n][0]);
+        const T = bookTabs(game);
+        const i = Math.max(0, T.findIndex(([k]) => k === this._book.tab));
+        const n = (i + (e.code === 'KeyE' ? 1 : T.length - 1)) % T.length;
+        this._setBookTab(T[n][0]);
         return;
       }
       if (e.key === '?' || (e.code === 'F1' && !game.dev)) {
@@ -214,25 +223,26 @@ export const screensSystem = {
     const free = () => game.mode === 'play' && !game.interior && game.cutsceneDepth === 0 && !game.ui.modalOpen;
     const fl = (k) => game.state?.flags?.[k];
     // 염막: 4화(소금값) 진입 뒤, 쇠울음: 5화(쇠울음) 진입 뒤. 쇠말이 수확되면 대장간은 닫힌다.
-    const yeommakOpen = () => !!fl('q.M07') || (game.state?.chapter || 1) >= 4;
-    const soeulOpen = () => !!fl('q.M10') || (game.state?.chapter || 1) >= 5;
+    // 자유 탐험: 처음부터 열려 있다.
+    const yeommakOpen = () => isOpen(game) || !!fl('q.M07') || (game.state?.chapter || 1) >= 4;
+    const soeulOpen = () => isOpen(game) || !!fl('q.M10') || (game.state?.chapter || 1) >= 5;
     const smithOpen = () => soeulOpen() && !fl('taken.soemal');
     this._shopIts = [
       game.addInteractable({
         pos: pick(() => V()?.villages?.yeommak?.shop),
-        radius: 2.8, priority: 0.4, label: '상점 · 염막 (소금)',
+        radius: 2.8, priority: 0.4, label: () => (isOpen(game) ? '상점 · 염막 (은화)' : '상점 · 염막 (소금)'),
         enabled: () => free() && yeommakOpen(),
         onInteract: () => this.openShop('native', { village: 'yeommak' }),
       }),
       game.addInteractable({
         pos: pick(() => V()?.villages?.soeul?.shop),
-        radius: 2.6, priority: 0.4, label: '상점 · 쇠울음 (소금)',
+        radius: 2.6, priority: 0.4, label: () => (isOpen(game) ? '상점 · 쇠울음 (은화)' : '상점 · 쇠울음 (소금)'),
         enabled: () => free() && soeulOpen(),
         onInteract: () => this.openShop('native', { village: 'soeul' }),
       }),
       game.addInteractable({
         pos: pick(() => { const s = V()?.special?.smithy || V()?.villages?.soeul?.smithy; return s?.anvil || s?.forge || s?.pos; }),
-        radius: 2.6, priority: 0.5, label: '대장간 · 쇠말에게 맡기기',
+        radius: 2.6, priority: 0.5, label: () => (isOpen(game) ? '대장간 · 무기 강화' : '대장간 · 쇠말에게 맡기기'),
         enabled: () => free() && smithOpen(),
         onInteract: () => this.openSmith(),
       }),
@@ -377,10 +387,13 @@ export const screensSystem = {
     const ref = {};
     const go = (fn) => () => { sfx(game, 'ui'); fn(); };
     const ch = st.chapter || 1;
+    const open = isOpen(game);
+    let bossN = 0;
+    try { bossN = game.sys.progress?.bossesDown?.() | 0; } catch (_) { bossN = 0; }
     const el = h('div.panel.tw.tw-pause', {},
       h('div.tw-pause-top', {},
-        h('div.tw-pause-ch', {}, `제${ch}화 ${chapterTitle(ch)}`),
-        h('div.tw-pause-meta', {}, [region, `${st.day || 1}일째`, fmtPlayTime(st.playTime), `작황 시계(죽을수록 오른다) ${st.ledger?.clock ?? 0}/10`].filter(Boolean).join(' · '))),
+        h('div.tw-pause-ch', {}, open ? `자유 탐험 · 레벨 ${st.ripen || 1} · 보스 ${bossN}/4` : `제${ch}화 ${chapterTitle(ch)}`),
+        h('div.tw-pause-meta', {}, [region, `${st.day || 1}일째`, fmtPlayTime(st.playTime), open ? '' : `작황 시계(죽을수록 오른다) ${st.ledger?.clock ?? 0}/10`].filter(Boolean).join(' · '))),
       h('div.tw-pause-menu', {},
         h('button.btn', { onclick: go(() => ref.close()) }, '계속'),
         h('button.btn', { onclick: go(() => { ref.close(); this.openBook('status'); }) }, '탭 책'),
@@ -395,7 +408,7 @@ export const screensSystem = {
           try { game.save(); } catch (_) { /* ignore */ }
           this.returnToTitle();
         }) }, '타이틀로')),
-      h('div.tw-fine', {}, '저장됨. 되감김 장부는 불러오기로 되돌릴 수 없다.'));
+      h('div.tw-fine', {}, open ? '저장됨.' : '저장됨. 되감김 장부는 불러오기로 되돌릴 수 없다.'));
     ref.close = this._open(el, { onClose: () => { this._pauseOpen = false; } });
   },
   async _saveCode() {
@@ -484,9 +497,24 @@ export const screensSystem = {
         h('div.nm', {}, d.seen ? d.name : '[ ? ]', d.rare ? h('span.tw-chip', {}, '드문 모습') : null),
         h('div.tw-sub', {}, d.seen ? (d.region || '') : (d.region ? `${d.region}에서 볼 수 있다` : '')),
         d.seen && d.rare && d.rareText ? h('div.tw-desc', {}, d.rareText) : null)))) : null;
+    // 자유 탐험: 이야기·필수 할당 대신 목표(보스·봉화·최종 던전)와 받은 게시판 의뢰를 보인다.
+    let openSecs = null;
+    if (isOpen(game)) {
+      let objs = [], bl = [];
+      try { objs = game.sys.progress?.objectives?.() || []; } catch (_) { objs = []; }
+      const BN = game.sys.bounties;
+      try { bl = (BN?.active?.() || []).map((b) => BN.describe(b)); } catch (_) { bl = []; }
+      openSecs = [
+        h('div.tw-sec', {}, h('h3', {}, '목표'), objs.length ? objs.map((o) => h('div.tw-card.tw-quest' + (o.done ? '.dim' : ''), {}, h('div.nm', {}, o.text, o.done ? h('span.tw-chip', {}, '끝냄') : null))) : h('div.tw-empty', {}, '목표가 없다.')),
+        h('div.tw-sec.ember', {}, h('h3', {}, '게시판 의뢰', h('span.tw-count', {}, `${bl.length}개`)),
+          bl.length ? bl.map((D) => h('div.tw-card.ember', {}, h('div.nm', {}, D.title, D.progress ? h('span.tw-chip', {}, D.progress) : null), h('div.tw-sub', {}, D.text), h('div.tw-desc', {}, `보상: ${D.reward}`)))
+            : h('div.tw-empty', {}, '받은 의뢰가 없다. 마을 게시판에서 받는다.')),
+      ];
+    }
     const body = h('div.tw-body', {},
-      h('div.tw-sec', {}, h('h3', {}, '이야기'), rows.length ? rows.map((r) => h('div.tw-card.tw-quest', {}, h('div.nm', {}, r.title), r.text ? h('div.tw-sub', {}, r.text) : null)) : h('div.tw-empty', {}, '진행 중인 일이 없다.')),
-      h('div.tw-sec.sys', {}, h('h3', {}, '[안내] 필수 할당'), quotaCard),
+      ...(openSecs || [
+        h('div.tw-sec', {}, h('h3', {}, '이야기'), rows.length ? rows.map((r) => h('div.tw-card.tw-quest', {}, h('div.nm', {}, r.title), r.text ? h('div.tw-sub', {}, r.text) : null)) : h('div.tw-empty', {}, '진행 중인 일이 없다.')),
+        h('div.tw-sec.sys', {}, h('h3', {}, '[안내] 필수 할당'), quotaCard)]),
       jobSec, ksSec, dexSec);
     const el = h('div.panel.tw.tw-journal', {}, head('의뢰서', '', ref), body, h('div.tw-foot', {}, h('span', {}, h('span.key', {}, 'J'), ' 닫기')));
     this._journal = { el };
@@ -497,10 +525,11 @@ export const screensSystem = {
   // ------------------------------------------------------------------ book
   openBook(tab = 'status') {
     const game = this.game;
+    if (isOpen(game) && STORY_TABS.includes(tab)) tab = 'status';
     if (this._book) { this._setBookTab(tab); return; }
     const ref = {};
     const tabs = h('div.tw-tabs');
-    for (const [k, label] of BOOK_TABS) tabs.appendChild(h('button.tw-tab', { 'data-k': k, onclick: () => { sfx(game, 'ui'); this._setBookTab(k); } }, label));
+    for (const [k, label] of bookTabs(game)) tabs.appendChild(h('button.tw-tab', { 'data-k': k, onclick: () => { sfx(game, 'ui'); this._setBookTab(k); } }, label));
     const body = h('div.tw-body');
     const el = h('div.panel.tw.tw-book', {}, head('탭 책', '', ref), tabs, body,
       h('div.tw-foot', {}, h('span', {}, h('span.key', {}, 'Q'), h('span.key', {}, 'E'), ' 넘기기'), h('span', {}, h('span.key', {}, 'Tab'), ' 상태'), h('span', {}, h('span.key', {}, 'M'), ' 지도'), h('span', {}, h('span.key', {}, 'Esc'), ' 닫기')));
@@ -512,6 +541,7 @@ export const screensSystem = {
   _setBookTab(tab, first = false) {
     const b = this._book;
     if (!b) return;
+    if (isOpen(this.game) && STORY_TABS.includes(tab)) tab = 'status';
     if (b.tab === tab && !first) return;
     b.tab = tab;
     for (const t of b.tabs.children) t.classList.toggle('on', t.getAttribute('data-k') === tab);
@@ -537,7 +567,7 @@ export const screensSystem = {
     const sui = game.sys.systemUI;
     const wrap = h('div.tw-status');
     if (sui?.buildStatusWindow) wrap.appendChild(sui.buildStatusWindow().el);
-    else wrap.appendChild(h('div.mr-status', {}, '[안내] 상태 정보를 불러오는 중입니다.'));
+    else wrap.appendChild(h('div.mr-status', {}, isOpen(game) ? '상태 정보를 불러오는 중이다.' : '[안내] 상태 정보를 불러오는 중입니다.'));
     const st = game.state, pts = st.stats?.pts || 0;
     const stats = game.sys.stats;
     if (pts > 0 && stats?.allocate) {
@@ -547,7 +577,11 @@ export const screensSystem = {
     }
     body.appendChild(wrap);
     // 낱말 풀이: 이야기 속 이름이 무엇을 뜻하는지 한 줄씩
-    body.appendChild(h('div.tw-sec.tw-gloss', {}, h('h3', {}, '낱말 풀이'),
+    const open = isOpen(game);
+    if (open) body.appendChild(h('div.tw-sec.tw-gloss', {}, h('h3', {}, '낱말 풀이'),
+      h('div.tw-sub', {}, '레벨 = 쉼터에서 경험치를 써서 올린다. 레벨마다 능력치 1점, 3레벨마다 특기 하나 · 경험치 = 적을 쓰러뜨리고 장소를 끝내면 얻는다. 죽으면 그 자리에 남고, 돌아가면 되찾는다 · 은화 = 상점, 대장간, 흉터 치유, 계약 교체에 쓴다. 죽어도 잃지 않는다'),
+      h('div.tw-sub', {}, '쉼터 = 흰 등과 화덕(쉬고, 저장하고, 레벨을 올린다) · 과심석 = 무기 강화 재료 · 재얼음 = 강화와 숫돌에 쓰는 고원의 얼음')));
+    else body.appendChild(h('div.tw-sec.tw-gloss', {}, h('h3', {}, '낱말 풀이'),
       h('div.tw-sub', {}, '숙성 = 레벨 업 · 진액 = 경험치(죽으면 그 자리에 남는다) · 당도 = 100이 되면 수확당하는 수치 · 쉼터 = 흰 등과 화덕(쉬고, 저장하고, 숙성한다)'),
       h('div.tw-sub', {}, '작황 시계 = 죽을수록 세상이 험해지는 눈금 · 기시감 = 한 번 죽은 공격이 다시 올 때 미리 보이는 흐린 그림자 · 과심석 = 무기 강화 재료 · 재얼음 = 강화와 숫돌에 쓰는 고원의 얼음')));
     // 특기: 숙성 3단계마다 셋 중 하나
@@ -559,7 +593,7 @@ export const screensSystem = {
           h('button.btn.sys.sm', { onclick: () => { stats.openPerkChoice({ onClose: () => this._renderBookTab() }); } }, '특기 고르기')) : null,
         perks.length ? h('div.tw-grid2', {}, ...perks.map((p) => h('div.tw-card.on', {}, h('div.nm', {}, p.name), h('div.tw-sub', {}, p.text))))
           : h('div.tw-sub', {}, '아직 고른 특기가 없다.'),
-        nextPerk ? h('div.tw-fine', {}, `숙성 3단계마다 셋 중 하나를 고른다. 다음 특기: 숙성 ${nextPerk}.`) : null));
+        nextPerk ? h('div.tw-fine', {}, open ? `3레벨마다 셋 중 하나를 고른다. 다음 특기: 레벨 ${nextPerk}.` : `숙성 3단계마다 셋 중 하나를 고른다. 다음 특기: 숙성 ${nextPerk}.`) : null));
     }
     // 특성(§10.6): stats.traits() → [{id, name, text, cond, owned, equipped}], 장착 3칸
     let traits = null;
@@ -570,7 +604,7 @@ export const screensSystem = {
       body.appendChild(h('div.tw-sec', {}, h('h3', {}, '특성', h('span.tw-count', {}, `장착 ${eqN} / 3`)),
         h('div.tw-grid2', {}, ...owned.map((t) => h('div.tw-card' + (t.equipped ? '.on' : '.dim'), {},
           h('div.nm', {}, t.name || t.id, t.equipped ? h('span.tw-chip', {}, '장착') : null),
-          h('div.tw-sub', {}, t.text || t.desc || ''),
+          h('div.tw-sub', {}, open ? String(t.text || t.desc || '').replace(/진액/g, '경험치') : t.text || t.desc || ''),
           t.equipped
             ? (stats.unequipTrait ? h('button.btn.sm.ghost', { onclick: () => { stats.unequipTrait(t.id); this._renderBookTab(); } }, '빼기') : null)
             : (stats.equipTrait ? h('button.btn.sm', { disabled: eqN >= 3, onclick: () => { if (!stats.equipTrait(t.id)) this._msg('특성 칸이 가득 찼다.'); this._renderBookTab(); } }, '장착') : null))))));
@@ -622,7 +656,7 @@ export const screensSystem = {
     const TIER = { common: '일반', rare: '희귀', epic: '영웅', legend: '전설' };
     const tierOf = (id) => A5.CHARMS[id]?.tier || 'common';
     const rankOf = (id) => { try { return items?.charmRank?.(id) || 1; } catch (_) { return 1; } };
-    const lineOf = (id) => (ITEMDATA.charmLine ? ITEMDATA.charmLine(id, rankOf(id)) : '') || A5.CHARMS[id]?.text || CHARMS[id]?.desc || '';
+    const lineOf = (id) => plain(game, (ITEMDATA.charmLine ? ITEMDATA.charmLine(id, rankOf(id)) : '') || A5.CHARMS[id]?.text || CHARMS[id]?.desc || '');
     // 단계 표시: ◆◆◇ + 다음 단계까지 조각 수 + 다음 단계에 붙는 것
     const rankRow = (id) => {
       let info = null;
@@ -672,15 +706,16 @@ export const screensSystem = {
     const isec = h('div.tw-sec', {}, h('h3', {}, '소지품'),
       h('div.tw-wallet', {},
         ...[['소금물 병', `${it.flask ?? 0} / ${it.flaskMax ?? 3}`], ['병 조각', it.flaskShards || 0], ['회복 앰플', it.ampoule || 0], ['등불 기름', Math.round(it.oil ?? 0)],
-          ['소금 한 줌', it.saltPinch || 0], ['불씨 단지', it.emberPot || 0], ['진액', Math.round(st.essence || 0)], ['소금', Math.round(st.salt || 0)],
+          ['소금 한 줌', it.saltPinch || 0], ['불씨 단지', it.emberPot || 0], [isOpen(game) ? '경험치' : '진액', Math.round(st.essence || 0)], [isOpen(game) ? '은화' : '소금', Math.round(st.salt || 0)],
           ['약초 달인 물', it.tonic || 0], ['재얼음 숫돌', it.whetstone || 0],
-          ['고철', it.scrap || 0], ['재얼음', it.iceShard || 0], ['약초', it.herb || 0], ['과심석', it.coreStone || 0], ['진액 덩이', it.essenceLump || 0], ['잔향 조각', it.echoShard || 0]]
+          ['고철', it.scrap || 0], ['재얼음', it.iceShard || 0], ['약초', it.herb || 0], ['과심석', it.coreStone || 0], [isOpen(game) ? '경험치 덩이' : '진액 덩이', it.essenceLump || 0], ['잔향 조각', it.echoShard || 0]]
+          .filter(([k]) => !(isOpen(game) && (k === '잔향 조각' || k === '회복 앰플') && !(k === '회복 앰플' ? it.ampoule : it.echoShard)))
           .map(([k, v]) => h('div.tw-stat', {}, h('span', {}, k), h('b', {}, String(v))))));
     // 퀵아이템 칸(V로 사용, 1~4로 선택): 눌러서 가진 것 중 다음 것으로 바꾼다
     if (items?.cycleQuick && Array.isArray(gear.quick)) {
       const qrow = h('div.tw-row', {}, h('span.lbl', {}, '퀵아이템'));
       gear.quick.forEach((qid, i) => qrow.appendChild(h('button.btn.sm' + (i === gear.quickIdx ? '' : '.ghost'), { onclick: () => { items.cycleQuick(i); this._renderBookTab(); } },
-        `${i + 1} · ${ITEMDATA.CONSUMABLES?.[qid]?.name || qid} ${it[qid] || 0}`)));
+        `${i + 1} · ${plain(game, ITEMDATA.CONSUMABLES?.[qid]?.name || qid)} ${it[qid] || 0}`)));
       isec.appendChild(qrow);
       isec.appendChild(h('div.tw-sub', {}, '칸을 누르면 가진 것 중 다음 것으로 바뀐다. V로 쓰고 1~4로 고른다.'));
     }
@@ -750,10 +785,11 @@ export const screensSystem = {
       const has = nat.includes(id) || trustHas || (d.flag && !!st.flags['trust.' + d.flag]) || compHas || (d.companion && Array.isArray(st.companions) && st.companions.some((c) => (c?.id || c) === d.companion));
       return h('div.tw-card.ember' + (has ? '' : '.locked'), {}, h('div.nm', {}, d.name), h('div.tw-sub', {}, has ? d.desc : `조건: ${d.need}`));
     });
+    // 자유 탐험: 마름 스킬은 얻을 길이 없으니 칸을 보이지 않는다.
     body.appendChild(h('div.tw-cols3', {},
-      col('마름 스킬 · G', '.sys', malRows),
+      isOpen(game) ? null : col('마름 스킬 · G', '.sys', malRows),
       col('계약 스킬 · Q / R', '', conRows),
-      col('원주민 기술', '.ember', natRows)));
+      col(isOpen(game) ? '마을 기술' : '원주민 기술', '.ember', natRows)));
     body.appendChild(h('div.tw-fine', {}, '숙련은 사용 15 / 40 / 80 / 130 / 200회마다 오른다. 숙련 1당 위력 +5%, 후딜 +3%, 흉터 1개.'));
   },
 
@@ -782,12 +818,12 @@ export const screensSystem = {
         h('div.tw-row', {}, h('span.lbl', {}, '파기 시'), h('span.val', {}, g.curse)),
         g.cd > 0.05 ? h('div.tw-sub', {}, `재사용 대기 ${Math.ceil(g.cd)}초`) : null,
         g.graceUsed ? h('div.tw-sub', {}, '의지 유예: 사용함') : null)
-        : h('div.tw-card.locked', {}, h('div.nm', {}, `${['Q', 'R'][i]} · ${i < open ? '빈 슬롯' : '닫힌 슬롯'}`), h('div.tw-sub', {}, i === 0 ? '3화에 첫 계약.' : '5화에 두 번째 슬롯이 열린다.')));
+        : h('div.tw-card.locked', {}, h('div.nm', {}, `${['Q', 'R'][i]} · ${i < open ? '빈 슬롯' : '닫힌 슬롯'}`), h('div.tw-sub', {}, isOpen(game) ? (i === 0 ? '사당에서 죽은 신과 계약을 맺는다.' : `레벨 ${OPEN_SLOT2_LEVEL}에 두 번째 슬롯이 열린다.`) : i === 0 ? '3화에 첫 계약.' : '5화에 두 번째 슬롯이 열린다.')));
     }
     const broken = list.filter((c) => c.broken || c.cursed);
     const sec2 = h('div.tw-sec', {}, h('h3', {}, '파기와 저주'),
       broken.length ? broken.map((c) => h('div.tw-row.bad', {}, h('span.lbl', {}, c.name), h('span.val', {}, c.cursed ? `저주: ${c.curse}` : '파기'))) : h('div.tw-empty', {}, '파기한 계약 없음.'),
-      h('div.tw-fine', {}, '계약 교체는 쉼터(흰 등)에서 진액 200. 저주는 불지기 재희의 의식으로만 풀린다.'));
+      h('div.tw-fine', {}, isOpen(game) ? `계약 교체는 쉼터에서 은화 ${OPEN_SWAP_COIN}. 빈 칸에 맺는 것은 값이 없다.` : '계약 교체는 쉼터(흰 등)에서 진액 200. 저주는 불지기 재희의 의식으로만 풀린다.'));
     const known = list.filter((c) => !c.signed && !c.second);
     const sec3 = h('div.tw-sec', {}, h('h3', {}, '알려진 잔해'),
       h('div.tw-grid2', {}, ...known.map((g) => h('div.tw-card.dim', {}, h('div.nm', {}, `${g.title} '${g.name}'`), h('div.tw-sub', {}, `${g.skill} · 금기: ${g.taboo}`)))));
@@ -955,7 +991,7 @@ export const screensSystem = {
         });
     }
     // 추적 중인 목표(나침반에 올라 있는 표식)
-    for (const [, m] of game.sys.hud?.markers || []) if (Number.isFinite(m.x)) put(h('div.tw-map-q', {}, m.icon || '◆'), m.x, m.z, () => `${m.label || '목표'} · ${dist(m.x, m.z)} m`);
+    for (const [, m] of game.sys.hud?.markers || []) if (Number.isFinite(m.x)) put(h('div.tw-map-q', m.color ? { style: { color: m.color } } : {}, m.icon || '◆'), m.x, m.z, () => `${m.label || '목표'} · ${dist(m.x, m.z)} m`);
     // 직접 찍는 표식, 나
     const wpEl = put(h('div.tw-map-wp', {}, '▼'), 0, 0, () => { const w = M.waypoint; return w ? `표식 · ${dist(w.x, w.z)} m · 누르면 지운다` : ''; }, () => { M.setWaypoint(null); sfx(game, 'ui'); refreshWp(); });
     const wpItem = items[items.length - 1];
@@ -1033,6 +1069,7 @@ export const screensSystem = {
       h('div', {}, h('i.dot.lamp'), '쉼터(흰 등)'), h('div', {}, h('i.dot.hearth'), '쉼터(화덕)'),
       h('div', {}, h('i.gl', {}, '⌂'), '마을'), h('div', {}, h('i.gl.boss', {}, '☠'), '보스'), h('div', {}, h('i.gl.beacon', {}, '▲'), '봉화탑'),
       ...[...kinds.values()].map((P) => h('div', {}, h('i.gl', { style: { color: P.color } }, P.icon), P.label)),
+      isOpen(game) ? h('div', {}, h('i.gl', { style: { color: '#d9c27a' } }, '✦'), '떨어뜨린 경험치') : null,
       h('div', {}, h('i.sw.road'), '길'), h('div', {}, h('i.sw.fog'), '가 보지 않은 곳'));
     const total = h('div.tw-map-total', {}, `둘러본 땅 ${Math.round(M.explored() * 100)}%`);
     const side = h('div.tw-map-side', {},
@@ -1176,28 +1213,31 @@ export const screensSystem = {
       this._rowRange('전체', '', 'master', 0, 1, 0.01, (v) => `${Math.round(v * 100)}`),
       this._rowRange('음악', '', 'music', 0, 1, 0.01, (v) => `${Math.round(v * 100)}`),
       this._rowRange('효과음', '', 'sfx', 0, 1, 0.01, (v) => `${Math.round(v * 100)}`),
-      this._rowToggle('자막', '대사와 하솔의 속삭임', 'subtitles'));
+      this._rowToggle('자막', isOpen(this.game) ? '대사' : '대사와 하솔의 속삭임', 'subtitles'));
   },
   _setA11y(body) {
-    body.append(
-      this._rowToggle('진짜 체력 보조 표시', '체력바 위에 실제 값을 붉은 실선으로 상시 표시', 'trueHpAssist'),
-      this._rowToggle('관대한 징수', '고지서 30초 타이머 없음', 'lenientBill'),
+    // 자유 탐험: 거짓 체력·고지서·작황 시계가 없으니 그 설정도 보이지 않는다.
+    const story = !isOpen(this.game);
+    body.append(...[
+      story ? this._rowToggle('진짜 체력 보조 표시', '체력바 위에 실제 값을 붉은 실선으로 상시 표시', 'trueHpAssist') : null,
+      story ? this._rowToggle('관대한 징수', '고지서 30초 타이머 없음', 'lenientBill') : null,
       this._rowToggle('스트리머 모드', '선택 지연 타이머, 알림 대형 표시', 'streamer'),
       this._rowSeg('선택 지연 타이머', '스트리머 모드에서 선택지가 열리기까지', 'streamerDelay', [[10, '10초'], [20, '20초'], [30, '30초']]),
-      this._rowToggle("난이도 '느린 숙성'", '작황 시계 증가 절반', 'slowRipen'),
+      story ? this._rowToggle("난이도 '느린 숙성'", '작황 시계 증가 절반', 'slowRipen') : null,
       this._rowRange('마우스 감도', '', 'sensitivity', 0.3, 2.5, 0.05, (v) => v.toFixed(2)),
-      this._rowToggle('세로 시점 반전', '', 'invertY'));
+      this._rowToggle('세로 시점 반전', '', 'invertY')].filter(Boolean));
   },
   _setCtrl(body, render) {
     const game = this.game;
     const list = h('div.tw-keys');
     for (const [action, label] of ACTIONS) {
+      if (action === 'skillM' && isOpen(game)) continue;
       const codes = game.input.bindings[action] || [];
       const btn = h('button.btn.sm.ghost', { onclick: () => this._startCapture(action, btn, render) }, codes.map(keyLabel).join(' / ') || '없음');
       list.appendChild(h('div.tw-key-row', {}, h('span.nm', {}, label), btn));
     }
     body.append(h('div.tw-sub', {}, '항목을 누르고 새 키를 누른다. Esc로 취소.'), list,
-      h('div.tw-fine', {}, '게임패드: RB 약공격, RT 강공격, LB 막기, B 구르기·달리기, A 점프·상호작용, X 병, Y 퀵아이템, LT+X/Y 계약, LT+B 마름 스킬.'));
+      h('div.tw-fine', {}, `게임패드: RB 약공격, RT 강공격, LB 막기, B 구르기·달리기, A 점프·상호작용, X 병, Y 퀵아이템, LT+X/Y 계약${isOpen(game) ? '' : ', LT+B 마름 스킬'}.`));
   },
   _cancelCapture() {
     if (this._capture) { window.removeEventListener('keydown', this._capture, true); window.removeEventListener('mousedown', this._captureM, true); this._capture = null; }
@@ -1230,7 +1270,7 @@ export const screensSystem = {
       ['막기 / 튕겨내기', `${kb('guard')} (누르는 순간 0.14초)`], ['락온 / 대상 전환', `${kb('lock')} / 휠`], ['계약 스킬', `${kb('skill1')} · ${kb('skill2')}`], ['마름 스킬', kb('skillM')],
       ['소금물 병', kb('flask')], ['퀵아이템 / 순환', `${kb('useItem')} / 1~4`], ['등불', kb('lantern')], ['무기 교체', kb('swap')], ['상호작용 · 마무리 일격', kb('interact')],
       ['상태창 / 지도 / 의뢰서', `${kb('inventory')} / ${kb('map')} / ${kb('journal')}`], ['일시정지 / 사진', `Esc / ${kb('photo')}`],
-    ];
+    ].filter(([a]) => !(a === '마름 스킬' && isOpen(game)));
     const el = h('div.panel.tw.tw-controls', {}, head('조작', '공격과 구르기 입력은 0.25초 동안 기억된다.', ref),
       h('div.tw-body', {}, h('div.tw-keys', {}, ...rows.map(([a, k]) => h('div.tw-key-row', {}, h('span.nm', {}, a), h('span.k', {}, k))))));
     ref.close = this._open(el, { onClose: () => { this._sheetClose = null; } });
@@ -1246,7 +1286,10 @@ export const screensSystem = {
       body.innerHTML = '';
       const st = game.state, it = st.items || {}, gear = st.gear || { weapons: [] };
       const have = (k) => (k === 'essence' ? st.essence || 0 : k === 'salt' ? st.salt || 0 : it[k] || 0);
-      body.appendChild(h('div.tw-wallet', {}, ...['scrap', 'iceShard', 'salt', 'coreStone', 'essence'].map((k) => h('div.tw-stat', {}, h('span', {}, MAT_NAMES[k]), h('b', {}, String(Math.round(have(k))))))));
+      // 자유 탐험: 은화와 재료만 든다(경험치·신뢰 조건 없음). 값이 0인 칸은 보이지 않는다.
+      const open = isOpen(game);
+      const NM = open ? MAT_NAMES_OPEN : MAT_NAMES;
+      body.appendChild(h('div.tw-wallet', {}, ...['scrap', 'iceShard', 'salt', 'coreStone', 'essence'].filter((k) => !(open && k === 'essence')).map((k) => h('div.tw-stat', {}, h('span', {}, NM[k]), h('b', {}, String(Math.round(have(k))))))));
       const trust = st.trust?.soeul || 0;
       gear.weapons.forEach((w, i) => {
         const W = WEAPONS[w.id] || { name: w.id };
@@ -1256,20 +1299,21 @@ export const screensSystem = {
         try { info = game.sys.items?.upgradeInfo?.(i) || null; } catch (_) { info = null; }
         let cost = upgradeCost(next);
         if (info?.cost) { const c = info.cost; cost = { ...(c.mats || {}), ...(c.salt ? { salt: c.salt } : {}), essence: c.essence || 0, trust: c.trust || 0 }; }
+        if (cost && open) { cost = { ...cost }; if (!cost.essence) delete cost.essence; delete cost.trust; }
         const apNow = Math.round(info?.apNow ?? weaponAPFallback(w.id, lv, w.settled)), apNext = Math.round(info?.apNext ?? weaponAPFallback(w.id, next, w.settled));
         const card = h('div.tw-card.tw-smith', {}, h('div.nm', {}, `${w.settled ? '정산된 ' : ''}${W.name}${lv ? ` +${lv}` : ''}`),
           h('div.tw-sub', {}, `AP ${apNow}${lv < 5 ? ` → ${apNext}` : ''}`));
         if (!cost || lv >= 5) { card.appendChild(h('div.tw-sub', {}, '더 손볼 데가 없다.')); body.appendChild(card); return; }
         const lacks = Object.entries(cost).filter(([k]) => k !== 'trust').filter(([k, n]) => have(k) < n);
-        const trustLack = info ? info.reason === 'trust' : (cost.trust || 0) > trust;
-        card.appendChild(h('div.tw-costs', {}, ...Object.entries(cost).filter(([k]) => k !== 'trust').map(([k, n]) => h('span.tw-chip' + (have(k) < n ? '.bad' : ''), {}, `${MAT_NAMES[k] || k} ${n}`)),
+        const trustLack = open ? false : info ? info.reason === 'trust' : (cost.trust || 0) > trust;
+        card.appendChild(h('div.tw-costs', {}, ...Object.entries(cost).filter(([k]) => k !== 'trust').filter(([, n]) => !(open && !n)).map(([k, n]) => h('span.tw-chip' + (have(k) < n ? '.bad' : ''), {}, `${NM[k] || k} ${n}`)),
           cost.trust ? h('span.tw-chip' + (trustLack ? '.bad' : ''), {}, `쇠울음 신뢰 ${cost.trust}`) : null));
         card.appendChild(h('button.btn.accent.sm', { disabled: lacks.length || trustLack ? true : false, onclick: () => { if (this._upgrade(i, cost)) { sfx(game, 'build'); render(); } } }, `+${next} 강화`));
         body.appendChild(card);
       });
-      body.appendChild(h('div.tw-fine', {}, '강화마다 AP +10%. +3부터는 쇠울음의 신뢰가 필요하다.'));
+      body.appendChild(h('div.tw-fine', {}, open ? '강화마다 AP +10%. 은화와 재료가 든다.' : '강화마다 AP +10%. +3부터는 쇠울음의 신뢰가 필요하다.'));
     };
-    const el = h('div.panel.tw.tw-shop.ember', {}, head('쇠말의 대장간', '“…두고 가. 해 지기 전에 와.”', ref), body);
+    const el = h('div.panel.tw.tw-shop.ember', {}, isOpen(game) ? head('대장간', '은화와 재료로 무기를 강화한다.', ref) : head('쇠말의 대장간', '“…두고 가. 해 지기 전에 와.”', ref), body);
     ref.close = this._open(el);
     render();
     game.events.emit('smith:open', {});
@@ -1279,7 +1323,7 @@ export const screensSystem = {
     const items = game.sys.items;
     if (items?.upgrade) {
       const r = items.upgrade(i);
-      if (r === false || r?.ok === false) { this._msg(r?.msg || { trust: '쇠말이 아직 손대지 않겠다고 한다.', max: '더 손볼 데가 없다.', essence: '진액이 모자라다.', salt: '소금이 모자라다.' }[r?.reason] || '재료가 모자라다.'); return false; }
+      if (r === false || r?.ok === false) { this._msg((isOpen(game) ? null : r?.msg) || { trust: '쇠말이 아직 손대지 않겠다고 한다.', max: '더 손볼 데가 없다.', essence: isOpen(game) ? '경험치가 모자라다.' : '진액이 모자라다.', salt: isOpen(game) ? '은화가 모자라다.' : '소금이 모자라다.' }[r?.reason] || '재료가 모자라다.'); return false; }
       return true;
     }
     const it = st.items;
@@ -1309,7 +1353,7 @@ export const screensSystem = {
     try { list = this.game.sys.items?.shopList?.(kind, village) || null; } catch (_) { list = null; }
     return list;
   },
-  _reasonText(r) { return { salt: '소금 부족', owned: '가짐', full: '가득', broke: '결제 수단 부족', trust: '아직 내주지 않는다', none: '없음' }[r] || ''; },
+  _reasonText(r) { return { salt: isOpen(this.game) ? '은화 부족' : '소금 부족', owned: '가짐', full: '가득', broke: '결제 수단 부족', trust: '아직 내주지 않는다', none: '없음' }[r] || ''; },
   _nativeShop(opts = {}) {
     const game = this.game;
     const ref = {};
@@ -1319,7 +1363,8 @@ export const screensSystem = {
       body.innerHTML = '';
       const st = game.state;
       const trust = st.trust?.[village] || 0;
-      body.appendChild(h('div.tw-wallet', {}, h('div.tw-stat', {}, h('span', {}, '소금'), h('b', {}, String(Math.round(st.salt || 0)))),
+      const coin = isOpen(game) ? '은화' : '소금';
+      body.appendChild(h('div.tw-wallet', {}, h('div.tw-stat', {}, h('span', {}, coin), h('b', {}, String(Math.round(st.salt || 0)))),
         (st.sugar || 0) >= 50 ? h('div.tw-stat.bad', {}, h('span', {}, '단내'), h('b', {}, '+40%')) : null,
         trust >= 4 ? h('div.tw-stat.good', {}, h('span', {}, '신뢰'), h('b', {}, '−20%')) : null));
       const list = this._shopList('native', village);
@@ -1327,7 +1372,7 @@ export const screensSystem = {
         if (!list.length) body.appendChild(h('div.tw-empty', {}, '내줄 것이 없다고 한다.'));
         for (const e of list) {
           body.appendChild(h('div.tw-card.tw-good', {}, h('div.nm', {}, e.name), h('div.tw-sub', {}, e.desc || ''),
-            h('div.tw-row', {}, h('span.tw-chip', {}, `소금 ${e.price?.salt ?? '—'}`), !e.can && e.reason ? h('span.tw-chip.gray', {}, this._reasonText(e.reason)) : null,
+            h('div.tw-row', {}, h('span.tw-chip', {}, `${coin} ${e.price?.salt ?? '—'}`), !e.can && e.reason ? h('span.tw-chip.gray', {}, this._reasonText(e.reason)) : null,
               h('button.btn.sm.accent', { disabled: !e.can, onclick: () => {
                 const r = game.sys.items.buy('native', e.key, { village });
                 if (!r?.ok) { this._msg(this._reasonText(r?.reason) || '거래가 되지 않았다.'); return; }
@@ -1342,12 +1387,12 @@ export const screensSystem = {
         const owned = g.armor && (st.gear?.owned?.armor || []).includes(g.armor);
         const capped = g.cap && Object.entries(g.cap).some(([k, n]) => (st.items?.[k] || 0) >= n);
         body.appendChild(h('div.tw-card.tw-good', {}, h('div.nm', {}, g.name), h('div.tw-sub', {}, g.desc),
-          h('div.tw-row', {}, h('span.tw-chip', {}, `소금 ${price}`),
+          h('div.tw-row', {}, h('span.tw-chip', {}, `${coin} ${price}`),
             !tr ? h('span.tw-chip.gray', {}, '아직 내주지 않는다') : null,
             h('button.btn.sm.accent', { disabled: !tr || owned || capped || (st.salt || 0) < price ? true : false, onclick: () => { if (this._buyNative(g, price)) render(); } }, owned ? '가짐' : capped ? '가득' : '사기'))));
       }
     };
-    const el = h('div.panel.tw.tw-shop.ember', {}, head(opts.title || (village === 'soeul' ? '쇠울음 광산촌 상점' : '염막 잡화'), '소금으로 거래한다.', ref), body);
+    const el = h('div.panel.tw.tw-shop.ember', {}, head(opts.title || (village === 'soeul' ? '쇠울음 광산촌 상점' : '염막 잡화'), isOpen(game) ? '은화로 거래한다.' : '소금으로 거래한다.', ref), body);
     ref.close = this._open(el);
     render();
     game.events.emit('shop:open', { shop: 'native', village });
@@ -1355,7 +1400,7 @@ export const screensSystem = {
   _buyNative(g, price) {
     const game = this.game, st = game.state;
     const ok = game.sys.stats?.spendSalt ? game.sys.stats.spendSalt(price) : (st.salt >= price ? ((st.salt -= price), true) : false);
-    if (!ok) { this._msg('소금이 모자라다.'); return false; }
+    if (!ok) { this._msg(isOpen(game) ? '은화가 모자라다.' : '소금이 모자라다.'); return false; }
     this._give(g);
     sfx(game, 'pickup');
     game.events.emit('shop:buy', { shop: 'native', id: g.id, price });

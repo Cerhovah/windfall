@@ -262,6 +262,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .mr-status .mr-bar b { font-weight: 400; color: var(--sys-line); }
 .mr-status .mr-blocks { letter-spacing: -.5px; }
 .mr-status .mr-bar.sugar .mr-blocks { color: #b99cff; }
+.mr-status .mr-foot.mr-levelup { color: #e8b25a; margin-top: 4px; }
 .mr-status .mr-foot.s3 { color: #e2d6ff; text-shadow: 1px 0 0 rgba(255, 40, 60, .55), -1px 0 0 rgba(60, 160, 255, .55); }
 
 /* 진짜 상태(물 위 거꾸로 뜨는 손글씨) */

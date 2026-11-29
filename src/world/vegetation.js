@@ -3,7 +3,7 @@
 // 유품), cell-chunked InstancedMesh layers with distance culling, lazy near-field ground cover and ambient particles.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { patchRestore, restoreMask } from './restore.js';
+import { patchRestore, restoreMask, charLight } from './restore.js';
 import { height, normal, regionWeights, HALF } from './heightfield.js';
 import { mulberry32, SimplexNoise, hashString } from '../core/noise.js';
 
@@ -157,6 +157,9 @@ export function natureMaterial(o = {}) {
     uFade: { value: new THREE.Vector2(o.fadeNear ?? 1e7, o.fadeFar ?? 2e7) },
     uGlowBase: { value: o.glowBase || 0 },
     uGlowNight: { value: o.glowNight || 0 },
+    // 보조광: 세로로 선 얇은 면(풀잎·마른 줄기)은 해를 거의 못 받아 검게 뭉친다. 인물과 같은 낮/밤 보조광(restore.js charLight)을 제 색에 비례해 더한다.
+    uNFill: { value: o.fill || 0 },
+    uCharFill: charLight.uCharFill,
   };
   mat.userData.nature = local;
   mat.onBeforeCompile = (shader) => {
@@ -202,14 +205,16 @@ uniform float uWorldHalf;`)
 varying float vNGlow;
 uniform float uGlow;
 uniform float uGlowBase;
-uniform float uGlowNight;`)
+uniform float uGlowNight;
+uniform float uNFill;
+uniform float uCharFill;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  totalEmissiveRadiance += diffuseColor.rgb * vNGlow * (uGlowBase + uGlow * uGlowNight);`);
+  totalEmissiveRadiance += diffuseColor.rgb * (vNGlow * (uGlowBase + uGlow * uGlowNight) + uNFill * uCharFill);`);
   };
   patchRestore(mat);
   // all nature materials share one shader variant (uniforms differ), but must not share a program
   // with plain patched materials, whose onBeforeCompile differs.
-  mat.customProgramCacheKey = () => 'nature-v2';
+  mat.customProgramCacheKey = () => 'nature-v3';
   return mat;
 }
 
@@ -230,14 +235,14 @@ function branch(ax, ay, az, bx, by, bz, r0, r1, bend, color, top) {
 }
 
 function deadTree() {
-  const bark = '#433e37', barkT = '#5e584e';
+  const bark = '#6b6257', barkT = '#8c8375'; // 지역 색을 밝힌 뒤로 검은 실루엣이 되지 않게 올렸다
   const parts = [
     branch(0, -0.3, 0, 0.25, 5.6, 0.1, 0.38, 0.16, [0.3, 0, -0.2], bark, barkT),
     branch(0.1, 2.6, 0.05, 1.9, 4.6, 0.6, 0.16, 0.05, [0.2, 0.4, 0], bark, barkT),
     branch(0.15, 3.4, 0, -1.6, 5.4, -0.4, 0.14, 0.04, [-0.2, 0.3, 0.2], bark, barkT),
     branch(0.22, 4.4, 0.08, 0.9, 6.6, -1.2, 0.1, 0.03, [0.1, 0.2, -0.2], bark, barkT),
     branch(0.2, 5.0, 0.1, -0.6, 6.4, 1.1, 0.08, 0.02, [0, 0.2, 0.2], bark, barkT),
-    part(ico(0.55, 0).scale(1.4, 0.4, 1.2).translate(0, 0.05, 0), '#3a3530', { jitter: 0.1 }),
+    part(ico(0.55, 0).scale(1.4, 0.4, 1.2).translate(0, 0.05, 0), '#5a5248', { jitter: 0.1 }),
   ];
   const far = merge([
     part(new THREE.CylinderGeometry(0.15, 0.38, 5.8, 4).translate(0, 2.8, 0), bark, { top: barkT }),
@@ -248,25 +253,25 @@ function deadTree() {
 
 function snagPine() {
   // a dead pine half-buried in 재눈: sparse drooping tiers, ash on every top surface
-  const trunk = part(new THREE.CylinderGeometry(0.16, 0.36, 7.2, 5).translate(0, 3.5, 0), '#3e3a36', { top: '#58534c' });
-  const tier = (r, h, y) => part(new THREE.ConeGeometry(r, h, 6, 1, true).translate(0, y + h / 2, 0), '#2e3430', {
+  const trunk = part(new THREE.CylinderGeometry(0.16, 0.36, 7.2, 5).translate(0, 3.5, 0), '#5f574e', { top: '#7c7468' });
+  const tier = (r, h, y) => part(new THREE.ConeGeometry(r, h, 6, 1, true).translate(0, y + h / 2, 0), '#46524a', {
     jitter: 0.18, jitterY: 0.5,
     colorFn: (x, yy, z, t, c) => { if (t > 0.35 || h3(x * 3, yy, z * 3) > 0.2) c.lerp(_c2.set('#9a9b9e'), 0.75); },
   });
   const near = merge([trunk, tier(2.2, 2.4, 1.6), tier(1.6, 2.2, 3.4), tier(1.0, 1.8, 5.1),
     part(ico(1.6, 0).scale(1.6, 0.35, 1.6).translate(0, 0.1, 0), '#9a9b9e')]);
   const far = merge([
-    part(new THREE.CylinderGeometry(0.2, 0.35, 7, 3).translate(0, 3.5, 0), '#3e3a36'),
-    part(new THREE.ConeGeometry(2.0, 5.6, 5).translate(0, 4.0, 0), '#4a4e4c', { top: '#9a9b9e' }),
+    part(new THREE.CylinderGeometry(0.2, 0.35, 7, 3).translate(0, 3.5, 0), '#5f574e'),
+    part(new THREE.ConeGeometry(2.0, 5.6, 5).translate(0, 4.0, 0), '#5c6460', { top: '#9a9b9e' }),
   ]);
   return { near, far, h: 7.4 };
 }
 
 function mossyDead() {
   // 젖은 성소 숲 giant: drowned bark, black-green crowns, grey hanging moss
-  const moss = new THREE.Color('#3e5244');
-  const trunk = part(new THREE.CylinderGeometry(1.8, 2.9, 22, 8, 3).translate(0, 11, 0), '#2e2a26', {
-    jitter: 0.35, top: '#3a3530',
+  const moss = new THREE.Color('#4f6e56');
+  const trunk = part(new THREE.CylinderGeometry(1.8, 2.9, 22, 8, 3).translate(0, 11, 0), '#4a4138', {
+    jitter: 0.35, top: '#5c5246',
     colorFn: (x, y, z, t, c) => { if (h3(x * 0.7, y * 0.3, z * 0.7) > 0.1) c.lerp(moss, 0.7); },
   });
   const roots = [];
@@ -274,12 +279,12 @@ function mossyDead() {
     const a = (i / 5) * PI * 2 + 0.4;
     const g = new THREE.ConeGeometry(1.4, 6.5, 5).rotateZ(PI / 2 - 0.55).translate(Math.cos(a) * 0.2, 1.2, 0);
     g.translate(2.6, 0, 0).rotateY(-a);
-    roots.push(part(g, '#2e2a26', { colorFn: (x, y, z, t, c) => { if (h3(x, y, z) > 0) c.lerp(moss, 0.75); } }));
+    roots.push(part(g, '#4a4138', { colorFn: (x, y, z, t, c) => { if (h3(x, y, z) > 0) c.lerp(moss, 0.75); } }));
   }
   const cr = [
-    part(ico(7.0, 1).scale(1, 0.62, 1).translate(0, 25.5, 0), '#1f2a24', { top: '#34443a', jitter: 0.8, vary: 0.06 }),
-    part(ico(5.0, 1).scale(1, 0.7, 1).translate(5.2, 22.2, 2.2), '#22302a', { top: '#3a4a3e', jitter: 0.5 }),
-    part(ico(4.4, 0).translate(-4.6, 23.2, -3.0), '#1f2a24', { top: '#34443a', jitter: 0.4 }),
+    part(ico(7.0, 1).scale(1, 0.62, 1).translate(0, 25.5, 0), '#2f4a38', { top: '#4a6a50', jitter: 0.8, vary: 0.06 }),
+    part(ico(5.0, 1).scale(1, 0.7, 1).translate(5.2, 22.2, 2.2), '#33503c', { top: '#507058', jitter: 0.5 }),
+    part(ico(4.4, 0).translate(-4.6, 23.2, -3.0), '#2f4a38', { top: '#4a6a50', jitter: 0.4 }),
   ];
   const hang = [];
   for (let i = 0; i < 9; i++) {
@@ -288,8 +293,8 @@ function mossyDead() {
   }
   const near = merge([trunk, ...roots, ...cr, ...hang]);
   const far = merge([
-    part(new THREE.CylinderGeometry(2.0, 2.9, 22, 5).translate(0, 11, 0), '#2e2a26'),
-    part(ico(7.6, 0).scale(1, 0.66, 1).translate(0, 25.5, 0), '#1f2a24', { top: '#34443a' }),
+    part(new THREE.CylinderGeometry(2.0, 2.9, 22, 5).translate(0, 11, 0), '#4a4138'),
+    part(ico(7.6, 0).scale(1, 0.66, 1).translate(0, 25.5, 0), '#2f4a38', { top: '#4a6a50' }),
   ]);
   return { near, far, h: 31 };
 }
@@ -420,7 +425,7 @@ function ashGrass() {
     const lean = 0.2 + (b % 2) * 0.12;
     a.push(cx - px, 0, cz - pz, cx + px, 0, cz + pz, cx + Math.cos(ang) * lean, hgt, cz + Math.sin(ang) * lean);
   }
-  return { near: merge([part(soup(twoSided(a)), '#4e4b40', { top: '#d8d2c0' })]), h: 0.8 };
+  return { near: merge([part(soup(twoSided(a)), '#7d7a5e', { top: '#dcd6b4' })]), h: 0.8 };
 }
 
 function reed() {
@@ -433,7 +438,7 @@ function reed() {
   }
   return {
     near: merge([
-      part(soup(twoSided(a)), '#4a4638', { top: '#9a927a' }),
+      part(soup(twoSided(a)), '#757058', { top: '#b0a884' }),
       part(new THREE.CylinderGeometry(0.035, 0.05, 0.3, 4).translate(0.15, 1.75, 0.02), '#5a4e3e'),
       part(new THREE.CylinderGeometry(0.035, 0.05, 0.26, 4).translate(-0.1, 1.55, 0.14), '#5a4e3e'),
     ]),
@@ -446,7 +451,7 @@ function deadFlower() {
   const stalk = soup(twoSided([-0.014, 0, 0, 0.014, 0, 0, 0.04, 0.42, 0]));
   return {
     near: merge([
-      part(stalk, '#4e4b40', { top: '#7a7564' }),
+      part(stalk, '#75715c', { top: '#8e8870' }),
       part(ico(0.06, 0).scale(1, 0.7, 1).translate(0.07, 0.38, 0), '#cfc8b8', { top: '#e2dccc' }),
     ]),
     h: 0.45,
@@ -630,12 +635,12 @@ const gnoise = new SimplexNoise(hashString('WINDFALL-grass'));
 
 /** Ash-grass tint per region (multiplies the tuft's dark→white gradient). */
 const GRASS_TINT = [
-  [1.0, 1.0, 1.0], // 낙과 들판: white ash grass
-  [1.05, 1.02, 0.92], // 소금무덤: salt-bleached
-  [1.1, 0.88, 0.72], // 쇠울음골: rust-dusted
-  [0.62, 0.78, 0.7], // 젖은 성소: wet, mold-dark
+  [1.0, 1.0, 0.84], // 낙과 들판: pale straw (지역 색 #8f8856 쪽으로)
+  [1.0, 1.05, 0.98], // 소금무덤: salt-bleached, a little sea green
+  [1.14, 0.86, 0.66], // 쇠울음골: rust-dusted
+  [0.6, 0.92, 0.66], // 젖은 성소: wet green (was mold-dark)
   [1.12, 1.14, 1.2], // 재눈 고원: ash-snow
-  [0.8, 0.78, 0.8], // 깊은목 flanks
+  [0.88, 0.8, 0.94], // 깊은목 flanks: ashen violet
 ];
 const DENSITY = { grass: [0.8, 0.3, 0.1, 0.45, 0.06, 0.25], flower: [0.06, 0.02, 0.0, 0.0, 0.0, 0.015] };
 

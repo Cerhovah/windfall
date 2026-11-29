@@ -96,7 +96,10 @@ export const titleSystem = {
     menu.appendChild(h('button.btn.ghost', { onclick: () => game.sys.codes?.open?.() }, '코드'));
     menu.appendChild(h('button.btn.ghost', { onclick: () => game.sys.settings?.open?.() }, '설정'));
     const el = h('div.title-screen', {},
-      h('div.title-window', {}, '[안내] 환영합니다,', h('br'), '낙과 님.', h('br'), h('br'), '[안내] 이 정보는', h('br'), '정확합니다.'),
+      // 마름의 환영 창은 이야기 기록을 이어 하는 사람에게만 보인다. 그 밖에는 자유 탐험 안내.
+      latest?.mode === 'story'
+        ? h('div.title-window', {}, '[안내] 환영합니다,', h('br'), '낙과 님.', h('br'), h('br'), '[안내] 이 정보는', h('br'), '정확합니다.')
+        : h('div.title-window', {}, '자유 탐험', h('br'), '순서 없이 어디든 간다.', h('br'), h('br'), '쉼터에서 쉬고', h('br'), '레벨을 올린다.'),
       h('div.t1', {}, '낙과', h('small', {}, '落果')),
       h('div.t2', {}, '수확되지 않을 것'),
       h('div.t3', {}, 'WINDFALL · THE UNHARVESTED'),

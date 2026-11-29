@@ -377,30 +377,44 @@ section('경험치 곡선');
 {
   console.log('  레벨  다음까지  누적');
   for (const L of [1, 2, 3, 5, 8, 10, 12, 15, 18, 20, 22, 25, 30, 40]) console.log(`  ${String(L).padStart(4)}  ${String(L < M.OPEN_LEVEL_MAX ? M.levelNeed(L) : '—').padStart(8)}  ${String(M.levelTotal(L)).padStart(6)}`);
-  const { POIS } = await import('../src/data/pois.js');
-  const poiAll = POIS.reduce((a, p) => a + (p.reward?.xp || 0), 0);
+  const { POIS, POI_RULES } = await import('../src/data/pois.js');
+  const poiRaw = POIS.reduce((a, p) => a + (p.reward?.xp || 0), 0);
+  const poiAll = Math.round(poiRaw * (POI_RULES.xpMul ?? 1));
   const bossXp = Object.values(M.OPEN_BOSS_XP).reduce((a, b) => a + b, 0);
-  const { ENEMIES, REGION_MUL, ESSENCE_REGION_MUL } = await import('../src/data/enemies.js');
+  const { ENEMIES, REGION_MUL, ESSENCE_REGION_MUL, OPEN_ESSENCE_REGION_MUL, SPAWN_ZONES, scaleStats } = await import('../src/data/enemies.js');
+  const { firstKillEssence } = await import('../src/data/loot.js');
   const common = ['chaff', 'unripe', 'shell', 'crab', 'deer', 'mole', 'pilgrim', 'wolf'].map((k) => ENEMIES[k]?.essence).filter(Boolean);
   const avg = common.reduce((a, b) => a + b, 0) / common.length;
-  const perKill = REGION_MUL.map((m, i) => avg * m * ESSENCE_REGION_MUL[i]);
+  const perKillStory = REGION_MUL.map((m, i) => avg * m * ESSENCE_REGION_MUL[i]);
+  const perKill = REGION_MUL.map((m, i) => avg * m * OPEN_ESSENCE_REGION_MUL[i]);
   const kills = (n) => Math.round(perKill.reduce((a, v) => a + v * (n / 6), 0));
-  console.log(`  탐험 장소 경험치 합(기본값) ${poiAll} · 60% = ${Math.round(poiAll * 0.6)} (가정 6,000) · 보스 4체 ${bossXp} · 봉화 5개 ${5 * 300}`);
-  console.log(`  처치 한 번 평균(지역별): ${perKill.map((v) => v.toFixed(0)).join(' / ')}`);
-  // 장소 보상에는 단계 보정이 붙는다(× (1 + 0.12 × (단계 − 1)), 한 판 평균 단계 3 → × 1.24)
-  const poiNow = Math.round(poiAll * 0.6 * 1.24);
-  const scen = [['가정·적게(처치 200)', 6000 * 0.85, 200], ['가정·중간(처치 300)', 6000, 300], ['가정·많이(처치 450)', 6000 * 1.25, 450], ['지금 표·중간(처치 300)', poiNow, 300]];
-  console.log('  경우                    장소   보스   봉화   처치    합계  → 레벨');
+  console.log(`  탐험 장소 경험치 합: 표 ${poiRaw} × ${POI_RULES.xpMul ?? 1} = ${poiAll} · 60% = ${Math.round(poiAll * 0.6)} · 보스 4체 ${bossXp} · 봉화 5개 ${5 * 300}`);
+  console.log(`  처치 한 번 평균(지역별, 자유 탐험): ${perKill.map((v) => v.toFixed(0)).join(' / ')}   (이야기 모드: ${perKillStory.map((v) => v.toFixed(0)).join(' / ')})`);
+  // ---- 초반: 탐험 장소 없이 들판 적만 잡았을 때. 들판 구역 표(SPAWN_ZONES region 0, 정예 제외)의 가중치대로 섞는다.
+  const mix = {};
+  for (const Z of SPAWN_ZONES) if (Z.region === 0 && !Z.elite) { const w = Z.table.reduce((a, t) => a + t[1], 0); for (const t of Z.table) mix[t[0]] = (mix[t[0]] || 0) + (t[1] / w) * Z.n; }
+  const mixW = Object.values(mix).reduce((a, b) => a + b, 0);
+  const fieldAvg = Object.entries(mix).reduce((a, [k, w]) => a + scaleStats(ENEMIES[k], 0, 0, 1, 1, true).essence * (w / mixW), 0);
+  const firstBonus = Object.keys(mix).reduce((a, k) => a + firstKillEssence(k), 0);
+  const killsTo = (L) => Math.ceil(Math.max(0, M.levelTotal(L) - firstBonus) / fieldAvg);
+  console.log(`  들판 처치(${Object.entries(mix).map(([k, w]) => `${ENEMIES[k].name} ${Math.round(w / mixW * 100)}%`).join(' · ')}): 한 마리 평균 ${fieldAvg.toFixed(1)}, 첫 처치 보상 합 ${firstBonus}`);
+  console.log(`  장소 없이 들판 처치만으로: 레벨 2 = ${killsTo(2)}마리 · 레벨 3 = ${killsTo(3)}마리 · 레벨 4 = ${killsTo(4)}마리`);
+  ok(killsTo(4) >= 12 && killsTo(4) <= 22, 'field kills alone reach level 4 (three level-ups) in about 15–20 kills: ' + killsTo(4));
+  ok(scaleStats(ENEMIES.chaff, 0, 0).essence === Math.round(ENEMIES.chaff.essence * ESSENCE_REGION_MUL[0]), 'story kill essence unchanged (open flag defaults off)');
+  // ---- 한 판: 보스 4체 + 봉화 3개 + 장소 일부 + 처치. 장소 보상에는 단계 보정이 붙는다(× (1 + 0.12 × (단계 − 1)), 한 판 평균 단계 3 → × 1.24)
+  const poiAt = (frac) => Math.round(poiAll * frac * 1.24);
+  const scen = [['적게(장소 45%·처치 200)', poiAt(0.45), 200], ['중간(장소 60%·처치 300)', poiAt(0.6), 300], ['많이(장소 80%·처치 450)', poiAt(0.8), 450], ['전부(장소 100%·처치 600)', poiAt(1), 600]];
+  console.log('  경우                        장소   보스   봉화   처치    합계  → 레벨');
   const levels = [];
   for (const [name, poi, n] of scen) {
     const total = Math.round(poi + bossXp + 1500 * 0.6 + kills(n));
     const L = M.levelForXp(total);
     levels.push(L);
-    console.log(`  ${name.padEnd(18)} ${String(Math.round(poi)).padStart(5)}  ${String(bossXp).padStart(5)}  ${String(900).padStart(5)}  ${String(kills(n)).padStart(5)}  ${String(total).padStart(6)}  → ${L}`);
+    console.log(`  ${name.padEnd(22)} ${String(Math.round(poi)).padStart(5)}  ${String(bossXp).padStart(5)}  ${String(900).padStart(5)}  ${String(kills(n)).padStart(5)}  ${String(total).padStart(6)}  → ${L}`);
   }
-  ok(levels[1] >= 20 && levels[1] <= 25, 'assumed budget (6,000 from POIs), mid scenario lands at level 20–25: ' + levels[1]);
-  ok(levels[3] >= 20 && levels[3] <= 25, 'current POI table, mid scenario lands at level 20–25: ' + levels[3]);
-  ok(levels[0] >= 18 && levels[2] <= 26, 'low / high scenarios stay near the band: ' + levels[0] + ' / ' + levels[2]);
+  ok(levels[1] >= 20 && levels[1] <= 22, '4 bosses + 60% of POIs + 300 kills lands at level 20–22: ' + levels[1]);
+  ok(levels[0] >= 17 && levels[2] <= 26, 'low / high scenarios stay near the band: ' + levels[0] + ' / ' + levels[2]);
+  ok(levels[3] <= 30, 'everything cleared stays well under the level cap: ' + levels[3]);
   ok(M.levelNeed(1) <= 120 && M.levelTotal(5) < 1200, 'early levels come fast');
   ok(Math.abs(M.ripenNeed(1) - 100) < 1 && M.RIPEN_CURVE.b === 1.30, 'story curve unchanged');
 }

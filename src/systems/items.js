@@ -14,6 +14,7 @@ import {
 import { sysSay, sysLine, sfx } from './stats.js';
 import { NATIVE_SKILLS } from '../data/maleum.js';
 import { isOpen, chapterEq } from './progress.js';
+import { plain } from '../data/strings.js';
 
 // ------------------------------------------------------------------ 자유 탐험(state.mode 'open')의 규칙
 /** 부적 칸: 레벨 6에서 3칸, 레벨 12에서 4칸(이야기 모드는 화 번호와 보상 플래그). */
@@ -1029,8 +1030,8 @@ export const itemsSystem = {
     return stock.filter((e) => !village || !e.village || e.village === village).map((e) => {
       const trust = st.trust?.[e.village || village] || 0;
       const price = nativePrice(e.salt, sugar, trust);
-      const name = e.kind === 'armor' ? ARMOR[e.id].name : e.kind === 'lamp' ? LAMPS[e.id].name : e.kind === 'charm' ? CHARMS[e.id].name : CONSUMABLES[e.id].name;
-      const desc = e.kind === 'armor' ? ARMOR[e.id].desc : e.kind === 'lamp' ? LAMPS[e.id].desc : e.kind === 'charm' ? charmLine(e.id) : CONSUMABLES[e.id].desc;
+      const name = plain(g, e.kind === 'armor' ? ARMOR[e.id].name : e.kind === 'lamp' ? LAMPS[e.id].name : e.kind === 'charm' ? CHARMS[e.id].name : CONSUMABLES[e.id].name);
+      const desc = plain(g, e.kind === 'armor' ? ARMOR[e.id].desc : e.kind === 'lamp' ? LAMPS[e.id].desc : e.kind === 'charm' ? charmLine(e.id) : CONSUMABLES[e.id].desc);
       let reason = null;
       if (st.salt < price) reason = 'salt';
       if (e.kind === 'armor' && st.gear.owned.armor.includes(e.id)) reason = 'owned';
@@ -1082,7 +1083,7 @@ export const itemsSystem = {
     H.weapon = e; H.weaponName = this.weaponName(e); H.alt = a; H.altName = a ? this.weaponName(a) : '';
     H.flask = I.flask; H.flaskMax = I.flaskMax; H.shards = I.flaskShards; H.oil = I.oil; H.oilMax = OIL_MAX;
     H.quick = G.quick; H.quickIdx = G.quickIdx; H.quickId = G.quick[G.quickIdx];
-    H.quickName = CONSUMABLES[H.quickId]?.name || ''; H.quickCount = I[H.quickId] || 0;
+    { const qk = `${H.quickId}|${st.mode}`; if (H._qk !== qk) { H._qk = qk; H.quickName = plain(this.game, CONSUMABLES[H.quickId]?.name || ''); } } H.quickCount = I[H.quickId] || 0;
     return H;
   },
   weaponOrder() { return WEAPON_ORDER; },

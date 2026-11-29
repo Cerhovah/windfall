@@ -23,6 +23,7 @@ import { mulberry32, hashString } from '../core/noise.js';
 import { KEEPSAKES, KEEPSAKE_BY_ID, KEEPSAKE_SPOTS, KEEPSAKE_ESSENCE, GATHER_TYPES, GATHER_BY_KEY, MATERIAL_NAMES } from '../data/cargo.js';
 import { ACHIEVEMENTS, ACHIEVEMENT_BY_ID, HIDDEN_ACHIEVEMENT, TITLES, achieveLabel, achieveMet, titleBonus, titleInfo } from '../data/stamps.js';
 import { creatureInfo } from './photo.js';
+import { plain } from '../data/strings.js';
 
 /** Names for stamps that are not derived from a creature (photo-<kind> stamps use the creature name). */
 const STAMP_NAMES = {};
@@ -515,7 +516,7 @@ export const collectSystem = {
     c.append(n, d);
     const sub = document.createElement('span'); sub.className = 'ks-sub';
     const cnt = this.keepsakeCount();
-    sub.textContent = K.delivery ? `유품 ${cnt} / ${KEEPSAKES.length} · 주인을 찾아 돌려줄 수 있다` : `유품 ${cnt} / ${KEEPSAKES.length}${K.lump ? ' · 진액 덩이 +1' : ''}`;
+    sub.textContent = plain(this.game, K.delivery ? `유품 ${cnt} / ${KEEPSAKES.length} · 주인을 찾아 돌려줄 수 있다` : `유품 ${cnt} / ${KEEPSAKES.length}${K.lump ? ' · 진액 덩이 +1' : ''}`);
     c.append(sub);
     c.classList.add('on');
     this._cardT = 6;

@@ -637,6 +637,31 @@ export const systemUISystem = {
     const contractCells = m.contracts.map((c) => (c.empty ? '[ — ]' : `[${c.god}] ${c.skill}`)).join('   ');
     const head = resolve('welcome', {}, m.stage)?.head || '[안내]';
     el.innerHTML = '';
+    if (openMode(this.game)) {
+      // 자유 탐험: 레벨 / 경험치 / 은화. 당도·등급·접수 번호·작황표와 마름의 꼬리말은 없다.
+      const g = this.game, st = g.state;
+      let need = 0, can = false, max = 99;
+      try { need = g.sys.stats?.need?.() ?? 0; can = !!g.sys.stats?.canLevelUp?.(); max = g.sys.stats?.levelMax?.() ?? 99; } catch (_) { /* stats 없음 */ }
+      const xp = Math.round(st.essence || 0);
+      el.append(
+        h('div.mr-title', {}, '상태'), rule(),
+        row(kv('이름', m.name), kv('레벨', String(m.ripen))),
+        row(kv('경험치', m.ripen >= max ? `${xp.toLocaleString()} (최고 레벨)` : `${xp.toLocaleString()} / ${Number.isFinite(need) ? need.toLocaleString() : '—'}`), kv('은화', Math.round(st.salt || 0).toLocaleString())),
+        can ? h('div.mr-foot.mr-levelup', {}, '쉼터에서 레벨 업') : '',
+        rule(),
+        row(kv('근력', String(s.str)), kv('민첩', String(s.dex)), kv('지구', String(s.vit)), kv('감응', String(s.sen)), kv('의지', String(s.wil))),
+        m.pts > 0 ? row(kv('잔여 포인트', String(m.pts))) : '',
+        rule(),
+        h('div.mr-bar', {}, h('b', {}, '체력'), h('span.mr-blocks', {}, bars(m.hp.cur, m.hp.max)), h('span', {}, hpTxt)),
+        h('div.mr-bar', {}, h('b', {}, '기력'), h('span.mr-blocks', {}, bars(m.staminaCur, m.stamina)), h('span', {}, String(m.stamina))),
+        m.debuffs.length ? row(kv('상태 이상', m.debuffs.map((x) => x.name).join(', '))) : '',
+        rule(),
+        row(kv('계약', contractCells)),
+        row(kv('금기', m.taboos.length ? m.taboos.join(' / ') : '(없음)')),
+        row(kv('특성', m.traits.length ? m.traits.join(', ') : '(없음)')),
+      );
+      return;
+    }
     el.append(
       h('div.mr-title', {}, `${head} 낙과 정보`), rule(),
       row(kv('이름', m.name), kv('접수 번호', m.receipt)),

@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { physics } from '../world/physicsWorld.js';
 import { height as terrainHeight } from '../world/heightfield.js';
-import { patchRestore } from '../world/restore.js';
+import { patchRestore, patchCharacter } from '../world/restore.js';
 import { BOSSES, BOSS_ORDER, BOSS_COMMON, phaseForFraction, harvestProgressStep, letterCount, stageText } from '../data/bosses.js';
 import { QUEST_BY_ID } from '../data/quests.js';
 import { cycleMul } from '../data/enemies.js';
@@ -601,7 +601,8 @@ class BossBase {
     this.root.visible = false;
     this.placeAtSpawn();
   }
-  mat(color, opts) { const m = lambert(color, opts); this.mats.push(m); return m; }
+  /** 보스 몸 재질: 인물 보조광·테두리(world/restore.js patchCharacter)를 얹어 어두운 땅에서도 윤곽이 보인다. */
+  mat(color, opts) { const m = patchCharacter(lambert(color, opts), { rim: 1.15, key: 'boss' }); this.mats.push(m); return m; }
   register() {
     if (this.registered) return;
     const E = this.game.sys.enemies;
@@ -2439,7 +2440,7 @@ class RootBoss extends BossBase {
       this.floorMesh.setColorAt(k, _col.setRGB(shade, shade * 0.98, shade * 0.95));
     });
     this.catchFloor = physics.addCollider({ type: 'cyl', x: A.x, z: A.z, r: A.r + 3, y0: A.y - F.drop - 1, y1: A.y - F.drop, surface: 'stone', tag: 'root.catch' });
-    const pit = new THREE.Mesh(new THREE.CircleGeometry(A.r + 3, 40), new THREE.MeshLambertMaterial({ color: '#141317' }));
+    const pit = new THREE.Mesh(new THREE.CircleGeometry(A.r + 3, 40), new THREE.MeshLambertMaterial({ color: '#3d3a42' })); // 바닥 아래 구덩이: 판보다 어둡되 검게 뭉개지지 않게
     pit.rotation.x = -Math.PI / 2; pit.position.set(A.x, A.y - F.drop + 0.01, A.z);
     this.game.scene.add(pit);
     this.pit = pit;

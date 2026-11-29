@@ -519,7 +519,7 @@ export const natureSystem = {
 
     // ---- instanced scatter layers
     const mat = (o = {}) => natureMaterial(o);
-    const treeMat = mat({ sway: 0.12, swayH: 7 });
+    const treeMat = mat({ sway: 0.12, swayH: 7, fill: 0.6 });
     const stillMat = mat({});
     const moldMat = mat({ glowBase: 0.1, glowNight: 0.9 });
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = V(), p = V();
@@ -556,8 +556,8 @@ export const natureSystem = {
     for (const it of [...plan.scatter.statueStand, ...plan.scatter.statueKneel]) col({ type: 'cyl', x: it.x, z: it.z, r: 0.4 * it.s, y0: it.y - 0.5, y1: it.y + (it.kneel ? 1.2 : 1.9) * it.s, surface: 'ice' });
 
     // ---- ground cover
-    const coverMat = mat({ sway: 0.1, swayH: 0.8, fadeNear: 70, fadeFar: 95 });
-    const reedMat = mat({ sway: 0.16, swayH: 2, fadeNear: 80, fadeFar: 105 });
+    const coverMat = mat({ sway: 0.1, swayH: 0.8, fadeNear: 70, fadeFar: 95, fill: 0.9 });
+    const reedMat = mat({ sway: 0.16, swayH: 2, fadeNear: 80, fadeFar: 105, fill: 0.9 });
     const moldSmall = mat({ glowBase: 0.15, glowNight: 1.0, fadeNear: 60, fadeFar: 80 });
     const A = LM.ABYSS;
     this.cover = new GroundCover(scene, [

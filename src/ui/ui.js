@@ -1,4 +1,6 @@
 // Core DOM UI helpers shared by every screen: toasts, interaction prompt, banner, subtitles, fade, modal stack.
+import { plain } from '../data/strings.js';
+
 export class UI {
   constructor(game) {
     this.game = game;
@@ -31,6 +33,7 @@ export class UI {
 
   /** Short notification. kind: '' | 'gold' */
   toast(text, kind = '', ms = 2600) {
+    text = plain(this.game, text); // 자유 탐험: 진액 → 경험치, 소금(화폐) → 은화
     const el = document.createElement('div');
     el.className = 'toast ' + kind;
     el.textContent = text;

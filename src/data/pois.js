@@ -30,12 +30,13 @@ export const POI_RULES = {
   beamShowR: 460,       // 빛기둥이 보이는 거리
   tierMul: 0.12,        // 진행 단계(1~6)마다 경험치·은화 +12%
   repeatMul: 0.25,      // 다시 소탕했을 때의 경험치·은화 비율
+  xpMul: 0.4,           // 표의 경험치에 곱한다(은화는 그대로). 장소 60% + 보스 4 + 처치 300회가 레벨 21쯤에 오게 맞춘 값(tools/openworld.test.mjs)
 };
 
 /** 진행 단계에 맞춘 경험치·은화. first=false 면 다시 소탕한 보상(적게). */
 export function poiPayout(P, tier = 1, first = true) {
   const k = (1 + POI_RULES.tierMul * (Math.max(1, Math.min(6, tier | 0)) - 1)) * (first ? 1 : POI_RULES.repeatMul);
-  return { xp: Math.round((P.reward?.xp || 0) * k), coin: Math.round((P.reward?.coin || 0) * k) };
+  return { xp: Math.round((P.reward?.xp || 0) * k * (POI_RULES.xpMul ?? 1)), coin: Math.round((P.reward?.coin || 0) * k) };
 }
 
 // <poi-table>
