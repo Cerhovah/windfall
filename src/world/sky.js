@@ -133,6 +133,8 @@ void main() {
 const _tmpC = new THREE.Color();
 const _sd = { x: 0, y: 0, z: 0 };
 
+const LIGHT_GAIN = Math.PI; // 조명 보정
+const DAY_VIEW = 430;        // 낮 기본 가시거리(m). 밤과 숲은 따로 짙다
 export class Sky {
   constructor(scene, renderer) {
     this.scene = scene;
@@ -357,8 +359,9 @@ export class Sky {
 
     this.sun.color.copy(c.sun);
     if (night > 0.5) this.sun.color.lerp(_tmpC.set('#5a6478'), 0.6);
-    this.sun.intensity = c.sunI * (1 - this.dim);
-    this.hemi.intensity = c.hemi;
+    // three r155+ uses physical light units (diffuse ×1/π): without this gain the ground renders near black at noon.
+    this.sun.intensity = c.sunI * (1 - this.dim) * LIGHT_GAIN;
+    this.hemi.intensity = c.hemi * LIGHT_GAIN;
     this.hemi.color.copy(this._hemiSky).lerp(c.top, 0.25);
     this.hemi.groundColor.copy(this._hemiGround);
     const lightDir = this.sunDir.y > -0.03 ? this.sunDir : _tmpV.copy(this.sunDir).negate(); // moon light at night
@@ -372,7 +375,7 @@ export class Sky {
     if (fog && fog.isFog && !interior) {
       const dens = Math.max(0.2, this.fogMul) * Math.max(0.05, this.weatherFogMul) * Math.max(0.4, rMul) / 2.8;
       const lanternOn = this.lantern || !!this.game?.player?.lantern;
-      const farDay = (175 * (1.35 - 0.35 * this.gray)) / dens;
+      const farDay = (DAY_VIEW * (1.35 - 0.35 * this.gray)) / dens; // 낮에는 멀리 보여야 '저기 가 보고 싶다'가 생긴다
       // 밤 시야 (trait '야간 근무자의 눈' etc.): stats.derived.nightVision widens night sight (0.15 → +15 %)
       const nv = Math.max(0, Math.min(1, +(this.game?.sys?.stats?.derived?.nightVision) || 0));
       const farNight = ((lanternOn ? 60 : 25) * (1 + nv)) / Math.sqrt(dens);

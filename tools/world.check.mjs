@@ -117,7 +117,7 @@ const events = []; const g = { events: { emit: (n, e) => events.push([n, e]) }, 
 sky.bindGame(g);
 sky.gray = 1; sky.day = 2; sky.setTime(12); sky.update(0.016, cam, focus);
 const dayFar = scene.fog.far;
-ok(dayFar > 140 && dayFar < 200, 'day sight ≈160 m: ' + dayFar.toFixed(0));
+ok(dayFar > 380 && dayFar < 480, 'day sight ≈430 m: ' + dayFar.toFixed(0));
 sky.day = 3; sky.setTime(23); sky.update(0.016, cam, focus);
 ok(sky.bloodMoon && sky.extraFogColor && sky.extraFogColor.getHexString() === '3a1414', 'blood moon night 3');
 ok(events.some(([n, e]) => n === 'sky:bloodMoon' && e.on), 'blood moon event');
