@@ -15,17 +15,17 @@ const { directorSystem: D } = await import('../src/systems/director.js');
 
 /** 성향: hit = 적 공격이 닿았을 때 맞을 확률, avoid = 피하는 방법 비율, dmg = 0.8초마다 가장 가까운 적에게 주는 피해 */
 const PROFILES = {
-  '고전(많이 맞음)': { hit: 0.6, avoid: { dodge: 0.7, block: 0.3 }, dmg: 14, heavyEvery: 0 },
-  '보통': { hit: 0.28, avoid: { dodge: 0.6, block: 0.25, parry: 0.15 }, dmg: 24, heavyEvery: 5 },
-  '숙련(완벽 회피)': { hit: 0.04, avoid: { just: 0.5, parry: 0.3, dodge: 0.2 }, dmg: 38, heavyEvery: 4 },
+  '고전(많이 맞음)': { hit: 0.6, avoid: { dodge: 0.7, block: 0.3 }, dmg: 8, heavyEvery: 0 },
+  '보통': { hit: 0.28, avoid: { dodge: 0.6, block: 0.25, parry: 0.15 }, dmg: 13, heavyEvery: 5 },
+  '숙련(완벽 회피)': { hit: 0.04, avoid: { just: 0.5, parry: 0.3, dodge: 0.2 }, dmg: 19, heavyEvery: 4 },
 };
 /** 같은 조우 순서(초, [종류, 수]...). 들판 스폰 구역 f0b 안, 5화. */
 const SCHEDULE = [
-  [10, [['chaff', 3]]],
-  [55, [['shell', 2], ['chaff', 2]]],
-  [115, [['chaff', 4], ['shell', 1]]],
-  [170, [['wolf', 3]]],
-  [225, [['shell', 2], ['chaff', 3]]],
+  [10, [['chaff', 4]]],
+  [55, [['shell', 2], ['chaff', 3]]],
+  [115, [['chaff', 5], ['shell', 1]]],
+  [170, [['wolf', 4]]],
+  [220, [['shell', 3], ['chaff', 3]]],
 ];
 const DURATION = 300, DT = 1 / 60, HOME = [-440, 530];
 
@@ -41,7 +41,7 @@ function run(name, prof) {
   };
   const p = new Walker(events); p.game = game; game.player = p;
   p.pos.set(HOME[0], 0, HOME[1]); p.yaw = 0; p.hp = p.hpMax;
-  const S = { attacks: 0, hits: 0, avoided: 0, deaths: 0, kills: 0, flasks: 0, punish: 0, calls: 0, feints: 0, variants: 0, morale: 0, reinforce: 0, reinforced: 0, ambush: 0, phaseT: { buildup: 0, peak: 0, relief: 0 }, tokT: 0, tokSum: 0, aggSum: 0, intSum: 0, intMax: 0, combatT: 0, tok: { 1: 0, 2: 0, 3: 0 } };
+  const S = { attacks: 0, hits: 0, avoided: 0, deaths: 0, kills: 0, flasks: 0, punish: 0, calls: 0, feints: 0, variants: 0, morale: 0, reinforce: 0, reinforced: 0, ambush: 0, phaseT: { buildup: 0, peak: 0, relief: 0 }, enemySec: 0, tokT: 0, tokSum: 0, aggSum: 0, intSum: 0, intMax: 0, combatT: 0, tok: { 1: 0, 2: 0, 3: 0 } };
   let deadT = 0;
   const pick = (table) => { let r = gen(); for (const k in table) { r -= table[k]; if (r <= 0) return k; } return Object.keys(table)[0]; };
   game.sys.combat = {
@@ -89,7 +89,7 @@ function run(name, prof) {
       let i = 0;
       for (const [kind, n] of SCHEDULE[next][1]) for (let k = 0; k < n; k++, i++) {
         const a = (i / 6) * Math.PI * 2 + next, r = 9 + (i % 3) * 1.5;
-        E.spawn(kind, p.pos.x + Math.sin(a) * r, p.pos.z + Math.cos(a) * r, { aggro: true, noBurrow: true, leader: k === 0 && n >= 3, packId: 'enc' + next, tagName: '박정우' });
+        E.spawn(kind, p.pos.x + Math.sin(a) * r, p.pos.z + Math.cos(a) * r, { aggro: true, noBurrow: true, noCorpse: true, leader: k === 0 && n >= 3, packId: 'enc' + next, tagName: '박정우' });
       }
       next++;
     }
@@ -113,7 +113,7 @@ function run(name, prof) {
     D.update(DT, game);
     const d = D.core;
     S.phaseT[d.phase] += DT; S.intSum += d.intensity; S.intMax = Math.max(S.intMax, d.intensity);
-    if (E.aggroCount > 0) { S.combatT += DT; S.tokSum += d.tokens() * DT; S.aggSum += d.aggression() * DT; S.tok[d.tokens()] += DT; }
+    if (E.aggroCount > 0) { S.enemySec += E.aggroCount * DT; S.combatT += DT; S.tokSum += d.tokens() * DT; S.aggSum += d.aggression() * DT; S.tok[d.tokens()] += DT; }
     const sec = Math.round(t / DT);
     if (sec % 120 === 0) curve.push(d.intensity);
     if (sec % 900 === 0) rows.push(`${String(Math.round(t)).padStart(4)}s  ${d.phase.padEnd(7)}  I ${d.intensity.toFixed(2)}  공격권 ${d.tokens()}  압박 ${d.aggression().toFixed(2)}  어그로 ${String(E.aggroCount).padStart(2)}  체력 ${String(Math.round((p.hp / p.hpMax) * 100)).padStart(3)}%  병 ${game.state.items.flask}  실력 ${d.skill.toFixed(2)}${d.strong ? ' 강함' : d.struggling ? ' 몰림' : ''}`);
@@ -129,15 +129,15 @@ function run(name, prof) {
   const c = Math.max(1e-6, S.combatT);
   console.log(`단계 비율  고조 ${pct(S.phaseT.buildup)} · 절정 ${pct(S.phaseT.peak)} · 이완 ${pct(S.phaseT.relief)}   절정 ${D.core.stats.peaks}회 · 이완 ${D.core.stats.reliefs}회`);
   console.log(`교전 ${S.combatT.toFixed(0)}초  평균 긴장도 ${(S.intSum / (DURATION / DT)).toFixed(2)} (최고 ${S.intMax.toFixed(2)})  평균 공격권 ${(S.tokSum / c).toFixed(2)} [1: ${Math.round((S.tok[1] / c) * 100)}% · 2: ${Math.round((S.tok[2] / c) * 100)}% · 3: ${Math.round((S.tok[3] / c) * 100)}%]  평균 압박 배율 ${(S.aggSum / c).toFixed(2)}`);
-  console.log(`적 공격 ${S.attacks}회 (교전 1분당 ${((S.attacks / c) * 60).toFixed(1)})  맞음 ${S.hits} · 피함 ${S.avoided}  사망 ${S.deaths}  병 ${S.flasks}  처치 ${S.kills}`);
+  console.log(`적 공격 ${S.attacks}회 (교전 1분당 ${((S.attacks / c) * 60).toFixed(1)}, 적 한 체가 1분에 ${((S.attacks / Math.max(1, S.enemySec)) * 60).toFixed(1)}회)  맞음 ${S.hits} · 피함 ${S.avoided}  사망 ${S.deaths}  병 ${S.flasks}  처치 ${S.kills}`);
   console.log(`증원 ${S.reinforce}회 · 매복 ${S.ambush}회 · 추가 ${S.reinforced}체 (호출 시도 ${S.calls}회)  응징 돌진 ${S.punish}  속임 동작 ${S.feints} · 변형 공격 ${S.variants}  사기 붕괴 ${S.morale}`);
-  return { name, S, stats: { ...D.core.stats }, avgTok: S.tokSum / c, avgAgg: S.aggSum / c, avgInt: S.intSum / (DURATION / DT), atkPerMin: (S.attacks / c) * 60 };
+  return { name, S, stats: { ...D.core.stats }, avgTok: S.tokSum / c, avgAgg: S.aggSum / c, avgInt: S.intSum / (DURATION / DT), atkPerMin: (S.attacks / c) * 60, perEnemy: (S.attacks / Math.max(1, S.enemySec)) * 60 };
 }
 
 const out = [];
 for (const [name, prof] of Object.entries(PROFILES)) out.push(run(name, prof));
 console.log('\n=== 비교 ===');
-for (const r of out) console.log(`${r.name.padEnd(12)}  평균 긴장도 ${r.avgInt.toFixed(2)}  평균 공격권 ${r.avgTok.toFixed(2)}  압박 ${r.avgAgg.toFixed(2)}  적 공격/분 ${r.atkPerMin.toFixed(1)}  이완 ${r.stats.reliefs}회  증원·호출·매복 ${r.stats.reinforce}/${r.stats.calls}/${r.stats.ambush} (+${r.stats.spawned}체)  사망 ${r.S.deaths}`);
+for (const r of out) console.log(`${r.name.padEnd(12)}  평균 긴장도 ${r.avgInt.toFixed(2)}  평균 공격권 ${r.avgTok.toFixed(2)}  압박 ${r.avgAgg.toFixed(2)}  적 공격/교전 1분 ${r.atkPerMin.toFixed(1)}  이완 ${r.stats.reliefs}회  증원·호출·매복 ${r.stats.reinforce}/${r.stats.calls}/${r.stats.ambush} (+${r.stats.spawned}체)  사망 ${r.S.deaths}`);
 const [weak, , strong] = out;
 const okDiff = strong.avgTok > weak.avgTok && strong.avgAgg > weak.avgAgg && weak.avgInt > strong.avgInt;
 const okRelief = out.every((r) => r.stats.reliefs >= 1);

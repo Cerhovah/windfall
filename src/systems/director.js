@@ -8,9 +8,9 @@ import { height as terrainHeight, regionAt } from '../world/heightfield.js';
 
 export const DIRECTOR = {
   // intensity 가중치(합 1)
-  wDmg: 0.36, wHp: 0.20, wThreat: 0.12, wPress: 0.12, wFlask: 0.08, wDeath: 0.12,
+  wDmg: 0.30, wHp: 0.16, wThreat: 0.18, wPress: 0.18, wFlask: 0.08, wDeath: 0.10,
   dmgGain: 1.6, dmgHalf: 6,        // 최근 피해: 최대 체력 대비 비율 × gain, 반감기(초)
-  pressGain: 0.05, pressHalf: 5,   // 적 예비동작 하나당
+  pressGain: 0.07, pressHalf: 5,   // 적 예비동작 하나당
   deathGain: 0.5, deathHalf: 240,  // 최근 사망
   rise: 1.2, fall: 0.12, fallCalm: 0.2,
   peakAt: 0.6, overloadAt: 0.88,
@@ -44,7 +44,7 @@ export class DirectorCore {
     this.dmgHeat = 0; this.pressHeat = 0; this.deathHeat = 0;
     this.skill = 0.5; this.strong = false; this.struggling = false; this._struggleT = 0;
     this.diff = 0; this.neutral = false;
-    this.fightT = 0; this.calmT = 999; this.sinceRest = 999;
+    this.fightT = 0; this.calmT = 0; this.sinceRest = 0; // 새 게임·불러오기 직후에는 조용한 시간을 처음부터 센다
     this.cycle = 0; this.cycleBudget = 1; this.restBudget = 2;
     this.reinforceCd = 0; this.ambushT = 0;
     this.stats = { peaks: 0, reliefs: 0, reinforce: 0, ambush: 0, calls: 0, spawned: 0 };
@@ -57,7 +57,7 @@ export class DirectorCore {
   /** kind: 'dodge'|'parry'|'block'|'just'|'perfect' */
   noteAvoid(kind) { const t = kind === 'block' ? 0.6 : 1, a = kind === 'just' || kind === 'perfect' ? 0.15 : 0.08; this.skill += (t - this.skill) * a; }
   noteDeath() { this.deathHeat = clamp(this.deathHeat + DIRECTOR.deathGain, 0, 1); this.dmgHeat = 0; this.pressHeat = 0; this.intensity = 0; this._setPhase('relief'); }
-  noteRest() { this.sinceRest = 0; this.restBudget = 2 + Math.round(2 * this.diff); this.dmgHeat = 0; this.pressHeat = 0; }
+  noteRest() { this.sinceRest = 0; this.calmT = 0; this.restBudget = 2 + Math.round(2 * this.diff); this.dmgHeat = 0; this.pressHeat = 0; }
 
   /**
    * inp: {hpPct, flasks, flaskMax, aggro(어그로 수), threat(정예 2로 센 가중 수), diff(0..1), neutral(보스·연출 중)}
@@ -95,7 +95,8 @@ export class DirectorCore {
     if (this.neutral) return; // 보스·연출 중에는 순환을 멈춘다(토큰 2, 배율 1)
     if (this.phase === 'buildup') {
       if (inCombat) this.buildT += dt;
-      if (inCombat && (this.intensity >= C.peakAt || this.buildT >= lerp(C.buildMax[0], C.buildMax[1], this.diff))) this._setPhase('peak');
+      // 잘 싸우는 플레이어는 고조가 짧다(더 빨리 절정으로 올린다)
+      if (inCombat && (this.intensity >= C.peakAt || this.buildT >= lerp(C.buildMax[0], C.buildMax[1], this.diff) * (this.strong ? 0.6 : 1))) this._setPhase('peak');
     } else if (this.phase === 'peak') {
       const dur = lerp(C.peakDur[0], C.peakDur[1], this.diff) * (this.strong ? 1.2 : 1) * (this.struggling ? 0.6 : 1);
       if (this.phaseT >= dur || this.intensity >= C.overloadAt || (!inCombat && this.calmT > 3)) this._setPhase('relief');

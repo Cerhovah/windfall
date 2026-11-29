@@ -535,7 +535,7 @@ export const enemiesSystem = {
     this.glints = mkPoints(8, 0.85, false);
     this.glows = mkPoints(4, 1.6, true);
     // 정예 접사 표식(머리 위 점, 드로콜 1)과 정예 이름표(인스턴스 6, 드로콜 1)
-    this.auras = mkPoints(16, 0.5, true);
+    this.auras = mkPoints(16, 0.7, true);
     this._buildEliteTags(game);
   },
 
@@ -546,7 +546,7 @@ export const enemiesSystem = {
     cv.width = 256; cv.height = 256; // 8줄 × 32px
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const g = new THREE.PlaneGeometry(1.6, 0.2);
+    const g = new THREE.PlaneGeometry(2.2, 0.275);
     const attr = new THREE.InstancedBufferAttribute(new Float32Array(6), 1);
     attr.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('aTag', attr);
@@ -740,6 +740,10 @@ export const enemiesSystem = {
       // 가장 오래된 시체를 먼저 비우고, 그래도 없으면 실패
       let old = null;
       for (const e of this.ents) if (e.kind === kind && !e.alive && (!old || e.corpseT > old.corpseT)) old = e;
+      // 교전용 스폰(어그로·증원·분열)은 멀리서 잠든 스폰 지점 개체 하나를 밀어내고 자리를 얻는다
+      if (!old && (opts.aggro || opts.source || opts.split)) {
+        for (const e of this.ents) if (e.kind === kind && e.alive && !e.aggro && e.site && !e.persistent && e.dist > 25 && (!old || e.dist > old.dist)) old = e;
+      }
       if (old) this._free(old); else return null;
     }
     const e = this.freeEnts.pop() || new Enemy();
@@ -1163,7 +1167,11 @@ export const enemiesSystem = {
     if (!e.def.pack && (e.leader || e.isElite)) this._morale(e, e.isElite ? 'elite' : 'leader');
     else if (exec) this._morale(e, 'execute');
     if (e.splits) this._split(e);
-    if (e.volatile && hit?.kind !== 'fall') { e.noCorpse = true; this._go(e, 'volatile'); this._snd('tellDrum', e, 1); }
+    if (e.volatile && hit?.kind !== 'fall') {
+      e.noCorpse = true;
+      this._go(e, 'volatile');
+      this._snd('tellDrum', e, 1);
+    }
     if (g.player?.lockTarget === e) { /* walker drops dead targets on its own */ }
     // 무리 우두머리
     if (e.def.pack && e.leader) {
@@ -2050,7 +2058,8 @@ export const enemiesSystem = {
     this.tokens.release(e); e.token = false;
     this._go(e, 'call');
     this.game.events?.emit('enemy:call', { enemy: e, pos: e.pos, duration: TACTICS.callTime });
-    this._snd(e.kind === 'wolf' ? 'wolfHowl' : 'enemyScreech', e);
+    const howl = e.def.pack;
+    this._snd(howl ? 'wolfHowl' : 'enemyScreech', e);
     return true;
   },
 
@@ -2606,7 +2615,7 @@ export const enemiesSystem = {
       }
       // 정예 이름표(카메라를 향하는 판)
       if (eT && camQ && e.alive && e.eTagRow >= 0 && eTagN < 6 && e.dist < 26) {
-        _m.compose(_p.set(e.pos.x, e.pos.y + e.yOff + e.height + 0.62 + (e.affixes.length > 1 ? 0.3 : 0), e.pos.z), camQ, _s.set(1, 1, 1));
+        _m.compose(_p.set(e.pos.x, e.pos.y + e.yOff + e.height + 0.7 + (e.affixes.length > 1 ? 0.3 : 0), e.pos.z), camQ, _s.set(1, 1, 1));
         eT.mesh.setMatrixAt(eTagN, _m);
         eT.attr.setX(eTagN, e.eTagRow);
         eTagN++;

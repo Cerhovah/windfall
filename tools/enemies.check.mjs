@@ -394,7 +394,7 @@ section('연출가(순수 로직)');
   const weak = { hpPct: 0.25, flasks: 0, flaskMax: 3, aggro: 3, threat: 3, diff: 0.4, neutral: false };
   for (let i = 0; i < 5; i++) { s.noteDamage(0.2); s.step(0.5, weak); }
   ok(s.struggling && s.tokens() === 1, '몰린 플레이어: 공격권 1');
-  ok(s.intensity > 0.6, '몰리면 intensity가 높다: ' + s.intensity.toFixed(2));
+  ok(s.intensity > 0.5, '몰리면 intensity가 높다: ' + s.intensity.toFixed(2));
   ok(s.wantReinforce() === 0 && s.wantCall() === 0, '몰린 플레이어에게는 증원 없음');
   ok(s.eliteBonus() < 1 && c.eliteBonus() >= 1, '정예 확률 배율');
   s.noteDeath();
@@ -823,7 +823,7 @@ section('연출가 시스템(증원·매복 규칙)');
   // director:phase 이벤트
   D.core.reset(); phases.length = 0;
   E.aggroCount = 3; E.threat = 3; p.hp = p.hpMax * 0.2; g2.state.items.flask = 0;
-  for (let i = 0; i < 40; i++) { g2.events.emit('player:hurt', { dmg: p.hpMax * 0.1 }); D.update(0.25, g2); if (phases.length) break; }
+  for (let i = 0; i < 40; i++) { g2.events.emit('player:hurt', { dmg: p.hpMax * 0.1 }); g2.events.emit('enemy:windup', {}); g2.events.emit('enemy:windup', {}); D.update(0.25, g2); if (phases.length) break; }
   ok(phases.length >= 1 && phases[0].phase === 'peak' && phases[0].intensity >= 0.5, 'director:phase {phase, intensity}: ' + JSON.stringify(phases[0]));
   ok(D.tokens() === 1 && D.intensity === D.core.intensity && D.phase === 'peak', 'game.sys.director 공개 값');
   const dbg = D.debug();
