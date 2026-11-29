@@ -147,7 +147,7 @@ ok(heartBpm(0.5) === null && near(heartBpm(0.3 - 1e-9), 70, 1e-4) && near(heartB
   // weaponFx init on the avatar socket
   const game = { scene, avatar: av, player: { weaponId: 'sickle', state: 'idle', weaponSeg: p.weaponSeg, attack: null, pos: p.pos }, mode: 'play', camera: new THREE.PerspectiveCamera(), renderer: { domElement: { height: 900 } } };
   weaponFxSystem.init(game);
-  ok(av.handSocket.children.length === 1 && Object.keys(weaponFxSystem.meshes).length === 4, 'four weapon meshes on the hand socket');
+  ok(av.handSocket.children.length === 1 && Object.keys(weaponFxSystem.meshes).length === Object.keys(WEAPONS).length, 'one weapon mesh per weapon on the hand socket');
   weaponFxSystem.update(1 / 60, game);
   ok(weaponFxSystem.meshes.sickle.visible && !weaponFxSystem.meshes.pipe.visible, 'current weapon visible');
   game.player.attack = { kind: 'light' }; p.weaponSeg.active = true;
@@ -719,7 +719,7 @@ for (const [id, W] of Object.entries(WEAPONS)) {
   }
   // 12 / 15. probes on the real Walker + combat system: light-chain uptime 45-55 %, boss damage spread <= 15 %, pipe = poise tool
   {
-    const BUILD = { pipe: [20, 12], sickle: [11, 21], harpoon: [15, 17], axe: [20, 12] }; // same investment (ripen 10, weapon +3)
+    const BUILD = { pipe: [20, 12], sickle: [11, 21], harpoon: [15, 17], axe: [20, 12], daggers: [11, 21], greatsword: [20, 12], mace: [20, 12], spear: [13, 19], chain: [13, 19] }; // same investment (ripen 10, weapon +3)
     const nextLight = (w) => { const L = w.weapon.light; return L[(w.attack || w.comboT > 0) ? (w.combo + 1) % L.length : 0]; };
     const P = {
       light: (w) => (w.stamina >= nextLight(w).stamina ? 'light' : null),

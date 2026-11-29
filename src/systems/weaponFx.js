@@ -260,7 +260,87 @@ function buildAxe() {
   return { parts, tip: 1.0 };
 }
 
-const BUILDERS = { pipe: buildPipe, sickle: buildSickle, harpoon: buildHarpoon, axe: buildAxe };
+// ---- open-world weapons (data/weapons.js: daggers, greatsword, mace, spear, chain)
+function buildDaggers() {
+  const parts = [];
+  // main-hand blade plus the twin held reversed along the forearm (one mesh: the off hand is not rigged for a weapon)
+  for (const [ox, dir] of [[0, 1], [0.05, -1]]) {
+    const r = dir < 0 ? [0, 0, Math.PI] : [0, 0, 0];
+    parts.push({ geo: new THREE.CylinderGeometry(0.018, 0.02, 0.14, 6), color: C.tape, m: xform([ox, 0, dir < 0 ? -0.03 : 0], r) });
+    parts.push({ geo: new THREE.BoxGeometry(0.09, 0.018, 0.03), color: C.ironDark, m: xform([ox, 0.08 * dir, dir < 0 ? -0.03 : 0], r) });
+    const s = new THREE.Shape();
+    s.moveTo(-0.026, 0.09); s.lineTo(0.026, 0.09); s.lineTo(0.02, 0.4); s.lineTo(0, 0.52); s.lineTo(-0.02, 0.4); s.lineTo(-0.026, 0.09);
+    parts.push({ geo: new THREE.ExtrudeGeometry(s, { depth: 0.01, bevelEnabled: false, curveSegments: 1 }), color: dir < 0 ? C.iron : C.edge, m: xform([ox, 0, dir < 0 ? -0.025 : -0.005], r) });
+  }
+  return { parts, tip: 0.52 };
+}
+
+function buildGreatsword() {
+  const parts = [];
+  parts.push({ geo: new THREE.CylinderGeometry(0.024, 0.026, 0.42, 6), color: C.tape, m: xform([0, -0.06, 0]) });
+  parts.push({ geo: new THREE.CylinderGeometry(0.04, 0.03, 0.06, 6), color: C.ironDark, m: xform([0, -0.3, 0]) });
+  parts.push({ geo: new THREE.BoxGeometry(0.36, 0.045, 0.05), color: C.ironDark, m: xform([0, 0.17, 0]) });
+  const s = new THREE.Shape();
+  s.moveTo(-0.07, 0.19); s.lineTo(0.07, 0.19); s.lineTo(0.062, 1.5); s.lineTo(0, 1.7); s.lineTo(-0.062, 1.5); s.lineTo(-0.07, 0.19);
+  parts.push({ geo: new THREE.ExtrudeGeometry(s, { depth: 0.022, bevelEnabled: false, curveSegments: 1 }), color: C.iron, m: xform([0, 0, -0.011]) });
+  // fuller and a chipped, rust-eaten edge
+  parts.push({ geo: new THREE.BoxGeometry(0.03, 1.1, 0.028), color: C.steelDark, m: xform([0, 0.8, 0]) });
+  parts.push({ geo: new THREE.BoxGeometry(0.02, 0.5, 0.026), color: C.edge, m: xform([0.062, 1.1, 0]) });
+  parts.push({ geo: new THREE.BoxGeometry(0.02, 0.4, 0.026), color: C.edge, m: xform([-0.064, 0.6, 0]) });
+  parts.push({ geo: new THREE.BoxGeometry(0.05, 0.12, 0.03), color: C.rust, m: xform([0.045, 0.42, 0]) });
+  return { parts, tip: 1.7 };
+}
+
+function buildMace() {
+  const parts = [];
+  parts.push({ geo: new THREE.CylinderGeometry(0.022, 0.028, 0.9, 6), color: C.ironDark, m: xform([0, 0.3, 0]) });
+  parts.push({ geo: new THREE.CylinderGeometry(0.03, 0.03, 0.2, 6), color: C.tape, m: xform([0, -0.05, 0]) });
+  // the reaper's lantern cage as the head: a dark frame around a dull ember core
+  parts.push({ geo: new THREE.CylinderGeometry(0.1, 0.085, 0.22, 6), color: C.iron, m: xform([0, 0.86, 0]) });
+  parts.push({ geo: new THREE.CylinderGeometry(0.055, 0.055, 0.18, 5), color: '#9a5a2c', m: xform([0, 0.86, 0]) });
+  parts.push({ geo: new THREE.ConeGeometry(0.11, 0.1, 6), color: C.ironDark, m: xform([0, 1.02, 0]) });
+  parts.push({ geo: new THREE.CylinderGeometry(0.11, 0.11, 0.03, 6), color: C.ironDark, m: xform([0, 0.74, 0]) });
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    parts.push({ geo: new THREE.ConeGeometry(0.025, 0.09, 4), color: C.edge, m: xform([Math.cos(a) * 0.12, 0.86, Math.sin(a) * 0.12], [Math.sin(a) * Math.PI / 2, 0, -Math.cos(a) * Math.PI / 2]) });
+  }
+  return { parts, tip: 1.05 };
+}
+
+function buildSpear() {
+  const parts = [];
+  parts.push({ geo: new THREE.CylinderGeometry(0.02, 0.024, 2.1, 6), color: C.wood, m: xform([0, 0.55, 0]) });
+  parts.push({ geo: new THREE.CylinderGeometry(0.028, 0.028, 0.3, 6), color: C.tape, m: xform([0, 0.0, 0]) });
+  parts.push({ geo: new THREE.CylinderGeometry(0.03, 0.022, 0.1, 6), color: C.ironDark, m: xform([0, 1.62, 0]) });
+  const s = new THREE.Shape();
+  s.moveTo(-0.014, 1.66); s.lineTo(0.014, 1.66); s.lineTo(0.05, 1.8); s.lineTo(0, 2.08); s.lineTo(-0.05, 1.8); s.lineTo(-0.014, 1.66);
+  parts.push({ geo: new THREE.ExtrudeGeometry(s, { depth: 0.014, bevelEnabled: false, curveSegments: 1 }), color: C.iron, m: xform([0, 0, -0.007]) });
+  parts.push({ geo: new THREE.BoxGeometry(0.012, 0.3, 0.018), color: C.edge, m: xform([0, 1.86, 0]) });
+  // a faded soldier's pennant tied under the head
+  parts.push({ geo: new THREE.BoxGeometry(0.16, 0.09, 0.006), color: '#6e4038', m: xform([0.09, 1.55, 0], [0, 0, -0.25]) });
+  parts.push({ geo: new THREE.CylinderGeometry(0.026, 0.026, 0.05, 6), color: C.rust, m: xform([0, -0.5, 0]) });
+  return { parts, tip: 2.08 };
+}
+
+function buildChain() {
+  const parts = [];
+  parts.push({ geo: new THREE.CylinderGeometry(0.024, 0.026, 0.3, 6), color: C.wood, m: xform([0, 0, 0]) });
+  parts.push({ geo: new THREE.CylinderGeometry(0.032, 0.032, 0.04, 6), color: C.ironDark, m: xform([0, 0.16, 0]) });
+  // links drawn stiff along the swing line (the hit segment is a straight line too), alternating a quarter turn
+  const n = 15;
+  for (let i = 0; i < n; i++) {
+    const y = 0.25 + i * 0.125;
+    parts.push({ geo: new THREE.TorusGeometry(0.038, 0.011, 3, 6), color: i % 3 === 2 ? C.rust : C.iron, m: xform([0, y, 0], [0, i % 2 ? Math.PI / 2 : 0, 0], [0.7, 1.5, 1]) });
+  }
+  // weighted hooked head
+  parts.push({ geo: new THREE.CylinderGeometry(0.04, 0.05, 0.12, 6), color: C.ironDark, m: xform([0, 2.14, 0]) });
+  parts.push({ geo: new THREE.ConeGeometry(0.04, 0.16, 4), color: C.edge, m: xform([0, 2.27, 0]) });
+  parts.push({ geo: new THREE.ConeGeometry(0.02, 0.12, 3), color: C.edge, m: xform([0.05, 2.12, 0], [0, 0, 2.5]) });
+  parts.push({ geo: new THREE.ConeGeometry(0.02, 0.12, 3), color: C.edge, m: xform([-0.05, 2.12, 0], [0, 0, -2.5]) });
+  return { parts, tip: 2.3 };
+}
+
+const BUILDERS = { pipe: buildPipe, sickle: buildSickle, harpoon: buildHarpoon, axe: buildAxe, daggers: buildDaggers, greatsword: buildGreatsword, mace: buildMace, spear: buildSpear, chain: buildChain };
 
 // ------------------------------------------------------------------ trail ribbon (16 verts = 8 samples x 2 edges)
 const TRAIL_N = 8, TRAIL_FADE = 0.12, TRAIL_ALPHA = 0.6, TRAIL_DT = 1 / 60;

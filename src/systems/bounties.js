@@ -1,0 +1,246 @@
+// 마을 게시판 의뢰 시스템. 표와 생성 규칙은 data/bounties.js, 게시판 구조물은 pois.js 의 고정물 메시에 들어 있다.
+// - 게시판 앞에서 E: 의뢰 3개를 보고 받는다. 받은 의뢰만 진행이 센다. 끝내면 그 자리에서 보상을 받는다.
+// - 끝낸 의뢰는 쉼터에서 쉬면 새 의뢰로 바뀐다.
+// - 상태: state.bounties = { seq: {마을: 번호}, list: {마을: [의뢰 3]}, done: 끝낸 수, track: 추적 중인 의뢰 id }
+// - 이야기 퀘스트가 추적 중이 아니면 화면 왼쪽 위 추적 칸(hud.setQuest)에 받은 의뢰 하나를 보여 준다.
+// - 이벤트: bounty:take {id, kind}, bounty:done {id, kind, village}
+import * as THREE from 'three';
+import { BOARDS, BOARD_BY_VILLAGE, SLOTS, makeBounty } from '../data/bounties.js';
+import { POI_BY_ID, POI_RULES } from '../data/pois.js';
+import { ENEMIES } from '../data/enemies.js';
+import { REGIONS } from '../data/regions.js';
+import { CHARMS, charmRankable, itemName } from '../data/items.js';
+import { charmsFrom } from '../data/loot.js';
+import { height, regionAt } from '../world/heightfield.js';
+import { h } from '../ui/ui.js';
+
+function sfx(game, name, opts) { try { game?.audio?.sfx?.(name, opts); } catch (_) { /* optional sound */ } }
+const regionOf = (x, z) => (Math.hypot(x, z) < 215 ? 5 : regionAt(x, z));
+
+export const bountiesSystem = {
+  name: 'bounties',
+  game: null,
+  _hudT: 0, _hudText: null,
+
+  init(game) {
+    this.game = game;
+    const ev = game.events;
+    ev.on('enemy:dead', (p) => this._onKill(p));
+    ev.on('poi:clear', (p) => this._onPoi(p, 'clear'));
+    ev.on('poi:discover', (p) => this._onPoi(p, 'discover'));
+    ev.on('rest', () => this._rotate());
+    if (game.addInteractable) {
+      const free = () => game.mode === 'play' && !game.physics?.interior && !game.ui?.modalOpen;
+      for (const B of BOARDS) {
+        const fx = B.x + Math.sin(B.yaw) * 1.0, fz = B.z + Math.cos(B.yaw) * 1.0;
+        game.addInteractable({
+          pos: new THREE.Vector3(fx, height(fx, fz) + 1, fz), radius: 3, priority: 0.3,
+          enabled: free,
+          label: () => { const n = this.board(B.village).filter((b) => b.state === 'open').length; return n ? `게시판 본다 · 새 의뢰 ${n}개` : '게시판 본다'; },
+          onInteract: () => this.open(B.village),
+        });
+      }
+    }
+  },
+
+  // ---------------------------------------------------------------- 상태
+  _st(state = this.game.state) {
+    let S = state.bounties;
+    if (!S || typeof S !== 'object' || Array.isArray(S)) S = state.bounties = {};
+    if (!S.seq || typeof S.seq !== 'object') S.seq = {};
+    if (!S.list || typeof S.list !== 'object') S.list = {};
+    if (typeof S.done !== 'number') S.done = 0;
+    return S;
+  },
+  _ctx(skip) {
+    const P = this.game.sys.pois, S = this._st(), taken = [];
+    for (const list of Object.values(S.list)) for (const b of list || []) if (b && b !== skip && b.poi && b.state !== 'done') taken.push(b.poi);
+    return {
+      cleared: (id) => !!P?.state?.(id)?.c, discovered: (id) => !!P?.state?.(id)?.d,
+      armed: (id) => (P?.armed && POI_BY_ID[id] ? P.armed(POI_BY_ID[id]) : true), taken,
+    };
+  },
+  _fill(state = this.game.state) {
+    const S = this._st(state);
+    for (const B of BOARDS) {
+      const list = Array.isArray(S.list[B.village]) ? S.list[B.village] : (S.list[B.village] = []);
+      for (let slot = 0; slot < SLOTS; slot++) {
+        const b = list[slot];
+        if (b && b.kind && b.reward && (!b.poi || POI_BY_ID[b.poi])) continue;
+        S.seq[B.village] = (S.seq[B.village] | 0) + 1;
+        list[slot] = makeBounty(B, slot, S.seq[B.village], this._ctx());
+      }
+      list.length = SLOTS;
+    }
+    return S;
+  },
+  onNewGame(state) { state.bounties = {}; this._fill(state); this._hudText = null; this._marker(null); },
+  onLoad(state) { this._fill(state); this._hudText = null; this._marker(null); },
+  onSave(state) { this._st(state); },
+
+  /** 쉬면: 끝낸 의뢰 자리에 새 의뢰가 붙는다. */
+  _rotate() {
+    const S = this._st();
+    for (const B of BOARDS) {
+      const list = S.list[B.village] || [];
+      for (let slot = 0; slot < SLOTS; slot++) {
+        if (list[slot]?.state !== 'done') continue;
+        S.seq[B.village] = (S.seq[B.village] | 0) + 1;
+        list[slot] = makeBounty(B, slot, S.seq[B.village], this._ctx(list[slot]));
+      }
+    }
+  },
+
+  // ---------------------------------------------------------------- 조회
+  /** 한 마을 게시판의 의뢰 3개(저장된 객체 그대로). */
+  board(village) { return this._fill().list[village] || []; },
+  /** 받아서 진행 중인 의뢰 */
+  active() { const out = []; for (const list of Object.values(this._st().list)) for (const b of list || []) if (b && b.state === 'taken') out.push(b); return out; },
+  /** 의뢰 제목·설명·보상 글 */
+  describe(b) {
+    const rn = REGIONS[b.region]?.name || '', P = b.poi ? POI_BY_ID[b.poi] : null;
+    let title = '', text = '';
+    if (b.kind === 'kill') { const nm = ENEMIES[b.enemy]?.name || b.enemy; title = `${nm} 처치`; text = `${rn}에서 ${nm} ${b.need}마리를 쓰러뜨린다.`; }
+    else if (b.kind === 'elite') { title = '정예 처치'; text = `${rn}에서 정예 적 ${b.need}마리를 쓰러뜨린다.`; }
+    else if (b.kind === 'camp') { title = '야영지 소탕'; text = `${rn}의 ${P?.name || '야영지'}에 모인 적을 모두 쓰러뜨린다.`; }
+    else if (b.kind === 'vista') { title = '전망 지점 찾기'; text = `${rn}의 전망 지점 "${P?.name || ''}"을 찾아간다.`; }
+    else if (b.kind === 'boss') { title = '숨은 우두머리 처치'; text = `${rn}의 숨은 우두머리 "${P?.boss?.name || ''}"을 쓰러뜨린다. 권장 레벨 ${P?.level || '?'}.`; }
+    const pay = this._pay(b);
+    const parts = [`경험치 ${pay.xp}`, `은화 ${pay.coin}`];
+    for (const [id, n] of b.reward.items || []) parts.push(`${itemName(id)} ${n}`);
+    const sh = this._shardOf(b);
+    if (sh) parts.push(`${CHARMS[sh].name} 조각 1`);
+    return { title, text, reward: parts.join(' · '), progress: b.need > 1 ? `${Math.min(b.have, b.need)} / ${b.need}` : '' };
+  },
+  _pay(b) {
+    const k = 1 + POI_RULES.tierMul * ((this.game.sys.progress?.tier?.() || 1) - 1);
+    return { xp: Math.round(b.reward.xp * k), coin: Math.round(b.reward.coin * k) };
+  },
+  _shardOf(b) {
+    if (!b.reward.shard || !b.enemy) return null;
+    const id = charmsFrom(b.enemy).find((c) => charmRankable(c));
+    return id || null;
+  },
+
+  // ---------------------------------------------------------------- 받기·진행·완료
+  take(village, slot) {
+    const b = this.board(village)[slot];
+    if (!b || b.state !== 'open') return false;
+    b.state = 'taken'; b.have = 0;
+    this._st().track = b.id;
+    sfx(this.game, 'quest', { volume: 0.5 });
+    this.game.events.emit('bounty:take', { id: b.id, kind: b.kind, village });
+    // 이미 이뤄진 조건(받기 전에 찾아 둔 전망 지점 등)은 곧바로 끝난다
+    if (b.poi) {
+      const s = this.game.sys.pois?.state?.(b.poi) || {};
+      if ((b.kind === 'vista' && (s.d || s.c)) || (b.kind === 'boss' && s.c)) this._complete(b);
+    }
+    this._hudT = 0;
+    return true;
+  },
+  _onKill(p) {
+    const e = p?.enemy;
+    if (!e || p.split || p.summoned) return;
+    const act = this.active();
+    if (!act.length) return;
+    const pos = p.pos || e.pos, reg = pos ? regionOf(pos.x, pos.z) : -1;
+    for (const b of act) {
+      if (b.region !== reg) continue;
+      if (b.kind === 'kill' && (p.kind || e.kind) === b.enemy) this._step(b);
+      else if (b.kind === 'elite' && (p.elite || e.isElite)) this._step(b);
+    }
+  },
+  _onPoi(p, how) {
+    if (!p?.id) return;
+    for (const b of this.active()) {
+      if (b.poi !== p.id) continue;
+      if (b.kind === 'vista' || how === 'clear') this._step(b);
+    }
+  },
+  _step(b) {
+    b.have = Math.min(b.need, (b.have | 0) + 1);
+    this._hudT = 0;
+    if (b.have >= b.need) this._complete(b);
+  },
+  _complete(b) {
+    if (b.state === 'done') return;
+    const g = this.game, S = this._st(), D = this.describe(b), pay = this._pay(b);
+    b.state = 'done'; b.have = b.need;
+    S.done++;
+    if (S.track === b.id) S.track = this.active()[0]?.id || null;
+    g.sys.stats?.addEssence?.(pay.xp, 'bounty');
+    g.sys.stats?.addSalt?.(pay.coin, 'bounty');
+    g.sys.hud?.loot?.({ tier: b.kind === 'boss' ? 'epic' : 'rare', tag: '의뢰 완료', text: `${BOARD_BY_VILLAGE[b.village]?.name || ''} · ${D.title}`, sub: `경험치 +${pay.xp} · 은화 +${pay.coin}`, big: b.kind === 'boss' });
+    for (const [id, n] of b.reward.items || []) {
+      try { g.sys.items?.addItem?.(id, n, { src: 'bounty' }); } catch (_) { /* 가득 차면 넘어간다 */ }
+      g.sys.hud?.loot?.({ tier: 'rare', tag: '획득', text: `${itemName(id)} +${n}` });
+    }
+    const sh = this._shardOf(b);
+    if (sh) {
+      let r = null;
+      try { r = g.sys.items?.addCharmShard?.(sh, 1); } catch (_) { r = null; }
+      if (r?.ok) g.sys.hud?.loot?.({ tier: 'rare', tag: '부적 조각', text: `${CHARMS[sh].name} 조각 +1` });
+      else g.sys.stats?.addSalt?.(10, 'bounty');
+    }
+    sfx(g, 'quest', { volume: 0.6 });
+    g.events.emit('bounty:done', { id: b.id, kind: b.kind, village: b.village });
+    this._hudT = 0;
+  },
+
+  // ---------------------------------------------------------------- 화면
+  open(village) {
+    const game = this.game, B = BOARD_BY_VILLAGE[village];
+    if (!B || typeof document === 'undefined') return null;
+    const ref = {};
+    const body = h('div.tw-body');
+    const render = () => {
+      body.innerHTML = '';
+      this.board(village).forEach((b, slot) => {
+        const D = this.describe(b);
+        const btn = b.state === 'open' ? h('button.btn.sm.accent', { onclick: () => { this.take(village, slot); render(); } }, '받는다')
+          : b.state === 'taken' ? h('span.tw-chip', {}, D.progress ? `진행 중 ${D.progress}` : '진행 중')
+            : h('span.tw-chip.gray', {}, '끝냄 · 쉬면 새 의뢰가 붙는다');
+        body.appendChild(h('div.tw-card.tw-good', {}, h('div.nm', {}, D.title), h('div.tw-sub', {}, D.text),
+          h('div.tw-row', {}, h('span.tw-chip', {}, `보상 ${D.reward}`), btn)));
+      });
+    };
+    const el = h('div.panel.tw.tw-shop.ember', {},
+      h('div.tw-head', {}, h('div.tw-title', {}, h('h2', {}, B.name), h('div.tw-sub', {}, '의뢰를 받으면 화면 왼쪽 위에 진행이 보인다. 끝내면 그 자리에서 보상을 받는다.')),
+        h('button.tw-x', { title: '닫기 (Esc)', onclick: () => ref.close && ref.close() }, '×')),
+      body);
+    render();
+    ref.close = game.ui.openModal(el, {});
+    game.events.emit('bounty:board', { village });
+    return ref.close;
+  },
+
+  _marker(P) {
+    const hud = this.game.sys?.hud;
+    if (!hud?.setMarker) return;
+    const id = P ? P.id : null;
+    if (this._markId === id) return;
+    this._markId = id;
+    hud.setMarker('bounty', P ? { x: P.x, z: P.z, icon: '◆', color: '#d98a3a', label: `의뢰 · ${P.name}` } : null);
+  },
+  update(dt, game) {
+    if (game.mode !== 'play') return;
+    this._hudT -= dt;
+    if (this._hudT > 0) return;
+    this._hudT = 0.5;
+    const hud = game.sys.hud;
+    if (!hud?.setQuest) return;
+    const S = this._st(), act = this.active();
+    const b = act.find((x) => x.id === S.track) || act[0] || null;
+    // 이야기 퀘스트가 추적 중이면 그쪽이 쓴다
+    let story = false;
+    try { story = !!game.sys.quests?._trackedRt?.(); } catch (_) { story = false; }
+    let text = null;
+    if (b && !story) { const D = this.describe(b); text = `${D.text}${D.progress ? ` (${D.progress})` : ''}`; }
+    this._marker(b && !story && b.poi && b.kind !== 'vista' ? POI_BY_ID[b.poi] : null);
+    const empty = hud.questEl ? hud.questEl.childElementCount === 0 : false;
+    if (text === this._hudText && !(text && empty)) return;
+    if (text) hud.setQuest(`의뢰 · ${this.describe(b).title}`, text);
+    else if (this._hudText && !story) hud.setQuest('', '');
+    this._hudText = text;
+  },
+};

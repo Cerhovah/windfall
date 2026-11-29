@@ -60,7 +60,13 @@ export const ARMOR = {
   clerk: { id: 'clerk', name: '마름 서기복', head: 8, body: 18, weight: 7, price: { hp: 16 }, shop: 'maleum', sugarPerMin: 1, src: '마름 상점', desc: '희고 빳빳한 서기복. 입고 있으면 몸이 조금씩 달아진다. 반품 불가.' },
   firekeeper: { id: 'firekeeper', name: '불지기 망토', head: 5, body: 12, weight: 5, oilMul: -0.2, second: true, src: '재희 의뢰', desc: '불지기 사제단의 그을린 망토. 등불 기름이 덜 든다.' },
 };
-export const ARMOR_ORDER = ['fall', 'nubi', 'miner', 'clerk', 'firekeeper'];
+// 오픈월드 방어구: 숨은 우두머리의 고유 전리품(data/pois.js). 상점에서는 팔지 않는다.
+Object.assign(ARMOR, {
+  crabshell: { id: 'crabshell', name: '큰집게 등딱지 갑옷', head: 7, body: 17, weight: 12, src: '소금무덤 해안의 숨은 우두머리', desc: '큰집게의 등딱지를 쪼개 엮었다. 무겁고 단단하다. 소금기가 가시지 않는다.' },
+  mosshide: { id: 'mosshide', name: '큰뿔 가죽옷', head: 6, body: 13, weight: 6, src: '젖은 성소 숲의 숨은 우두머리', desc: '짓무른 큰뿔의 가죽에 이끼가 그대로 붙어 있다. 가볍고 질기다.' },
+  wolfpelt: { id: 'wolfpelt', name: '흰눈썹 털가죽', head: 8, body: 16, weight: 8, src: '재눈 고원의 숨은 우두머리', desc: '재눈 무리 우두머리의 털가죽. 고원의 바람이 스며들지 않는다.' },
+});
+export const ARMOR_ORDER = ['fall', 'nubi', 'miner', 'clerk', 'firekeeper', 'crabshell', 'mosshide', 'wolfpelt'];
 export function armorPieceWeight(set, slot) { const a = ARMOR[set]; if (!a) return 0; const h = Math.round(a.weight * 0.35 * 10) / 10; return slot === 'head' ? h : a.weight - h; }
 
 /** 등불 부위 */

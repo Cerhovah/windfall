@@ -156,5 +156,115 @@ water.setVisible(true);
 water.removePool(pool); ok(!water.pools.length, 'removePool');
 ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRefl.value === 0.25, 'black sea #1d2126, reflection 0.25');
 
+// ---- open world: roads, reachability, POI table (docs/OPEN_WORLD_CONTENT.md)
+{
+  const { POIS, POI_TYPES, POI_PAD, SIGNPOSTS, WAYSTONES, poiPayout } = await import('../src/data/pois.js');
+  const { BOARDS, makeBounty, SLOTS } = await import('../src/data/bounties.js');
+  const { WEAPONS, WEAPON_ORDER } = await import('../src/data/weapons.js');
+  const { ARMOR, CHARMS, ITEMS, CONSUMABLES, MATERIALS } = await import('../src/data/items.js');
+  const { ENEMIES, AFFIXES } = await import('../src/data/enemies.js');
+  const { VILLAGE_DEFS } = await import('../src/data/villages.js');
+  const roads = HF.owRoads();
+  ok(roads.length >= 6 && roads.length <= 8, 'open-world roads 6-8: ' + roads.length);
+  // slope along every road centreline (walker rule is 40 deg; roads stay under 30)
+  for (const S of roads) {
+    let mx = 0, len = 0;
+    const p = S.path;
+    for (let i = 0; i < p.length - 1; i++) {
+      const L = Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]);
+      len += L;
+      for (let k = 0, n = Math.max(1, Math.ceil(L / 2)); k < n; k++) {
+        const t = k / n, x = p[i][0] + (p[i + 1][0] - p[i][0]) * t, z = p[i][1] + (p[i + 1][1] - p[i][1]) * t;
+        mx = Math.max(mx, Math.acos(normal(x, z, 1.5).y) * 180 / Math.PI);
+      }
+    }
+    ok(mx <= 30, `${S.name} (${S.id}) ${len | 0} m: max slope ${mx.toFixed(1)} deg`);
+  }
+  // on-foot flood fill from the first rest site with the walker's rule (uphill blocked above 40 deg, downhill free)
+  const STEP = 4, N = 513, cos40 = Math.cos(40 * Math.PI / 180);
+  const Hh = new Float32Array(N * N), Ny = new Float32Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = -1024 + i * STEP, z = -1024 + j * STEP; Hh[j * N + i] = height(x, z); Ny[j * N + i] = normal(x, z, 1.5).y; }
+  const cellOf = (x, z) => Math.round((z + 1024) / STEP) * N + Math.round((x + 1024) / STEP);
+  const reach = new Uint8Array(N * N), q = [cellOf(LM.REST_SITES[0].x, LM.REST_SITES[0].z)];
+  reach[q[0]] = 1;
+  while (q.length) {
+    const c = q.pop(), ci = c % N, cj = (c / N) | 0;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      const ni = ci + di, nj = cj + dj;
+      if ((!di && !dj) || ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+      const n = nj * N + ni;
+      if (reach[n] || Hh[n] < -0.6 || (Hh[n] > Hh[c] + 0.02 && Ny[n] < cos40)) continue;
+      reach[n] = 1; q.push(n);
+    }
+  }
+  let land = 0, rl = 0;
+  for (let k = 0; k < N * N; k++) if (Hh[k] > 0.5) { land++; if (reach[k]) rl++; }
+  console.log(`on-foot reachable land ${(rl / land * 100).toFixed(1)} %`);
+  ok(rl / land > 0.8, 'on-foot reachable land > 80 %');
+  for (const v of Object.values(VILLAGE_DEFS)) ok(reach[cellOf(v.center[0], v.center[1])], `village ${v.name} reachable on foot`);
+  for (const s of LM.REST_SITES) if (s.id !== 'firekeeperLight') ok(reach[cellOf(s.x, s.z)], `rest site ${s.name} reachable on foot`);
+  // POI table
+  ok(POIS.length >= 50 && POIS.length <= 60, 'POI count 50-60: ' + POIS.length);
+  ok(new Set(POIS.map((P) => P.id)).size === POIS.length, 'POI ids unique');
+  const known = (id) => id === 'salt' || ITEMS[id] || CONSUMABLES[id] || MATERIALS[id] || id === 'flaskShard';
+  let glideN = 0;
+  for (const P of POIS) {
+    ok(POI_TYPES[P.type] && typeof P.name === 'string' && P.name && !/[!?]/.test(P.name), `${P.id} type/name`);
+    ok(P.region === (Math.hypot(P.x, P.z) < 215 ? 5 : regionAt(P.x, P.z)), `${P.id} region ${P.region}`);
+    ok(P.level >= 1 && P.reward && P.reward.xp > 0, `${P.id} level/reward`);
+    const hh = height(P.x, P.z);
+    ok(hh > 1.5 && Math.abs(hh - P.y) < 0.6, `${P.id} ${P.name} sits on the ground (table y ${P.y}, terrain ${hh.toFixed(1)})`);
+    if (POI_PAD[P.type] >= 8) ok(normal(P.x, P.z, 3).y > 0.985 && Math.abs(height(P.x + POI_PAD[P.type] - 2, P.z) - hh) < 0.3, `${P.id} pad is level`);
+    if (P.glide) { glideN++; ok(!reach[cellOf(P.x, P.z)] && Array.isArray(P.from) && reach[cellOf(P.from[0], P.from[1])] && height(P.from[0], P.from[1]) > hh + 3, `${P.id} ${P.name}: glide-only, with a higher jump-off point reachable on foot`); }
+    else ok(reach[cellOf(P.x, P.z)], `${P.id} ${P.name} reachable on foot`);
+    for (const [k] of [...(P.foes || []), ...(P.guard || []), ...(P.boss?.adds || []), ...(P.trial?.waves || []).flat()]) ok(ENEMIES[k], `${P.id} enemy kind ${k}`);
+    if (P.elite) ok(ENEMIES[P.elite[0]] && P.elite[1].every((a) => AFFIXES[a]), `${P.id} elite`);
+    if (P.type === 'camp') { const n = P.foes.reduce((a, f) => a + f[1], 0); ok(n >= 3 && n <= 6 && P.elite, `${P.id} camp has 3-6 foes + an elite (${n})`); }
+    if (P.type === 'boss') ok(ENEMIES[P.boss.kind] && P.boss.affixes.length === 2 && P.boss.affixes.every((a) => AFFIXES[a]) && P.boss.name && (P.reward.weapon || P.reward.armor || P.reward.charm), `${P.id} boss: kind, 2 affixes, name, unique drop`);
+    if (P.type === 'ruin') ok(P.reward.weapon || P.reward.armor || P.reward.charm, `${P.id} ruin has a guaranteed gear reward`);
+    if (P.type === 'shrine') ok(['waves', 'nohit'].includes(P.trial.mode) && P.trial.waves.length >= 2 && (P.trial.mode === 'nohit' || P.trial.time >= 60), `${P.id} trial`);
+    if (P.reward.weapon) ok(WEAPONS[P.reward.weapon], `${P.id} weapon ${P.reward.weapon}`);
+    if (P.reward.armor) ok(ARMOR[P.reward.armor], `${P.id} armor ${P.reward.armor}`);
+    if (P.reward.charm) ok(CHARMS[P.reward.charm], `${P.id} charm ${P.reward.charm}`);
+    for (const [id, n] of P.reward.items || []) ok(known(id) && n > 0, `${P.id} item ${id}`);
+  }
+  for (let r = 0; r < 6; r++) {
+    const inR = POIS.filter((P) => P.region === r);
+    ok(inR.filter((P) => P.type === 'boss').length === 1, `region ${r}: exactly one hidden boss`);
+    ok(inR.length >= 5, `region ${r}: ${inR.length} POIs`);
+  }
+  for (const t of Object.keys(POI_TYPES)) ok(POIS.some((P) => P.type === t), 'type used: ' + t);
+  // every weapon is obtainable in the world (no story quest needed); the starting pipe aside
+  const worldWeapons = new Set(POIS.map((P) => P.reward.weapon).filter(Boolean));
+  ok(WEAPON_ORDER.length >= 8 && WEAPON_ORDER.every((id) => id === 'pipe' || worldWeapons.has(id)), `weapons obtainable from POIs: ${[...worldWeapons].join(', ')}`);
+  ok(poiPayout(POIS[0], 6).xp > poiPayout(POIS[0], 1).xp && poiPayout(POIS[0], 1, false).xp < poiPayout(POIS[0], 1).xp, 'payout scales with tier, repeats pay less');
+  // coverage: land farther than 150 m from any authored place
+  const { CACHES } = await import('../src/data/loot.js');
+  const pts = [...LM.LANDMARKS, ...LM.REST_SITES, ...LM.BEACONS, ...CACHES, ...POIS];
+  let L2 = 0, far = 0;
+  for (let z = -1020; z <= 1020; z += 8) for (let x = -1020; x <= 1020; x += 8) {
+    if (Hh[cellOf(x, z)] < 0.5) continue;
+    L2++;
+    let hit = false;
+    for (const p of pts) if ((p.x - x) ** 2 + (p.z - z) ** 2 < 22500) { hit = true; break; }
+    if (!hit) far++;
+  }
+  console.log(`land with no authored place within 150 m: ${(far / L2 * 100).toFixed(1)} % (${POIS.length} POIs, glide-only ${glideN})`);
+  ok(far / L2 <= 0.25, 'coverage: at most 25 % of land is farther than 150 m from an authored place');
+  // signposts / waystones / boards stand on dry ground; boards stay out of arenas and rest sites
+  ok(SIGNPOSTS.length >= 12 && SIGNPOSTS.every((S) => height(S.x, S.z) > 0.5 && S.to && S.road), 'signposts: ' + SIGNPOSTS.length);
+  ok(WAYSTONES.length > 80 && WAYSTONES.every(([x, z]) => height(x, z) > 0.3), 'waystones: ' + WAYSTONES.length);
+  for (const B of BOARDS) {
+    ok(VILLAGE_DEFS[B.village] && Math.hypot(B.x - VILLAGE_DEFS[B.village].center[0], B.z - VILLAGE_DEFS[B.village].center[1]) < VILLAGE_DEFS[B.village].radius, `board ${B.village} inside its village`);
+    ok(!Object.values(LM.ARENAS).some((a) => Math.hypot(B.x - a.x, B.z - a.z) < a.r + 3) && !LM.REST_SITES.some((s) => Math.hypot(B.x - s.x, B.z - s.z) < LM.REST_CLEAR_R + 1), `board ${B.village} clear of arenas and rest sites`);
+    for (let slot = 0; slot < SLOTS; slot++) for (let seq = 1; seq <= 6; seq++) {
+      const b = makeBounty(B, slot, seq, { cleared: () => seq > 3, discovered: () => seq > 4, armed: () => seq % 3 !== 0 });
+      ok(b && ['kill', 'elite', 'camp', 'vista', 'boss'].includes(b.kind) && b.reward.xp > 0 && b.reward.coin > 0 && b.need >= 1 && B.regions.includes(b.region), `bounty ${B.village} slot ${slot} seq ${seq}: ${b?.kind}`);
+      if (b.kind === 'kill') ok(ENEMIES[b.enemy], 'bounty enemy ' + b.enemy);
+    }
+    ok(makeBounty(B, 2, 1, {}).kind === 'boss' && makeBounty(B, 2, 1, { cleared: () => true }).kind === 'elite', `board ${B.village}: boss request once, then elite`);
+  }
+}
+
 console.log(fails ? `FAILED ${fails}` : 'world check OK');
 process.exit(fails ? 1 : 0);

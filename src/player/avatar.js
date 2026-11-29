@@ -159,7 +159,9 @@ const ATK = {
     }),
   ],
 };
-const TWO_HAND = { harpoon: true, axe: true };
+const TWO_HAND = { harpoon: true, axe: true, greatsword: true, spear: true };
+// Carry pose per weapon id (open-world weapons reuse the two existing special carries).
+const CARRY_STAFF = { harpoon: true, spear: true }, CARRY_HEAVY = { axe: true, greatsword: true, mace: true };
 // Weapon carry directions in avatar space (+X left, +Y up, +Z forward), normalized at use.
 const CARRY = {
   idle: [0.05, -0.72, 0.7],     // held low, tip toward the ground ahead
@@ -744,13 +746,13 @@ export class Avatar {
     let dir = CARRY.idle;
     const id = p.weaponId;
     switch (st) {
-      case 'move': dir = p.speed > 5.2 ? CARRY.run : (id === 'harpoon' ? CARRY.staff : CARRY.idle); break;
+      case 'move': dir = p.speed > 5.2 ? CARRY.run : (CARRY_STAFF[id] ? CARRY.staff : CARRY.idle); break;
       case 'guard': dir = p.parryT > 0 || p.parryGapT > 0 ? CARRY.parry : CARRY.guard; rate = p.parryGapT > 0 ? 12 : 30; break; // a missed parry leaves the arm out before the guard settles
       case 'attack': rate = 45; break;
       case 'execute': dir = CARRY.raise; rate = 30; break;
       case 'air': case 'hitstun': case 'flask': dir = CARRY.idle; break;
       case 'dodge': case 'knockdown': case 'dead': case 'swim': case 'glide': w = 0; break;
-      default: dir = id === 'harpoon' ? CARRY.staff : id === 'axe' ? CARRY.axe : (p.lockTarget ? CARRY.ready : CARRY.idle);
+      default: dir = CARRY_STAFF[id] ? CARRY.staff : CARRY_HEAVY[id] ? CARRY.axe : (p.lockTarget ? CARRY.ready : CARRY.idle);
     }
     this.aimWeight += (w - this.aimWeight) * (1 - Math.exp(-20 * dt));
     if (this.aimWeight < 0.01) { sock.quaternion.copy(this._socketRest); this._aimInit = false; return; }

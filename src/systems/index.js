@@ -2,6 +2,7 @@
 import { progressSystem } from './progress.js';
 import { playerFxSystem } from './playerFx.js';
 import { poisSystem } from './pois.js';
+import { bountiesSystem } from './bounties.js';
 import { villagesSystem } from './villages.js';
 import { natureSystem } from './nature.js';
 import { dialogSystem } from './dialog.js';
@@ -60,6 +61,7 @@ export function registerSystems(game) {
   game.addSystem(directorSystem);
   game.addSystem(lootSystem);
   game.addSystem(poisSystem);
+  game.addSystem(bountiesSystem);
   game.addSystem(dejaSystem);
   game.addSystem(regressionSystem);
   game.addSystem(rankingSystem);

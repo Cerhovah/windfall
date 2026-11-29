@@ -122,6 +122,153 @@ export const WEAPONS = {
   },
 };
 
+// ------------------------------------------------------------------ 오픈월드 무기(docs/OPEN_WORLD_CONTENT.md)
+// 세계 곳곳(유적·봉인 상자·숨은 우두머리)에서 얻는다. 같은 틀, 같은 균형 목표(보스 상대 지속 피해 ±15%).
+// 쌍단검: 빠르고 짧다 / 대검: 느리고 넓다 / 철퇴: 붕괴를 가장 크게 쌓는다 / 창: 길게 찌른다 / 채찍사슬: 중거리를 넓게 쓴다.
+Object.assign(WEAPONS, {
+  daggers: {
+    id: 'daggers', name: '쌍단검', base: 22, sStr: 0.2, sDex: 1.05, weight: 3, req: { dex: 13 }, length: 0.62, kind: 'blade', executeMul: 1.15,
+    desc: '신호소 벽에 꽂혀 있던 짧은 칼 두 자루. 닿을 만큼 붙어야 하지만, 붙으면 쉴 틈을 주지 않는다.',
+    light: [
+      { windup: 0.09, active: 0.07, recovery: 0.23, cancel: 0.11, mul: 0.74, poise: 4, stamina: 9, arc: 90, reach: 1.45, lunge: 0.6 },
+      { windup: 0.08, active: 0.07, recovery: 0.23, cancel: 0.11, mul: 0.74, poise: 4, stamina: 9, arc: 90, reach: 1.45, lunge: 0.6, mirror: true },
+      { windup: 0.08, active: 0.07, recovery: 0.23, cancel: 0.11, mul: 0.81, poise: 4, stamina: 9, arc: 16, reach: 1.5, lunge: 0.7, thrust: true },
+      { windup: 0.12, active: 0.09, recovery: 0.32, cancel: 0.20, mul: 1.18, poise: 8, stamina: 11, arc: 150, reach: 1.55, lunge: 0.8, finisher: true },
+    ],
+    heavy: { windup: 0.30, active: 0.12, recovery: 0.44, cancel: 0.32, mul: 1.79, poise: 14, stamina: 27, arc: 20, reach: 1.7, lunge: 1.8, thrust: true, chargeMax: 0.6, chargedMul: 2.8, chargedPoise: 22 },
+    run: { windup: 0.12, active: 0.10, recovery: 0.38, cancel: 99, mul: 1.23, poise: 8, stamina: 15, arc: 100, reach: 1.6, lunge: 2.4 },
+    roll: { windup: 0.07, active: 0.08, recovery: 0.30, cancel: 99, mul: 1.23, poise: 6, stamina: 12, arc: 110, reach: 1.5, lunge: 1.0 },
+    feel: { stop: 0.6, shake: 0.6, knock: 0.5 },
+    skills: [{
+      id: 'flurry', name: '몰아 찌르기', desc: '한 걸음 파고들어 네 번 연달아 찌른다. 한 놈에게 피해를 몰아넣는다.', stamina: 30, armor: 1, cd: 6,
+      stages: [
+        { windup: 0.10, active: 0.07, recovery: 0.03, cancel: 99, mul: 0.78, poise: 5, arc: 16, reach: 1.7, lunge: 1.6, thrust: true },
+        { windup: 0.05, active: 0.07, recovery: 0.03, cancel: 99, mul: 0.78, poise: 5, arc: 16, reach: 1.7, lunge: 0.3, thrust: true, mirror: true },
+        { windup: 0.05, active: 0.07, recovery: 0.03, cancel: 99, mul: 0.78, poise: 5, arc: 16, reach: 1.7, lunge: 0.3, thrust: true },
+        { windup: 0.07, active: 0.09, recovery: 0.34, cancel: 0.24, mul: 1.46, poise: 12, arc: 120, reach: 1.7, lunge: 0.4, mirror: true },
+      ],
+    }, {
+      id: 'slip', name: '빠지며 긋기', desc: '한 번 긋고 곧바로 뒤로 빠진다. 빠지는 동안은 맞지 않는다. 다시 붙을 틈을 만든다.', stamina: 24, armor: 1, cd: 6,
+      stages: [
+        { windup: 0.08, active: 0.08, recovery: 0.04, cancel: 99, mul: 1.68, poise: 8, arc: 140, reach: 1.6, lunge: 0.5 },
+        { windup: 0.03, active: 0.18, recovery: 0.14, cancel: 0.24, mul: 0, poise: 0, arc: 14, reach: 1.2, lunge: -3.4, noHit: true, iframe: [0.0, 0.22] },
+      ],
+    }],
+  },
+  greatsword: {
+    id: 'greatsword', name: '대검', base: 34, sStr: 1.15, sDex: 0.2, weight: 13, req: { str: 16 }, length: 1.75, kind: 'heavy', lightCommit: true,
+    desc: '예배터 수호자가 쥐고 있던 큰 칼. 느리지만 한 번 휘두르면 둘레가 모두 걸린다.',
+    light: [
+      { windup: 0.34, active: 0.14, recovery: 0.58, cancel: 0.48, mul: 1.4, poise: 16, stamina: 22, arc: 170, reach: 2.6, lunge: 0.6 },
+      { windup: 0.32, active: 0.14, recovery: 0.58, cancel: 0.48, mul: 1.49, poise: 16, stamina: 22, arc: 170, reach: 2.6, lunge: 0.6, mirror: true },
+      { windup: 0.38, active: 0.16, recovery: 0.72, cancel: 0.58, mul: 1.86, poise: 24, stamina: 26, arc: 60, reach: 2.7, lunge: 0.8, overhead: true, finisher: true },
+    ],
+    heavy: { windup: 0.64, active: 0.18, recovery: 0.74, cancel: 0.58, mul: 2.7, poise: 36, stamina: 42, arc: 200, reach: 2.8, lunge: 0.9, chargeMax: 1.0, chargedMul: 3.81, chargedPoise: 54 },
+    run: { windup: 0.30, active: 0.16, recovery: 0.64, cancel: 99, mul: 1.77, poise: 20, stamina: 30, arc: 150, reach: 2.7, lunge: 2.0 },
+    roll: { windup: 0.20, active: 0.14, recovery: 0.54, cancel: 99, mul: 1.3, poise: 12, stamina: 24, arc: 160, reach: 2.6, lunge: 0.8 },
+    feel: { stop: 1.35, shake: 1.3, knock: 1.3 },
+    skills: [{
+      id: 'sweep', name: '크게 휩쓸기', desc: '한 바퀴 크게 돌려 둘레를 모두 벤다. 도는 동안은 잘 끊기지 않는다.', stamina: 44, armor: 4, cd: 9,
+      stages: [
+        { windup: 0.46, active: 0.20, recovery: 0.10, cancel: 99, mul: 2.14, poise: 30, arc: 360, reach: 2.9, lunge: 0.5 },
+        { windup: 0.10, active: 0.18, recovery: 0.66, cancel: 0.52, mul: 1.4, poise: 22, arc: 360, reach: 2.9, lunge: 0.4, mirror: true },
+      ],
+    }, {
+      id: 'rise', name: '올려 베고 내려찍기', desc: '아래에서 올려 베어 띄우고, 그대로 머리 위에서 내려찍는다. 한 놈에게 큰 피해를 준다.', stamina: 42, armor: 3, cd: 9,
+      stages: [
+        { windup: 0.36, active: 0.14, recovery: 0.10, cancel: 99, mul: 1.49, poise: 24, arc: 70, reach: 2.6, lunge: 0.8, knock: 1.4 },
+        { windup: 0.30, active: 0.16, recovery: 0.74, cancel: 0.60, mul: 2.79, poise: 44, arc: 50, reach: 2.8, lunge: 0.6, overhead: true },
+      ],
+    }],
+  },
+  mace: {
+    id: 'mace', name: '철퇴', base: 34, sStr: 1.05, sDex: 0.1, weight: 9, req: { str: 14 }, length: 1.0, kind: 'blunt', executeMul: 1.2,
+    desc: '거둠이의 등불을 쇠자루에 달았다. 피해는 평범하지만 맞은 쪽의 자세가 먼저 무너진다.',
+    light: [
+      { windup: 0.22, active: 0.11, recovery: 0.40, cancel: 0.28, mul: 1.13, poise: 16, stamina: 16, arc: 100, reach: 1.8, lunge: 0.5 },
+      { windup: 0.22, active: 0.11, recovery: 0.40, cancel: 0.28, mul: 1.18, poise: 16, stamina: 16, arc: 100, reach: 1.8, lunge: 0.5, mirror: true },
+      { windup: 0.28, active: 0.12, recovery: 0.52, cancel: 0.38, mul: 1.49, poise: 30, stamina: 20, arc: 40, reach: 1.9, lunge: 0.8, overhead: true, finisher: true },
+    ],
+    heavy: { windup: 0.50, active: 0.13, recovery: 0.62, cancel: 0.46, mul: 2.06, poise: 44, stamina: 32, arc: 50, reach: 2.0, lunge: 0.9, overhead: true, chargeMax: 0.9, chargedMul: 3.09, chargedPoise: 70 },
+    run: { windup: 0.24, active: 0.12, recovery: 0.56, cancel: 99, mul: 1.54, poise: 24, stamina: 22, arc: 70, reach: 1.9, lunge: 2.0 },
+    roll: { windup: 0.14, active: 0.11, recovery: 0.46, cancel: 99, mul: 1.18, poise: 14, stamina: 17, arc: 90, reach: 1.8, lunge: 0.8 },
+    feel: { stop: 1.25, shake: 1.2, knock: 1.3 },
+    skills: [{
+      id: 'crush', name: '으깨기', desc: '두 번 내려쳐 자세를 무너뜨린다. 방패 든 적과 단단한 적에게 좋다.', stamina: 40, armor: 3, cd: 8,
+      stages: [
+        { windup: 0.30, active: 0.12, recovery: 0.10, cancel: 99, mul: 1.54, poise: 36, arc: 50, reach: 2.0, lunge: 0.8, overhead: true },
+        { windup: 0.24, active: 0.12, recovery: 0.56, cancel: 0.44, mul: 2.16, poise: 50, arc: 50, reach: 2.0, lunge: 0.5, overhead: true },
+      ],
+    }, {
+      id: 'ring', name: '등불 울리기', desc: '철퇴로 땅을 쳐 둘레의 적을 모두 흔든다. 피해는 작지만 여럿의 자세를 한꺼번에 깎는다.', stamina: 36, armor: 3, cd: 9,
+      stages: [
+        { windup: 0.40, active: 0.12, recovery: 0.06, cancel: 99, mul: 1.65, poise: 30, arc: 50, reach: 2.0, lunge: 0.4, overhead: true },
+        { windup: 0.02, active: 0.12, recovery: 0.62, cancel: 0.48, mul: 0.93, poise: 40, arc: 360, reach: 3.6, lunge: 0, keepHits: true, shock: true, low: true },
+      ],
+    }],
+  },
+  spear: {
+    id: 'spear', name: '창', base: 26, sStr: 0.5, sDex: 0.85, weight: 6, req: { dex: 12 }, length: 2.3, kind: 'pierce',
+    desc: '녹슨 선임병이 들고 있던 창. 작살보다 짧고 가벼워서 찌르고 거두는 것이 빠르다.',
+    light: [
+      { windup: 0.15, active: 0.09, recovery: 0.28, cancel: 0.16, mul: 1.0, poise: 6, stamina: 12, arc: 14, reach: 2.9, lunge: 0.4, thrust: true },
+      { windup: 0.14, active: 0.09, recovery: 0.28, cancel: 0.16, mul: 1.0, poise: 6, stamina: 12, arc: 14, reach: 2.9, lunge: 0.4, thrust: true },
+      { windup: 0.14, active: 0.09, recovery: 0.28, cancel: 0.16, mul: 1.05, poise: 6, stamina: 12, arc: 14, reach: 3.0, lunge: 0.5, thrust: true },
+      { windup: 0.20, active: 0.11, recovery: 0.40, cancel: 0.26, mul: 1.4, poise: 12, stamina: 15, arc: 130, reach: 2.8, lunge: 0.5, finisher: true },
+    ],
+    heavy: { windup: 0.36, active: 0.14, recovery: 0.50, cancel: 0.36, mul: 2.1, poise: 20, stamina: 28, arc: 16, reach: 3.2, lunge: 2.2, thrust: true, chargeMax: 0.7, chargedMul: 3.0, chargedPoise: 30 },
+    run: { windup: 0.14, active: 0.14, recovery: 0.44, cancel: 99, mul: 1.5, poise: 14, stamina: 19, arc: 14, reach: 3.1, lunge: 3.0, thrust: true },
+    roll: { windup: 0.10, active: 0.09, recovery: 0.36, cancel: 99, mul: 1.05, poise: 6, stamina: 15, arc: 14, reach: 2.9, lunge: 0.8, thrust: true },
+    feel: { stop: 0.8, shake: 0.8, knock: 0.8 },
+    skills: [{
+      id: 'triple', name: '세 번 찌르기', desc: '제자리에서 빠르게 세 번 찌른다. 마지막 한 번은 깊게 들어간다.', stamina: 32, armor: 1.5, cd: 6,
+      stages: [
+        { windup: 0.14, active: 0.08, recovery: 0.04, cancel: 99, mul: 0.95, poise: 8, arc: 14, reach: 3.0, lunge: 0.5, thrust: true },
+        { windup: 0.07, active: 0.08, recovery: 0.04, cancel: 99, mul: 0.95, poise: 8, arc: 14, reach: 3.0, lunge: 0.3, thrust: true },
+        { windup: 0.12, active: 0.12, recovery: 0.40, cancel: 0.30, mul: 1.9, poise: 20, arc: 14, reach: 3.3, lunge: 1.2, thrust: true },
+      ],
+    }, {
+      id: 'vault', name: '돌려 치고 물러서기', desc: '자루를 크게 돌려 둘레를 밀어내고 뒤로 물러선다. 에워싸였을 때 틈을 만든다.', stamina: 30, armor: 2, cd: 8,
+      stages: [
+        { windup: 0.18, active: 0.14, recovery: 0.06, cancel: 99, mul: 1.5, poise: 22, arc: 360, reach: 2.9, lunge: 0.2, knock: 1.6 },
+        { windup: 0.03, active: 0.18, recovery: 0.16, cancel: 0.26, mul: 0, poise: 0, arc: 14, reach: 2.4, lunge: -2.6, noHit: true, iframe: [0.0, 0.20] },
+      ],
+    }],
+  },
+  chain: {
+    id: 'chain', name: '채찍사슬', base: 28, sStr: 0.45, sDex: 0.85, weight: 5, req: { dex: 13 }, length: 2.3, kind: 'blade',
+    desc: '단맛패 두목이 허리에 감고 다니던 사슬. 한 걸음 떨어진 자리에서 여럿을 한꺼번에 훑는다.',
+    light: [
+      { windup: 0.20, active: 0.12, recovery: 0.34, cancel: 0.22, mul: 1.03, poise: 6, stamina: 14, arc: 190, reach: 3.0, lunge: 0.3 },
+      { windup: 0.18, active: 0.12, recovery: 0.34, cancel: 0.22, mul: 1.08, poise: 6, stamina: 14, arc: 190, reach: 3.0, lunge: 0.3, mirror: true },
+      { windup: 0.24, active: 0.14, recovery: 0.46, cancel: 0.32, mul: 1.46, poise: 12, stamina: 17, arc: 300, reach: 3.2, lunge: 0.3, finisher: true },
+    ],
+    heavy: { windup: 0.44, active: 0.14, recovery: 0.56, cancel: 0.42, mul: 2.38, poise: 20, stamina: 30, arc: 30, reach: 3.8, lunge: 0.4, overhead: true, chargeMax: 0.8, chargedMul: 3.35, chargedPoise: 30 },
+    run: { windup: 0.20, active: 0.14, recovery: 0.50, cancel: 99, mul: 1.4, poise: 10, stamina: 19, arc: 200, reach: 3.1, lunge: 1.6 },
+    roll: { windup: 0.12, active: 0.12, recovery: 0.40, cancel: 99, mul: 1.08, poise: 6, stamina: 16, arc: 200, reach: 3.0, lunge: 0.6 },
+    feel: { stop: 0.75, shake: 0.8, knock: 0.7 },
+    skills: [{
+      id: 'reel', name: '감아 당기기', desc: '멀리 사슬을 던져 감긴 적을 발치로 끌어오고, 곧바로 후려친다. 큰 적은 끌려오지 않는다.', stamina: 30, armor: 1.5, cd: 8,
+      stages: [
+        { windup: 0.24, active: 0.14, recovery: 0.10, cancel: 99, mul: 1.3, poise: 10, arc: 16, reach: 5.2, lunge: 0.2, thrust: true, pull: 3.6 },
+        { windup: 0.14, active: 0.12, recovery: 0.44, cancel: 0.34, mul: 2.48, poise: 22, arc: 200, reach: 3.0, lunge: 0.3 },
+      ],
+    }, {
+      id: 'cyclone', name: '사슬 돌리기', desc: '사슬을 머리 위로 세 바퀴 돌린다. 둘레 3 m 안의 적이 모두 맞는다.', stamina: 36, armor: 2, cd: 8,
+      stages: [
+        { windup: 0.18, active: 0.14, recovery: 0.04, cancel: 99, mul: 0.97, poise: 8, arc: 360, reach: 3.2, lunge: 0.2 },
+        { windup: 0.06, active: 0.14, recovery: 0.04, cancel: 99, mul: 0.97, poise: 8, arc: 360, reach: 3.2, lunge: 0.2, mirror: true },
+        { windup: 0.06, active: 0.14, recovery: 0.44, cancel: 0.32, mul: 1.51, poise: 14, arc: 360, reach: 3.3, lunge: 0.2 },
+      ],
+    }],
+  },
+});
+
 for (const w of Object.values(WEAPONS)) w.skill = w.skills[0]; // alias kept for older callers
 
-export const WEAPON_ORDER = ['pipe', 'sickle', 'harpoon', 'axe'];
+export const WEAPON_ORDER = ['pipe', 'sickle', 'harpoon', 'axe', 'daggers', 'greatsword', 'mace', 'spear', 'chain'];
+/** 무기를 얻는 곳(세계). 화면·도감에서 "어디서 얻는가"를 보여 줄 때 쓴다. 실제 지급은 data/pois.js 의 보상 칸이 한다. */
+export const WEAPON_SOURCE = {
+  pipe: '시작 무기', sickle: '소금무덤 해안의 유적', harpoon: '소금무덤 해안의 봉인 상자', axe: '쇠울음골의 유적',
+  daggers: '낙과 들판의 유적', spear: '낙과 들판의 숨은 우두머리', chain: '쇠울음골의 숨은 우두머리', greatsword: '젖은 성소 숲의 유적', mace: '깊은목 테두리의 숨은 우두머리',
+};

@@ -1,0 +1,122 @@
+// 탐험 장소 표(docs/OPEN_WORLD_CONTENT.md). 순수 데이터: import 없음(지형·Node 도구·지도 화면이 그대로 읽는다).
+// 자리(POIS·SIGNPOSTS·WAYSTONES)는 tools/pois.gen.mjs 가 tools/pois.seeds.mjs 의 손 목록을 실제 지형에 맞춰 써 넣는다.
+// 이름·적 구성·보상을 바꾸려면 seeds 를 고치고 생성기를 다시 돌린다.
+
+/** 종류별 이름·지도 표식·색(빛기둥과 지도 아이콘이 같은 색을 쓴다). */
+export const POI_TYPES = {
+  camp: { id: 'camp', label: '정예 야영지', icon: '⚑', color: '#b5533a', hint: '적을 모두 쓰러뜨리면 상자가 열린다.' },
+  chest: { id: 'chest', label: '봉인 상자', icon: '▣', color: '#c9a24a', hint: '지키는 적을 쓰러뜨리거나, 높은 곳에서 활공해 닿는다.' },
+  ruin: { id: 'ruin', label: '유적', icon: '∩', color: '#8fa7a0', hint: '안쪽 궤짝에 장비가 하나 들어 있다.' },
+  boss: { id: 'boss', label: '숨은 우두머리', icon: '☠', color: '#a23a34', hint: '이름 붙은 강한 적이 자리를 지킨다.' },
+  vista: { id: 'vista', label: '전망 지점', icon: '△', color: '#cfc8b4', hint: '둘러보면 주변 장소가 지도에 표시된다.' },
+  shrine: { id: 'shrine', label: '도전 제단', icon: '◈', color: '#d98a3a', hint: '제단에 손을 대면 시험이 시작된다.' },
+};
+export const POI_TYPE_ORDER = ['camp', 'chest', 'ruin', 'boss', 'vista', 'shrine'];
+
+/** 장소 밑을 고르는 터의 반지름(m). 지형(world/heightfield.js)이 읽는다. */
+export const POI_PAD = { camp: 11, boss: 12, shrine: 10, ruin: 8, chest: 4, vista: 4 };
+
+/** 지역별 권장 레벨 [아래, 위] (지도 화면용). 장소의 level 은 아래 값 + 종류 보정이다. */
+export const REGION_LEVEL = [[1, 5], [4, 8], [7, 11], [10, 14], [13, 17], [16, 20]];
+
+/** 규칙 수치 */
+export const POI_RULES = {
+  discoverR: 55,        // 이 안에 들어오면 발견
+  spawnR: 75,           // 이 안에 들어오면 지키는 적이 나온다
+  despawnR: 140,        // 싸우지 않는 채로 이만큼 멀어지면 거둔다
+  campRearmRests: 3,    // 야영지: 소탕한 뒤 쉼터에서 이만큼 쉬면 적이 다시 모인다(상자 보상은 한 번뿐)
+  bossRearmRests: 6,    // 숨은 우두머리: 다시 나오지만 고유 보상은 한 번뿐
+  vistaRevealR: 380,    // 전망 지점이 밝히는 반지름
+  beamShowR: 460,       // 빛기둥이 보이는 거리
+  tierMul: 0.12,        // 진행 단계(1~6)마다 경험치·은화 +12%
+  repeatMul: 0.25,      // 다시 소탕했을 때의 경험치·은화 비율
+};
+
+/** 진행 단계에 맞춘 경험치·은화. first=false 면 다시 소탕한 보상(적게). */
+export function poiPayout(P, tier = 1, first = true) {
+  const k = (1 + POI_RULES.tierMul * (Math.max(1, Math.min(6, tier | 0)) - 1)) * (first ? 1 : POI_RULES.repeatMul);
+  return { xp: Math.round((P.reward?.xp || 0) * k), coin: Math.round((P.reward?.coin || 0) * k) };
+}
+
+// <poi-table>
+export const POIS = [
+  {id: 'vista01', type: 'vista', name: '들판 한가운데 언덕', x: -484, z: 364, y: 53.4, region: 0, level: 1, reward: {xp: 40}},
+  {id: 'chest01', type: 'chest', name: '객차 화물 상자', x: -244, z: 488, y: 20.6, region: 0, level: 2, guard: [['chaff', 3]], reward: {xp: 100, coin: 21, items: [['scrap', 4], ['tonic', 1]]}},
+  {id: 'ruin01', type: 'ruin', name: '무너진 신호소', x: -40, z: 440, y: 39.6, region: 0, level: 2, guard: [['chaff', 2], ['unripe', 1]], reward: {xp: 130, coin: 14, weapon: 'daggers'}},
+  {id: 'camp01', type: 'camp', name: '북쪽 들머리 야영지', x: -484, z: 116, y: 37.1, region: 0, level: 3, foes: [['chaff', 3], ['shell', 1]], elite: ['shell', ['sturdy']], reward: {xp: 240, coin: 32, items: [['herb', 3], ['flaskShard', 1]]}},
+  {id: 'camp02', type: 'camp', name: '남쪽 둔덕 야영지', x: -80, z: 632, y: 43.2, region: 0, level: 3, foes: [['chaff', 4], ['unripe', 1]], elite: ['unripe', ['volatile']], reward: {xp: 240, coin: 32, items: [['scrap', 5], ['emberPot', 2]]}},
+  {id: 'shrine01', type: 'shrine', name: '들판 도전 제단', x: -324, z: 716, y: 35.7, region: 0, level: 3, trial: {mode: 'waves', time: 90, waves: [[['chaff', 4]], [['chaff', 3], ['shell', 1]], [['shell', 2], ['unripe', 1]]]}, reward: {xp: 285, coin: 40, items: [['whetstone', 2], ['coreStone', 1]]}},
+  {id: 'boss01', type: 'boss', name: '녹슨 선임병의 자리', x: -600, z: 224, y: 30.6, region: 0, level: 5, boss: {kind: 'shell', name: '녹슨 선임병', affixes: ['sturdy', 'command'], mul: 2.2, scale: 1.4, adds: [['chaff', 3]]}, reward: {xp: 750, coin: 100, weapon: 'spear', items: [['coreStone', 1]]}},
+  {id: 'ruin02', type: 'ruin', name: '남쪽 물가 옛터', x: -400, z: 800, y: 26.2, region: 0, level: 2, reward: {xp: 130, coin: 14, charm: 'rusty_nail', items: [['herb', 3]]}},
+  {id: 'chest02', type: 'chest', name: '서쪽 벼랑 상자', x: -788, z: 472, y: 12.9, region: 0, level: 2, guard: [['shell', 2]], reward: {xp: 100, coin: 21, items: [['saltPinch', 4], ['scrap', 3]]}},
+  {id: 'vista02', type: 'vista', name: '서쪽 끝 바위', x: -868, z: 268, y: 41.9, region: 0, level: 1, reward: {xp: 40}},
+  {id: 'chest03', type: 'chest', name: '바람골 상자', x: -144, z: 764, y: 11.7, region: 0, level: 2, guard: [['unripe', 2], ['chaff', 2]], reward: {xp: 100, coin: 21, items: [['flaskShard', 1], ['essenceLump', 1]]}},
+  {id: 'camp03', type: 'camp', name: '갯바위 야영지', x: 476, z: 288, y: 4, region: 1, level: 6, foes: [['crab', 3], ['chaff', 2]], elite: ['crab', ['swift']], reward: {xp: 360, coin: 44, items: [['herb', 4], ['saltPinch', 4]]}},
+  {id: 'boss02', type: 'boss', name: '큰집게의 갯벌', x: 196, z: 492, y: 4.6, region: 1, level: 8, boss: {kind: 'crab', name: '큰집게', affixes: ['sturdy', 'swift'], mul: 2.2, scale: 1.55, adds: [['crab', 2]]}, reward: {xp: 1020, coin: 124, armor: 'crabshell', items: [['coreStone', 1]]}},
+  {id: 'camp04', type: 'camp', name: '동쪽 모래톱 야영지', x: 728, z: 260, y: 5.2, region: 1, level: 6, foes: [['shell', 2], ['crab', 2]], elite: ['hunter', ['swift']], reward: {xp: 360, coin: 44, items: [['whetstone', 1], ['scrap', 5]]}},
+  {id: 'shrine02', type: 'shrine', name: '소금 도전 제단', x: 108, z: 752, y: 3.8, region: 1, level: 6, trial: {mode: 'nohit', time: 0, waves: [[['crab', 2], ['chaff', 2]], [['unripe', 2], ['crab', 1]]]}, reward: {xp: 420, coin: 55, items: [['coreStone', 1], ['tonic', 2]]}},
+  {id: 'chest04', type: 'chest', name: '갯벌 한가운데 상자', x: 560, z: 452, y: 3, region: 1, level: 5, guard: [['crab', 2], ['unripe', 1]], reward: {xp: 160, coin: 30, weapon: 'harpoon', items: [['saltPinch', 3]]}},
+  {id: 'ruin03', type: 'ruin', name: '소금 창고 옛터', x: 212, z: 716, y: 3.1, region: 1, level: 5, guard: [['chaff', 3]], reward: {xp: 205, coin: 20, weapon: 'sickle'}},
+  {id: 'vista03', type: 'vista', name: '해안 절벽 전망 지점', x: 236, z: 240, y: 187.1, region: 1, level: 4, reward: {xp: 70}},
+  {id: 'chest05', type: 'chest', name: '절벽 밑 상자', x: 384, z: 380, y: 72.8, region: 1, level: 5, guard: [['shell', 2], ['crab', 1]], reward: {xp: 160, coin: 30, items: [['flaskShard', 1], ['whetstone', 1]]}},
+  {id: 'ruin04', type: 'ruin', name: '등대지기 초소', x: 788, z: 344, y: 4.2, region: 1, level: 5, reward: {xp: 205, coin: 20, charm: 'harpoon_tip', items: [['oilCan', 2]]}},
+  {id: 'camp05', type: 'camp', name: '남쪽 곶 야영지', x: 104, z: 860, y: 4.8, region: 1, level: 6, foes: [['unripe', 2], ['crab', 2], ['chaff', 2]], elite: ['shell', ['shield']], reward: {xp: 360, coin: 44, items: [['essenceLump', 1], ['herb', 3]]}},
+  {id: 'camp06', type: 'camp', name: '서쪽 고원 야영지', x: 272, z: -376, y: 182.6, region: 2, level: 9, foes: [['shell', 3], ['chaff', 2]], elite: ['hunter', ['sturdy']], reward: {xp: 480, coin: 56, items: [['scrap', 6], ['coreStone', 1]]}},
+  {id: 'camp07', type: 'camp', name: '벼랑 위 야영지', x: 356, z: -40, y: 164.7, region: 2, level: 9, foes: [['mole', 2], ['shell', 2]], elite: ['shell', ['plate']], reward: {xp: 480, coin: 56, items: [['whetstone', 2], ['scrap', 4]]}},
+  {id: 'shrine03', type: 'shrine', name: '쇠울음 도전 제단', x: 632, z: -520, y: 170.6, region: 2, level: 9, trial: {mode: 'waves', time: 110, waves: [[['shell', 3]], [['mole', 2], ['chaff', 3]], [['hunter', 1], ['shell', 2]]]}, reward: {xp: 555, coin: 70, items: [['coreStone', 2], ['whetstone', 1]]}},
+  {id: 'ruin05', type: 'ruin', name: '버려진 제련소', x: 236, z: -256, y: 170.9, region: 2, level: 8, guard: [['shell', 2]], reward: {xp: 280, coin: 26, weapon: 'axe'}},
+  {id: 'boss03', type: 'boss', name: '단맛패 두목의 천막', x: 500, z: -432, y: 171.3, region: 2, level: 11, boss: {kind: 'hunter', name: '단맛패 두목', affixes: ['swift', 'leech'], mul: 2, scale: 1.25, adds: [['shell', 2]]}, reward: {xp: 1290, coin: 148, weapon: 'chain', items: [['coreStone', 1]]}},
+  {id: 'vista04', type: 'vista', name: '동쪽 고원 끝', x: 812, z: -256, y: 170.5, region: 2, level: 7, reward: {xp: 100}},
+  {id: 'chest06', type: 'chest', name: '서쪽 고원 끝 상자', x: 280, z: -456, y: 182, region: 2, level: 8, glide: true, from: [160, -456], reward: {xp: 220, coin: 39, items: [['coreStone', 1], ['scrap', 4]]}},
+  {id: 'chest07', type: 'chest', name: '틈새골 상자', x: 560, z: 96, y: 122.2, region: 2, level: 8, glide: true, from: [512, 16], reward: {xp: 220, coin: 39, items: [['flaskShard', 1], ['emberPot', 2]]}},
+  {id: 'chest08', type: 'chest', name: '동쪽 바닥 상자', x: 832, z: -80, y: 35, region: 2, level: 8, glide: true, from: [808, -200], reward: {xp: 220, coin: 39, items: [['essenceLumpBig', 1], ['scrap', 4]]}},
+  {id: 'ruin06', type: 'ruin', name: '물가 광부 숙소', x: 600, z: -588, y: 35.6, region: 2, level: 8, reward: {xp: 280, coin: 26, charm: 'ember_tooth', items: [['scrap', 5]]}},
+  {id: 'chest09', type: 'chest', name: '동쪽 어귀 상자', x: 788, z: 196, y: 12.5, region: 1, level: 5, guard: [['mole', 1], ['chaff', 3]], reward: {xp: 160, coin: 30, items: [['whetstone', 1], ['herb', 3]]}},
+  {id: 'vista05', type: 'vista', name: '고원 한가운데 돌무지', x: 336, z: -160, y: 226, region: 2, level: 7, reward: {xp: 100}},
+  {id: 'camp08', type: 'camp', name: '숲 남쪽 야영지', x: -736, z: 68, y: 37.8, region: 3, level: 12, foes: [['chaff', 3], ['deer', 1]], elite: ['pilgrim', ['swift']], reward: {xp: 600, coin: 68, items: [['herb', 5], ['tonic', 1]]}},
+  {id: 'ruin07', type: 'ruin', name: '가라앉은 예배터', x: -472, z: -592, y: 48.2, region: 3, level: 11, guard: [['pilgrim', 2]], reward: {xp: 355, coin: 32, weapon: 'greatsword'}},
+  {id: 'vista06', type: 'vista', name: '숲 지붕 전망 지점', x: -600, z: -316, y: 106.6, region: 3, level: 10, reward: {xp: 130}},
+  {id: 'vista07', type: 'vista', name: '순례자 능선', x: -304, z: -140, y: 204, region: 3, level: 10, reward: {xp: 130}},
+  {id: 'shrine04', type: 'shrine', name: '젖은 도전 제단', x: -576, z: -660, y: 54.3, region: 3, level: 12, trial: {mode: 'nohit', time: 0, waves: [[['pilgrim', 2], ['chaff', 2]], [['deer', 1], ['pilgrim', 1]]]}, reward: {xp: 690, coin: 85, items: [['coreStone', 2], ['echoShard', 1]]}},
+  {id: 'chest10', type: 'chest', name: '이끼 낀 상자', x: -580, z: -100, y: 57.2, region: 3, level: 11, guard: [['pilgrim', 1], ['chaff', 3]], reward: {xp: 280, coin: 48, items: [['herb', 4], ['oilCan', 2]]}},
+  {id: 'camp09', type: 'camp', name: '숲 북쪽 야영지', x: -364, z: -544, y: 62, region: 3, level: 12, foes: [['pilgrim', 2], ['shell', 2]], elite: ['deer', ['sturdy']], reward: {xp: 600, coin: 68, items: [['coreStone', 1], ['herb', 4]]}},
+  {id: 'chest11', type: 'chest', name: '서쪽 늪 상자', x: -808, z: -376, y: 36.7, region: 3, level: 11, guard: [['deer', 1], ['chaff', 2]], reward: {xp: 280, coin: 48, items: [['flaskShard', 1], ['tonic', 2]]}},
+  {id: 'ruin08', type: 'ruin', name: '서쪽 끝 돌집', x: -868, z: -64, y: 59.9, region: 3, level: 11, reward: {xp: 355, coin: 32, charm: 'moss_pouch', items: [['herb', 4]]}},
+  {id: 'boss04', type: 'boss', name: '큰뿔의 빈터', x: -544, z: -508, y: 57.8, region: 3, level: 14, boss: {kind: 'deer', name: '짓무른 큰뿔', affixes: ['shield', 'swift'], mul: 2, scale: 1.5, adds: [['pilgrim', 2]]}, reward: {xp: 1560, coin: 172, armor: 'mosshide', items: [['coreStone', 1]]}},
+  {id: 'chest12', type: 'chest', name: '뿌리 밑 상자', x: -868, z: 116, y: 54.3, region: 3, level: 11, guard: [['chaff', 3], ['pilgrim', 1]], reward: {xp: 280, coin: 48, items: [['essenceLumpBig', 1], ['herb', 3]]}},
+  {id: 'camp10', type: 'camp', name: '고원 서쪽 야영지', x: -344, z: -776, y: 224.6, region: 4, level: 15, foes: [['wolf', 3], ['shell', 2]], elite: ['shell', ['command']], reward: {xp: 720, coin: 80, items: [['iceShard', 5], ['coreStone', 1]]}},
+  {id: 'vista08', type: 'vista', name: '얼음 능선', x: -200, z: -456, y: 198.9, region: 4, level: 13, reward: {xp: 160}},
+  {id: 'chest13', type: 'chest', name: '눈 처마 상자', x: 120, z: -592, y: 249.8, region: 4, level: 14, glide: true, from: [56, -664], reward: {xp: 340, coin: 57, items: [['iceShard', 4], ['flaskShard', 1]]}},
+  {id: 'ruin09', type: 'ruin', name: '눈에 묻힌 초소', x: -184, z: -712, y: 243.5, region: 4, level: 14, guard: [['wolf', 2]], reward: {xp: 430, coin: 38, charm: 'lamp_wick', items: [['iceShard', 4], ['oilCan', 2]]}},
+  {id: 'boss05', type: 'boss', name: '흰눈썹의 굴', x: -20, z: -824, y: 261.8, region: 4, level: 17, boss: {kind: 'wolf', name: '흰눈썹', affixes: ['command', 'leech'], mul: 2.4, scale: 1.5, adds: [['wolf', 3]]}, reward: {xp: 1830, coin: 196, armor: 'wolfpelt', items: [['coreStone', 2]]}},
+  {id: 'shrine05', type: 'shrine', name: '재눈 도전 제단', x: 40, z: -600, y: 251.3, region: 4, level: 15, trial: {mode: 'waves', time: 120, waves: [[['wolf', 3]], [['shell', 2], ['wolf', 2]], [['hunter', 1], ['deer', 1], ['wolf', 2]]]}, reward: {xp: 825, coin: 100, items: [['coreStone', 2], ['iceShard', 4]]}},
+  {id: 'camp11', type: 'camp', name: '고원 동쪽 야영지', x: 104, z: -760, y: 244.4, region: 4, level: 15, foes: [['wolf', 2], ['deer', 1], ['shell', 2]], elite: ['hunter', ['shield']], reward: {xp: 720, coin: 80, items: [['whetstone', 2], ['iceShard', 4]]}},
+  {id: 'chest14', type: 'chest', name: '얼음 틈 상자', x: -252, z: -652, y: 216.2, region: 4, level: 14, guard: [['wolf', 3]], reward: {xp: 340, coin: 57, items: [['iceShard', 5], ['tonic', 2]]}},
+  {id: 'vista09', type: 'vista', name: '북쪽 끝 벼랑', x: -100, z: -836, y: 233.2, region: 4, level: 13, reward: {xp: 160}},
+  {id: 'vista10', type: 'vista', name: '테두리 서쪽 끝', x: -184, z: 12, y: 330, region: 5, level: 16, reward: {xp: 190}},
+  {id: 'vista11', type: 'vista', name: '착지점이 보이는 테두리', x: -132, z: 136, y: 330, region: 5, level: 16, reward: {xp: 190}},
+  {id: 'camp12', type: 'camp', name: '테두리 동쪽 야영지', x: 176, z: 44, y: 330, region: 5, level: 18, foes: [['shell', 3], ['pilgrim', 1]], elite: ['hunter', ['plate']], reward: {xp: 840, coin: 92, items: [['coreStone', 2], ['echoShard', 1]]}},
+  {id: 'boss06', type: 'boss', name: '이름 없는 거둠이의 자리', x: -76, z: -172, y: 330, region: 5, level: 20, boss: {kind: 'reaper', name: '이름 없는 거둠이', affixes: ['plate', 'leech'], mul: 1.5, scale: 1.2, adds: []}, reward: {xp: 2100, coin: 220, weapon: 'mace', items: [['coreStone', 2]]}},
+  {id: 'shrine06', type: 'shrine', name: '테두리 도전 제단', x: 128, z: 128, y: 330, region: 5, level: 18, trial: {mode: 'waves', time: 120, waves: [[['shell', 3], ['chaff', 3]], [['pilgrim', 2], ['wolf', 2]], [['hunter', 2], ['shell', 2]]]}, reward: {xp: 960, coin: 115, items: [['coreStone', 3], ['echoShard', 1]]}},
+  {id: 'chest15', type: 'chest', name: '테두리 남쪽 상자', x: -72, z: 176, y: 330, region: 5, level: 17, guard: [['shell', 2], ['wolf', 2]], reward: {xp: 400, coin: 66, items: [['essenceLumpBig', 1], ['coreStone', 1]]}},
+];
+export const SIGNPOSTS = [
+  {x: -336.5, z: 360.2, yaw: -0.46, road: '들판길', to: '빈울', dist: 430},
+  {x: -483.6, z: 536.7, yaw: -2.6, road: '들판길', to: '착지점', dist: 430},
+  {x: -464.5, z: 612, yaw: 3.14, road: '해안길', to: '염막', dist: 1330},
+  {x: 562.5, z: 679.9, yaw: -2.36, road: '해안길', to: '빈울', dist: 1330},
+  {x: 488.1, z: 618.5, yaw: 2.36, road: '협곡길', to: '과심석 갱도', dist: 890},
+  {x: 687.9, z: -141.3, yaw: -0.17, road: '협곡길', to: '해안길', dist: 890},
+  {x: -320.5, z: 292, yaw: 3.14, road: '숲길', to: '이끼사원', dist: 530},
+  {x: -470.9, z: -148.9, yaw: -1.11, road: '숲길', to: '착지점', dist: 530},
+  {x: -447.9, z: -232.5, yaw: -2.08, road: '고원길', to: '빙막', dist: 1180},
+  {x: -167.8, z: -583.5, yaw: 1.11, road: '고원길', to: '이끼사원', dist: 1180},
+  {x: -55.9, z: -597.5, yaw: 2.36, road: '테두리길', to: '깊은목 테두리', dist: 550},
+  {x: 2.5, z: -192.1, yaw: -2.36, road: '테두리길', to: '빙막', dist: 550},
+  {x: -637.5, z: 551.9, yaw: -2.36, road: '서쪽 봉화길', to: '봉화탑 1', dist: 280},
+  {x: -741.5, z: 383.9, yaw: -2.36, road: '서쪽 봉화길', to: '빈울', dist: 280},
+];
+export const WAYSTONES = [[-332.4, 377], [-366.3, 399.7], [-395.6, 434.5], [-430.7, 450.4], [-444.7, 415.7], [-460.2, 374.7], [-487.8, 406.6], [-521.5, 436.2], [-520, 476.9], [-508.3, 519], [-476.6, 597.7], [-454.9, 561.5], [-422.5, 531.4], [-384.6, 554], [-340.7, 547.4], [-301.1, 566.6], [-257, 570.1], [-217, 564.6], [-180.8, 573.8], [-154, 606], [-116.3, 628.1], [-81.6, 660.3], [-42.1, 651.9], [-2.9, 642.6], [35.9, 612.9], [77.6, 602.4], [113.6, 573.9], [163.3, 556.8], [187.8, 524.9], [223.2, 503.3], [252.1, 464.1], [292.7, 469.2], [335.1, 478.4], [374, 500.6], [415.1, 502.4], [452, 524.2], [489.8, 537.3], [468.2, 573.4], [483.6, 611.3], [504, 646.3], [544, 665.8], [488, 601.5], [523.8, 578.7], [546.5, 538.1], [578.5, 502.3], [595.9, 463.1], [636, 434.1], [656, 393.9], [675.1, 357.1], [667.4, 314.2], [670.8, 263.9], [658.1, 226.9], [683.7, 200.2], [650.1, 176.6], [634.8, 137], [622.4, 97.2], [630.6, 60.3], [624, 18.2], [644.2, -19], [659.7, -63.5], [691.6, -102], [-332.6, 280.3], [-331.2, 235.8], [-359.1, 196.1], [-373.6, 146.4], [-402.5, 109.2], [-423.2, 64.3], [-465.1, 45.4], [-479.9, 4.7], [-507.6, -29], [-521, -80], [-516.5, -119], [-477.7, -132], [-467.1, -229.4], [-501.2, -259], [-523.8, -290.2], [-481.9, -291.5], [-447.6, -313.4], [-406, -325.8], [-376.1, -360.9], [-336, -363.1], [-293.3, -355.6], [-277.5, -319.9], [-298.9, -289.4], [-346, -282.9], [-380.9, -256.4], [-379, -241.6], [-338.5, -252.6], [-301, -230.1], [-266.2, -240.7], [-227.9, -248.9], [-190.4, -283.3], [-154.4, -312.9], [-142.7, -358.1], [-114.5, -393.1], [-110.6, -436.4], [-84.6, -474.5], [-83.1, -516], [-85.2, -552.9], [-124.1, -564.9], [-158.4, -592.4], [-53.7, -616.8], [-13.8, -634.9], [2.9, -607.5], [-19.8, -568.6], [-11.4, -529.7], [-19.8, -485], [1.9, -445], [-4.6, -402.2], [4.8, -359.2], [2.9, -311.9], [18.9, -273.3], [-6.1, -238], [-7.4, -198], [-656.4, 550.1], [-677.4, 511.3], [-705.6, 478.9], [-704, 435.1], [-719, 396.3], [-740.5, 359], [-743.2, 386.2]];
+// </poi-table>
+
+export const POI_BY_ID = Object.fromEntries(POIS.map((P) => [P.id, P]));
