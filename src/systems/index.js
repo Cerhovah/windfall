@@ -1,5 +1,7 @@
 // Registers gameplay systems in init order (integrator-owned). islands.js and courses.js are 2nd-build and not registered.
+import { progressSystem } from './progress.js';
 import { playerFxSystem } from './playerFx.js';
+import { poisSystem } from './pois.js';
 import { villagesSystem } from './villages.js';
 import { natureSystem } from './nature.js';
 import { dialogSystem } from './dialog.js';
@@ -39,6 +41,7 @@ import { dailySystem } from './daily.js';
 import { musicSystem } from './music.js';
 
 export function registerSystems(game) {
+  game.addSystem(progressSystem);
   game.addSystem(playerFxSystem);
   game.addSystem(villagesSystem);
   game.addSystem(natureSystem);
@@ -56,6 +59,7 @@ export function registerSystems(game) {
   game.addSystem(bossesSystem);
   game.addSystem(directorSystem);
   game.addSystem(lootSystem);
+  game.addSystem(poisSystem);
   game.addSystem(dejaSystem);
   game.addSystem(regressionSystem);
   game.addSystem(rankingSystem);
