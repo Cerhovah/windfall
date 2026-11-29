@@ -55,14 +55,14 @@ export const WEAPONS = {
     roll: { windup: 0.10, active: 0.08, recovery: 0.36, cancel: 99, mul: 1.0, poise: 6, stamina: 15, arc: 120, reach: 1.7, lunge: 0.8 },
     feel: { stop: 0.7, shake: 0.7, knock: 0.6 },
     skills: [{
-      id: 'whirl', name: '회오리 베기', desc: '몸을 낮춰 파고들며 세 번 돌려 벤다. 주위를 모두 베고 짓무름을 빠르게 쌓는다.', stamina: 32, armor: 1, cd: 7,
+      id: 'whirl', name: '회오리 베기', desc: '몸을 낮춰 파고들며 세 번 돌려 벤다. 주위를 모두 베고 출혈을 빠르게 쌓는다.', stamina: 32, armor: 1, cd: 7,
       stages: [
         { windup: 0.10, active: 0.10, recovery: 0.04, cancel: 99, mul: 0.75, poise: 6, arc: 360, reach: 1.9, lunge: 1.1, iframe: [0.0, 0.18] },
         { windup: 0.06, active: 0.10, recovery: 0.04, cancel: 99, mul: 0.75, poise: 6, arc: 360, reach: 1.9, lunge: 1.1, mirror: true },
         { windup: 0.06, active: 0.10, recovery: 0.36, cancel: 0.26, mul: 1.0, poise: 10, arc: 360, reach: 2.0, lunge: 0.9 },
       ],
     }, {
-      id: 'reap', name: '스쳐 베기', desc: '적을 베며 옆을 스쳐 등 뒤에 선다. 지나치는 동안은 맞지 않고, 짓무름이 두 겹 쌓인다. 돌아서며 한 번 더 벤다. 큰 적은 지나치지 못한다.', stamina: 28, armor: 1, cd: 7,
+      id: 'reap', name: '스쳐 베기', desc: '적을 베며 옆을 스쳐 등 뒤에 선다. 지나치는 동안은 맞지 않고, 출혈이 두 겹 쌓인다. 돌아서며 한 번 더 벤다. 큰 적은 지나치지 못한다.', stamina: 28, armor: 1, cd: 7,
       stages: [
         { windup: 0.10, active: 0.18, recovery: 0.04, cancel: 99, mul: 1.1, poise: 8, arc: 200, reach: 1.8, lunge: 4.4, through: true, iframe: [0.06, 0.30], bleed: 2 },
         { windup: 0.08, active: 0.10, recovery: 0.34, cancel: 0.24, mul: 1.0, poise: 8, arc: 160, reach: 1.9, lunge: 0.3, mirror: true },

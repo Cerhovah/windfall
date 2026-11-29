@@ -1423,7 +1423,7 @@ export const CONTROLLERS = {
         'player:dodge': () => { if (v.tut === 1) advanceTo(2); },
         'player:parry': () => {
           if (!parried) { parried = true; g.hitstop?.(60, 0.3, 0.9); }
-          read(`튕겨냈다. 균형이 무너지면 ${keyOf(g, 'interact', 'E')}로 꺾는다.`);
+          read(`튕겨냈다. 균형이 무너지면 ${keyOf(g, 'interact', 'E')}로 마무리 일격을 넣는다.`);
         },
         'player:block': () => read('막아냈다. 조금만 더 늦게, 닿기 직전에 누르면 튕겨낸다.'),
         'player:justdodge': () => read('아슬아슬하게 피했다. 다음 한 방이 세게 들어간다.'),

@@ -427,7 +427,7 @@ export class Game {
     if (pr('lock')) pi.lockPressed = true;
     if (!locked && input.wheel) pi.lockSwitch = Math.sign(input.wheel);
     if (pr('flask')) pi.flaskPressed = true;
-    if (pr('interact')) pi.interactPressed = true; // follows the '상호작용 · 꺾기' binding and the pad
+    if (pr('interact')) pi.interactPressed = true; // follows the interact binding and the pad
     this.rig.aimDir(pi.aimDir);
     pi.aimOrigin.copy(this.camera.position);
   }
@@ -458,7 +458,7 @@ export class Game {
       // E executes first: while an execute runs or a broken enemy is in reach, the interactable (e.g. corpse burn) waits
       let exec = p.state === 'execute';
       if (!exec) { try { exec = !!this.sys.enemies?.findExecutable?.(p.pos, p.yaw, TUNING.combat.executeRange); } catch (_) { exec = false; } }
-      const label = exec ? '꺾기' : (typeof best.label === 'function' ? best.label() : best.label);
+      const label = exec ? '마무리 일격' : (typeof best.label === 'function' ? best.label() : best.label);
       this.ui.prompt(`<span class="key">${this._keyLabel('interact')}</span> ${label}`);
       if (!exec && this.input.pressed('interact')) { this.audio.sfx('ui'); best.onInteract(this); }
     } else this.ui.prompt(null);
