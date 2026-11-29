@@ -253,6 +253,9 @@ export const hudSystem = {
     if (!(C.t > 0)) return;
     C.t -= dt;
     if (C.t <= 0) { this.cueEl.classList.remove('on'); return; }
+    // the system-line stack ([안내] …) sits in the same slot under the compass: step below it instead of hiding behind it
+    const stackN = this.game?.sys?.systemUI?.stackEl?.childElementCount | 0;
+    if (C.stackN !== stackN) { C.stackN = stackN; this.cueEl.style.top = stackN ? `${52 + stackN * 35 + 2}px` : ''; }
     let word = '';
     if (C.pos && this.game?.player && this.game.camera) {
       const p = this.game.player, dir = this.game.camera.getWorldDirection(this._v);

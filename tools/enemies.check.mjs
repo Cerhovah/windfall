@@ -1,5 +1,6 @@
 // 적 AI 검사 (A3): 순수 로직 + 헤드리스 FSM 시뮬레이션.
 // node tools/enemies.check.mjs        (지형 bake 포함, 수 초)
+import './_seed.mjs'; // seeded Math.random: must stay the first import
 import * as THREE from 'three';
 import {
   ENEMIES, ENEMY_IDS, REGION_MUL, AI, SPAWN_ZONES, SPAWN_EXCLUDE, REST_FALLBACK, VILLAGE_FALLBACK,

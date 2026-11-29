@@ -3,6 +3,7 @@
 // 2) headless sim with the real Walker + physics: gate trigger, fog wall colliders, attacks reach the player,
 //    phase transitions (1.2 s invulnerable), retry without intro, every boss's ending (incl. B4's two endings,
 //    B6 with 무명 ally / enemy / absent, letter barrage = burned x 3, amber shields per kept memory).
+import './_seed.mjs'; // seeded Math.random: must stay the first import
 import * as THREE from 'three';
 import { BOSSES, BOSS_ORDER, BOSS_COMMON, harvestProgressStep, letterCount, phaseForFraction, stageText } from '../src/data/bosses.js';
 

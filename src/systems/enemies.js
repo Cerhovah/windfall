@@ -2810,7 +2810,8 @@ export const enemiesSystem = {
       // 정예 이름표(카메라를 향하는 판)
       // 거리에 맞춰 키운다: 7 m 밖부터 20 m까지 화면에서 같은 크기로 보인다(그 뒤로는 34 m까지 작아진다)
       if (eT && camQ && e.alive && e.eTagRow >= 0 && eTagN < 6 && e.dist < 34) {
-        const ts = clamp(e.dist / 7, 1, 2.86);
+        // 7 m 안에서는 줄인다: 코앞의 정예 이름표가 화면 가운데(연속 타격 수·나침반)를 덮지 않게
+        const ts = clamp(e.dist / 7, 0.55, 2.86);
         _m.compose(_p.set(e.pos.x, e.pos.y + e.yOff + e.height + 0.5 + 0.28 * ts + (e.affixes.length > 1 ? 0.3 : 0), e.pos.z), camQ, _s.set(ts, ts, ts));
         eT.mesh.setMatrixAt(eTagN, _m);
         eT.attr.setX(eTagN, e.eTagRow);
