@@ -15,6 +15,7 @@ const DEFAULT_BINDINGS = {
   skill1: ['KeyQ'],
   skill2: ['KeyR'],
   skillM: ['KeyG'],
+  weaponSkill: ['KeyZ'], // weapon skill (also: hold guard + attackH, pad LB+RT)
   flask: ['KeyC'],
   useItem: ['KeyV'],
   lantern: ['KeyL'],

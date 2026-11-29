@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { WEAPONS, WEAPON_ORDER } from '../src/data/weapons.js';
 import { statCurve, weaponAPCalc, mitigation, hitDamage, situationMul, skillDamage, UPGRADE_COSTS, ARMOR, CHARMS, MALEUM_SHOP } from '../src/data/items.js';
-import { ripenNeed, ripenTotal, RIPEN_MAX, ORIGINS, ORIGIN_ORDER, buildMemoryList } from '../src/data/memories.js';
+import { ripenNeed, ripenTotal, RIPEN_MAX, RIPEN_HP_COST, RIPEN_HP_CAP, RIPEN_MEMORY_SUGAR, NAME_LETTER_STAT, ORIGINS, ORIGIN_ORDER, buildMemoryList } from '../src/data/memories.js';
 import { TRAITS } from '../src/data/traits.js';
 import { GODS } from '../src/data/contracts.js';
 import { EventBus } from '../src/core/events.js';
@@ -12,6 +12,12 @@ import { statsSystem } from '../src/systems/stats.js';
 import { itemsSystem } from '../src/systems/items.js';
 import { contractsSystem } from '../src/systems/contracts.js';
 import { maleumSkillsSystem } from '../src/systems/maleumSkills.js';
+import { lootSystem } from '../src/systems/loot.js';
+import { RARITY, TIER_ORDER, DROP_RATES, PITY_HARD, rollDrops, rollBoss, newRollState, firstKillEssence, styleBonus, BOSS_LOOT, CACHES, luckMul, cycleEnemyMul } from '../src/data/loot.js';
+import { ENEMIES, SPAWN_ZONES, scaleStats } from '../src/data/enemies.js';
+import { CHARM_SETS, RECIPES, CONSUMABLES, CHARM_SLOTS_MAX } from '../src/data/items.js';
+import { migrate } from '../src/core/save.js';
+import { mulberry32 } from '../src/core/noise.js';
 
 const tablesOnly = process.argv.includes('--tables');
 let fail = 0, pass = 0;
@@ -21,15 +27,16 @@ const padR = (s, n) => String(s).padEnd(n);
 const r1 = (x) => Math.round(x * 10) / 10;
 
 // ================================================================== 1. 숙성 곡선
-console.log('\n== 숙성 곡선 need(L→L+1) = round(80 × 1.16^(L−1) + 20L) ==');
+console.log('\n== 숙성 곡선 need(L→L+1) = round(80 × 1.18^(L−1) + 20L) ==');
 console.log(' L   need   누적(1→L+1)');
 for (let L = 1; L < RIPEN_MAX; L++) {
   if (L <= 6 || L % 5 === 0 || L >= 28) console.log(`${pad(L, 2)} ${pad(ripenNeed(L), 6)} ${pad(ripenTotal(L + 1).toLocaleString(), 10)}`);
 }
 ok(ripenNeed(1) === 100, 'need(1→2) = 100');
-ok(ripenNeed(5) === 245, 'need(5→6) = 245');
+ok(ripenNeed(5) === 255, 'need(5→6) = 255 (b 1.18)');
+ok(Math.abs(ripenNeed(10) - 551) <= 6 && Math.abs(ripenNeed(15) - 1148) <= 40, `curve near GDD examples (10→11 ${ripenNeed(10)}, 15→16 ${ripenNeed(15)})`);
 const gddEx = { 10: 551, 15: 1148, 20: 2390, 29: 7628 };
-console.log(' GDD 10.3 예시 대비(공식이 기준, 예시는 공식과 어긋남):');
+console.log(' GDD 10.3 예시 대비(b 1.18로 예시에 맞춤):');
 for (const [L, v] of Object.entries(gddEx)) console.log(`   ${L}→${+L + 1}: 공식 ${ripenNeed(+L)} / 문서 예시 ${v}`);
 ok(!Number.isFinite(ripenNeed(RIPEN_MAX)), 'need at max = Infinity');
 
@@ -46,10 +53,10 @@ for (const [ch, ess] of income) {
 const mainClear = levelFor(18000 - 200 - 2450);
 const mainClearSide = levelFor(18000 + sideTotal - 200 - 3650);
 console.log(`  메인 클리어 예상 숙성 ${mainClear}(메인만) ~ ${mainClearSide}(사이드 포함). 목표 14~17. 숙성 15까지 누적 ${ripenTotal(15).toLocaleString()}`);
-if (mainClear > 17) console.log(`  WARN GDD 10.3 공식 그대로면 메인 클리어 숙성이 목표(14~17)보다 높다. 문서 예시(551/1148/2390)는 더 가파른 곡선을 가정한다 → data/memories.js RIPEN_CURVE로 조정.`);
+if (mainClear > 17) console.log(`  WARN 메인 클리어 숙성이 목표(14~17)보다 높다 → data/memories.js RIPEN_CURVE로 조정.`);
 ok(mainClear >= 10, `main clear ripen sane (${mainClear}..${mainClearSide})`);
-const hpTo = (n) => 4 * n;
-console.log(`  기억을 하나도 태우지 않고 숙성 15까지: 최대 체력 −${hpTo(14)} (상한 −40 → 숙성 ${1 + 40 / 4}까지만 체력 대가로 가능)`);
+const hpTo = (n) => RIPEN_HP_COST * n;
+console.log(`  기억을 하나도 태우지 않고 숙성 15까지: 최대 체력 −${hpTo(14)} (상한 −${RIPEN_HP_CAP} → 숙성 ${1 + RIPEN_HP_CAP / RIPEN_HP_COST}까지만 체력 대가로 가능)`);
 
 // ================================================================== 3. AP 표
 console.log('\n== 무기 AP = base(1+0.1강화) + sStr f(근) + sDex f(민) ==');
@@ -182,7 +189,8 @@ ok(buildMemoryList('conv', ['남', '궁', '다', '온']).length === 24, '4-lette
   ok(S.confirmRipen({ type: 'memory', id: 'name_1' }), 'ripen with name letter');
   ok(st.ripen === 2 && st.stats.pts === 1 && st.essence === 0, 'ripen → 2, +1 pt');
   ok(S.displayName() === '정온', `displayName 정다온 → ${S.displayName()}`);
-  ok(S.derived.str === 12 && S.derived.sen === 14, 'name letter: all stats +1');
+  ok(S.derived.str === 11 && S.derived.sen === 13 + NAME_LETTER_STAT && st.memStat.name_1 === 'sen', 'name letter: primary stat(감응) +2, others unchanged');
+  ok(st.sugar > 0 && st.sugar <= RIPEN_MEMORY_SUGAR, `ripen by memory adds sugar (${r1(st.sugar)})`);
   ok(g.flag('mem.name_1') === true && g.flag('hasol.firstRipen') === true, 'mem flag + hasol whisper flag');
   ok(!S.burnMemory('name_1', { silent: true }), 'cannot burn twice');
   // 사람 기억
@@ -199,13 +207,19 @@ ok(buildMemoryList('conv', ['남', '궁', '다', '온']).length === 24, '4-lette
   // 되찾기
   const back = S.regainMemory();
   ok(back === 'o_conv_chime' && st.memories.o_conv_chime === 'regained' && g.flag('mem.o_conv_chime') === false, 'regain most recent');
-  ok(Math.abs(S.derived.nightVision - (0.15 * 1.5 + 0.15)) < 1e-9, 'regained bonus kept');
+  ok(Math.abs(S.derived.nightVision - (0.15 + 0.15)) < 1e-9, 'regained memory loses its burn bonus');
+  S.burnMemory('o_conv_chime', { silent: true });
+  ok(Math.abs(S.derived.nightVision - (0.15 * 1.5 + 0.15)) < 1e-9, 're-burning a regained memory gives the bonus back (never twice)');
+  S.regainMemory('o_conv_chime', { silent: true });
   ok(S.regainMemory('name_1') !== 'name_1', 'name letters never regained');
   // 체력 대가
   S.addEssence(ripenNeed(2), 'quest');
   const hpBefore = S.derived.hpMax;
-  ok(S.confirmRipen({ type: 'hp' }), 'ripen with −4 hp');
-  ok(S.derived.hpMax === hpBefore - 4 && st.hp.ripenPenalty === 4, 'hp −4');
+  const sugarHp = st.sugar;
+  ok(S.confirmRipen({ type: 'hp' }), 'ripen with −8 hp');
+  ok(st.sugar === sugarHp, 'hp cost adds no sugar');
+  ok(S.derived.hpMax === hpBefore - RIPEN_HP_COST && st.hp.ripenPenalty === RIPEN_HP_COST, 'hp −8');
+  { const b = S.derived.hpMax; S.allocate('vit'); ok(S.derived.hpMax - b <= RIPEN_HP_COST, 'one VIT point no longer out-heals the hp cost'); }
   for (let i = 0; i < 9; i++) { S.addEssence(ripenNeed(st.ripen), 'quest'); S.confirmRipen({ type: 'hp' }); }
   ok(st.hp.ripenPenalty === 40, `hp cost capped at 40 (${st.hp.ripenPenalty})`);
   S.addEssence(ripenNeed(st.ripen), 'quest');
@@ -214,12 +228,18 @@ ok(buildMemoryList('conv', ['남', '궁', '다', '온']).length === 24, '4-lette
   for (let i = 0; i < 5; i++) S.refuseRipen();
   ok(g.flag('husk.unlocked') === true && st.sys.refusals === 5, 'refuse x5 → husk unlocked');
   // 이름 전부
-  S.burnMemory('name_0'); S.burnMemory('name_2');
+  { const d0 = S.derived.dex; S.burnMemory('name_0', { stat: 'dex' }); ok(S.derived.dex === d0 + NAME_LETTER_STAT, 'name letter: chosen stat +2'); }
+  S.burnMemory('name_2');
   ok(S.displayName() === '낙과 0417호', `all letters → ${S.displayName()}`);
   tick(g, 1.2);
   ok(st.traits.owned.includes('nameless'), 'nameless trait auto');
+  { // 이름 3글자 + 이름 없는 자 = 6 + 5 = 11 스탯(옛 규칙 25)
+    const base = st.stats, d = S.derived; const sum = (o) => o.str + o.dex + o.vit + o.sen + o.wil;
+    const eq = st.traits.equipped.includes('nameless');
+    ok(eq && sum(d) - sum(base) === 3 * NAME_LETTER_STAT + 5, `name letters + nameless give ${sum(d) - sum(base)} stat points (was 25)`); }
   // 당도
-  const sg = S.addSugar(10, 'test');
+  const sgBase = st.sugar;
+  const sg = S.addSugar(10, 'test') - sgBase;
   ok(sg > 0 && sg < 10, `sugar gain reduced by will (${r1(sg)})`);
   let th = 0; g.events.on('sugar:threshold', () => th++);
   S.addSugar(100, 'debug');
@@ -434,6 +454,215 @@ ok(buildMemoryList('conv', ['남', '궁', '다', '온']).length === 24, '4-lette
   ok(killed === 0 || g.player.hp > 50, 'harvest kill absorbs hp');
   const hudM = M.hudData();
   ok(hudM.id === 'harvest' && hudM.cd > 0 && hudM.key === 'G', 'maleum HUD data');
+}
+
+// ================================================================== 7. 전리품·부적·보상 박자 (docs/FUN_REWARDS.md)
+console.log('\n== 전리품: 적 종류마다 처치 5,000회(enemy:dead 이벤트 → lootSystem) ==');
+function makeLootGame(seed = 1) {
+  const g = makeGame();
+  g.sys.loot = lootSystem;
+  g.sys.hud = { lines: [], loot(e) { this.lines.push(e); } };
+  lootSystem.init(g);
+  lootSystem.rng = mulberry32(seed);
+  lootSystem.onNewGame(g.state, g);
+  return g;
+}
+const tickL = (game, sec, dt = 1 / 30) => { for (let t = 0; t < sec; t += dt) { tick(game, dt, dt); lootSystem.update(dt, game); } };
+const N = 5000;
+const lootRows = [];
+{
+  console.log(' 적            일반    희귀    영웅    전설   빈손   부적(첫 획득 처치 수)        과심석/100  소금/100');
+  for (const kind of Object.keys(DROP_RATES)) {
+    if (!ENEMIES[kind]) continue;
+    const g = makeLootGame(7 + kind.length * 31);
+    const cnt = { common: 0, rare: 0, epic: 0, legend: 0 }; let none = 0, core = 0, salt = 0; const charmAt = {};
+    let maxDry = 0, dry = 0, kills = 0;
+    g.events.on('loot:drop', (e) => { for (const d of e.drops) { if (!d.bonus && !d.milestone) cnt[d.tier]++; if (d.kind === 'charm' && !charmAt[d.id]) charmAt[d.id] = kills; if (d.id === 'coreStone') core += d.n; if (d.kind === 'salt') salt += d.n; } });
+    const pos = new THREE.Vector3(0, 0, 0);
+    for (let i = 0; i < N; i++) {
+      kills = i + 1;
+      const before = cnt.rare + cnt.epic + cnt.legend, all = before + cnt.common;
+      g.events.emit('enemy:dead', { enemy: { kind, pos, isElite: kind === 'reaper' }, kind, essence: 10, granted: true, execute: false, elite: kind === 'reaper', pos });
+      const hi = cnt.rare + cnt.epic + cnt.legend;
+      if (hi === before) { dry++; maxDry = Math.max(maxDry, dry); } else dry = 0;
+      if (hi + cnt.common === all) none++;
+      lootSystem.update(0.7, g); // 발밑에 떨어진 것을 줍는다
+    }
+    const pc = (n) => (n / N * 100).toFixed(1).padStart(5) + '%';
+    const firstCharm = Object.entries(charmAt).map(([id, k]) => `${CHARMS[id].name} ${k}`).join(', ');
+    console.log(` ${padR(ENEMIES[kind].name, 10)} ${pc(cnt.common)} ${pc(cnt.rare)} ${pc(cnt.epic)} ${pc(cnt.legend)} ${pc(none)}  ${padR(firstCharm, 30)} ${pad((core / N * 100).toFixed(1), 6)} ${pad((salt / N * 100).toFixed(0), 8)}`);
+    lootRows.push({ kind, cnt, none, core, salt, maxDry });
+    const R = DROP_RATES[kind];
+    ok(maxDry * R.pity <= PITY_HARD + R.pity, `${kind}: 빈손 보호 — 희귀 이상 없이 최대 ${maxDry}회 (상한 ${Math.ceil(PITY_HARD / R.pity)})`);
+    const own = g.state.gear.owned.charms;
+    for (const c of Object.values(CHARMS)) if (c.origin === 'drop' && c.from === kind) ok(own.includes(c.id) && charmAt[c.id] <= Math.max(1, R.milestone), `${kind}: 부적 ${c.id} 확정 처치 수 안에 획득 (${charmAt[c.id]} ≤ ${R.milestone})`);
+    ok(g.state.loot.first[kind] === true && g.state.loot.kills[kind] === N, `${kind}: 사냥 기록`);
+    if (kind === 'reaper') ok(core >= N, '거둠이: 과심석 확정');
+  }
+  // 운 보정: 강화 개체·꺾기·연속 적중·접두가 희귀 이상 확률을 올린다
+  const hiRate = (ctx) => { const rng = mulberry32(99), roll = newRollState(); let hi = 0; for (let i = 0; i < 20000; i++) { const d = rollDrops('shell', { ...ctx, owned: Object.keys(CHARMS) }, rng, roll); if (d.some((x) => RARITY[x.tier].rank >= 1 && x.id !== 'coreStone')) hi++; } return hi / 20000; };
+  const base = hiRate({}), el = hiRate({ elite: true }), ex = hiRate({ execute: true }), cb = hiRate({ combo: 10 }), af = hiRate({ affixes: ['빠름', '단단함'] }), cy = hiRate({ cycle: 1 });
+  console.log(`  껍데기 병사 희귀 이상 확률: 기본 ${(base * 100).toFixed(1)}% · 강화 개체 ${(el * 100).toFixed(1)}% · 꺾기 ${(ex * 100).toFixed(1)}% · 연속 10 ${(cb * 100).toFixed(1)}% · 접두 2 ${(af * 100).toFixed(1)}% · 2회차 ${(cy * 100).toFixed(1)}%`);
+  ok(el > base * 1.6 && ex > base * 1.15 && cb > base * 1.15 && af > base * 1.4 && cy > base * 1.15, 'luck modifiers raise rare+ odds');
+  ok(luckMul('shell', { elite: true, execute: true, combo: 10, affixes: 3, cycle: 3 }) <= 6, 'luck capped');
+}
+
+console.log('\n== 진액 수입 영향(GDD 21 대비) ==');
+{
+  // 지역별 처치 구성: SPAWN_ZONES 낮 가중치 × 구역 수. 플레이 가정: 꺾기 25%, 연속 적중 5~9 20%, 10 이상 10%, 무피격 40%.
+  const rng = mulberry32(2024);
+  const regionName = ['낙과 들판', '소금무덤 해안', '쇠울음골', '젖은 성소 숲', '재눈 고원', '깊은목 테두리'];
+  let baseAll = 0, extraAll = 0;
+  const KPH = 90; // 시간당 처치 수 가정
+  for (let r = 0; r < 6; r++) {
+    const mix = {};
+    for (const z of SPAWN_ZONES) if (z.region === r && !z.elite) { const sum = z.table.reduce((a, t) => a + t[1], 0); for (const [k, w] of z.table) mix[k] = (mix[k] || 0) + (w / sum) * z.n; }
+    const tot = Object.values(mix).reduce((a, b) => a + b, 0);
+    let base = 0, extra = 0;
+    const kills = 20000;
+    for (let i = 0; i < kills; i++) {
+      let q = rng() * tot, kind = Object.keys(mix)[0];
+      for (const k in mix) { q -= mix[k]; if (q <= 0) { kind = k; break; } }
+      const exec = rng() < 0.25;
+      const ess = Math.round(scaleStats(ENEMIES[kind], r, 0).essence * (exec ? 1.5 : 1));
+      const c = rng(); const combo = c < 0.10 ? 10 : c < 0.30 ? 5 : 0;
+      base += ess; extra += styleBonus(ess, { combo, clean: kind !== 'seedbug' && rng() < 0.40 }).extra;
+    }
+    const perHour = base / kills * KPH, perHourX = extra / kills * KPH;
+    console.log(`  ${padR(regionName[r], 9)} 처치 진액 ${pad(Math.round(perHour), 5)}/시간 + 솜씨 보상 ${pad(Math.round(perHourX), 4)}/시간 (+${(extra / base * 100).toFixed(1)}%)`);
+    baseAll += base; extraAll += extra;
+    ok(extra / base < 0.10, `region ${r}: style bonus under 10% (${(extra / base * 100).toFixed(1)}%)`);
+  }
+  const firstAll = Object.keys(DROP_RATES).filter((k) => ENEMIES[k] && !ENEMIES[k].second).reduce((a, k) => a + firstKillEssence(k), 0);
+  const firstEarly = ['chaff', 'unripe', 'shell', 'seedbug'].reduce((a, k) => a + firstKillEssence(k), 0);
+  const total = 18000 + 6000;
+  const stylePct = extraAll / baseAll;
+  console.log(`  첫 처치 보상 합계 ${firstAll} (1~3화에 만나는 4종 ${firstEarly} = 1~3화 목표 1,400의 ${(firstEarly / 1400 * 100).toFixed(1)}%)`);
+  console.log(`  전체: 솜씨 보상 +${(stylePct * 100).toFixed(1)}% + 첫 처치 ${firstAll} (GDD 21 총 ${total.toLocaleString()}의 ${(firstAll / total * 100).toFixed(1)}%) → 합계 약 +${((stylePct + firstAll / total) * 100).toFixed(1)}%`);
+  ok(stylePct + firstAll / total <= 0.10, `essence income inflation ≤ 10% (${((stylePct + firstAll / total) * 100).toFixed(1)}%)`);
+  ok(firstEarly / 1400 <= 0.10, 'first-kill bonus under 10% of the ch1~3 target');
+  // 전리품은 진액을 주지 않는다(진액 덩이·큰 덩이 없음)
+  const rr = mulberry32(5); const roll = newRollState(); let lump = 0;
+  for (const k of Object.keys(DROP_RATES)) for (let i = 0; i < 3000; i++) for (const d of rollDrops(k, { kills: i }, rr, roll)) if (/essence/i.test(d.id)) lump++;
+  ok(lump === 0, 'drop tables never give essence items');
+  const saltPer100 = lootRows.filter((x) => !['hunter', 'reaper', 'seedbug'].includes(x.kind)).reduce((a, x) => a + x.salt / N * 100, 0) / lootRows.filter((x) => !['hunter', 'reaper', 'seedbug'].includes(x.kind)).length;
+  console.log(`  소금: 일반 적 100회 처치당 평균 ${saltPer100.toFixed(0)} (GDD 21 소금 목표 1~3화 60 / 4~6화 400)`);
+  ok(saltPer100 < 60, 'salt from drops stays small');
+}
+
+console.log('\n== 부적: 하나씩 끼고 달라지는 값 ==');
+{
+  const g = makeLootGame(3);
+  const I = itemsSystem, S = statsSystem, st = g.state, P = g.player;
+  P.staminaMax = 100;
+  st.gear.charms = [null, null, null, null];
+  const foe = { kind: 'chaff', pos: new THREE.Vector3(0, 0, 2), hp: 100 };
+  const out = (kind = 'light', extra = {}) => { const ctx = { src: P, dst: foe, kind, back: false, counter: false, mul: 1, poiseMul: 1, incoming: false, ...extra }; g.events.emit('combat:modify', ctx); return ctx; };
+  const inc = () => { const ctx = { src: foe, dst: P, kind: 'melee', mul: 1, poiseMul: 1, incoming: true }; g.events.emit('combat:modify', ctx); return ctx.mul; };
+  const wear = (...ids) => { st.gear.charms = [null, null, null, null]; ids.forEach((id, i) => { I.giveCharm(id); I.equipCharm(i, id); }); I._resetProcs(); tick(g, 0.05); P.hp = P.hpMax; };
+  const snap = () => { tick(g, 0.05); return { ...S.derived }; };
+  wear(); const D0 = snap();
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const shown = [];
+  const note = (id, text, cond) => { shown.push(`  ${padR(CHARMS[id]?.name || id, 10)} ${text}`); ok(cond, `charm ${id}: ${text}`); };
+  // 정적 효과 + 대가
+  wear('crab_plate'); let d = snap(); note('crab_plate', `방어 ${D0.defense} → ${d.defense}, 구르기 기력 ${D0.dodgeCostAdd} → ${d.dodgeCostAdd}`, d.defense === D0.defense + 10 && d.dodgeCostAdd === D0.dodgeCostAdd + 3);
+  wear('neulbom_barnacle'); d = snap(); note('neulbom_barnacle', `최대 체력 ${D0.hpMax} → ${d.hpMax}, 기력 회복 배율 ${r1(D0.staminaRegenMul * 100)}% → ${r1(d.staminaRegenMul * 100)}%`, d.hpMax === D0.hpMax + 30 && near(d.staminaRegenMul, D0.staminaRegenMul - 0.10));
+  wear('scale_weight'); d = snap(); { const c = out('light'); note('scale_weight', `붕괴 배율 1 → ${c.poiseMul}, 무게 ${D0.weight} → ${d.weight}`, near(c.poiseMul, 1.25) && near(d.weight, D0.weight + 3) && c.mul === 1); }
+  // 조건부(피해 배율)
+  wear('husk_thorn'); { const m = [1, 2, 3, 4, 5, 6, 7, 8].map(() => out('light').mul); note('husk_thorn', `8타 배율 ${m.join(' ')}`, m.filter((x) => near(x, 1.6)).length === 2 && near(m[3], 1.6) && near(m[7], 1.6) && near(m[0], 1)); }
+  wear('shell_tag'); d = snap(); { const a = out().mul; g.events.emit('combat:parry', { attacker: foe }); const b = out().mul, c = out().mul; g.events.emit('combat:perfectparry', {}); tick(g, 6.2); const e = out().mul; note('shell_tag', `튕겨낸 뒤 ${a} → ${b} → ${c}, 6초 지나면 ${e}, 막기 기력 ${r1(D0.blockStaminaMul * 100)}% → ${r1(d.blockStaminaMul * 100)}%`, a === 1 && near(b, 1.5) && c === 1 && e === 1 && near(d.blockStaminaMul, D0.blockStaminaMul + 0.15)); }
+  wear('pilgrim_bell'); d = snap(); { const a = out().mul; g.events.emit('combat:justdodge', {}); const b = out().mul, c = out().mul; g.events.emit('player:evade', {}); const e = out().mul; note('pilgrim_bell', `흘린 뒤 ${a} → ${b} → ${c} (player:evade로도 ${e}), 방어 ${D0.defense} → ${d.defense}`, a === 1 && near(b, 1.4) && c === 1 && near(e, 1.4) && d.defense === D0.defense - 4); }
+  wear('deer_antler'); { const hv = out('heavy').mul, lt = out('light').mul; note('deer_antler', `강공격 ×${hv}, 약공격 ×${lt}`, near(hv, 1.3) && near(lt, 0.9)); }
+  wear('mole_claw'); d = snap(); { const b = out('light', { back: true }).mul, f0 = out('light').mul; note('mole_claw', `등 뒤 ×${b}, 정면 ×${f0}, 최대 기력 ${D0.staminaMax} → ${d.staminaMax}`, near(b, 1.3) && f0 === 1 && d.staminaMax === D0.staminaMax - 8); }
+  wear('wolf_fang'); { const a = out().mul; for (let i = 0; i < 5; i++) g.events.emit('combat:hit', { src: P, dst: foe, dmg: 10 }); const b = out().mul; g.events.emit('player:hurt', { dmg: 5 }); const c = out().mul; g.events.emit('combat:combo', { count: 7 }); const e = out().mul; note('wolf_fang', `연속 0회 ×${a} → 5회 ×${b} → 피격 ×${c} → combat:combo 7 ×${e}`, a === 1 && near(b, 1.15) && c === 1 && near(e, 1.15)); g.events.emit('combat:combo', { count: 0 }); }
+  wear('hunter_badge'); d = snap(); { const a = out().mul; P.hp = P.hpMax * 0.25; const b = out().mul; note('hunter_badge', `체력 100% ×${a}, 25% ×${b}, 병 회복 배율 ${D0.flaskMul} → ${r1(d.flaskMul * 100) / 100}`, a === 1 && near(b, 1.25) && near(d.flaskMul, D0.flaskMul - 0.30)); }
+  wear('minkyu_rank'); { const a = out().mul; const t = inc(); P.hp = P.hpMax - 10; const b = out().mul; note('minkyu_rank', `체력 가득 ×${a}, 깎이면 ×${b}, 받는 피해 ×${t}`, near(a, 1.2) && b === 1 && near(t, 1.1)); }
+  wear('root_sprout'); d = snap(); { const a = out().mul; g.events.emit('player:flask', {}); const b = out().mul; tick(g, 8.2); const c = out().mul; note('root_sprout', `병 마신 뒤 ×${a} → ×${b} → 8초 뒤 ×${c}, 병 회복 배율 ${D0.flaskMul} → ${d.flaskMul}`, a === 1 && near(b, 1.2) && c === 1 && near(d.flaskMul, D0.flaskMul - 0.15)); }
+  // 처치 시 회복
+  wear('unripe_pit'); d = snap(); { P.stamina = 20; g.events.emit('combat:kill', { src: P, dst: foe, kind: 'chaff', execute: false }); note('unripe_pit', `처치 뒤 기력 20 → ${P.stamina}, 최대 체력 ${D0.hpMax} → ${d.hpMax}`, P.stamina === 45 && d.hpMax === D0.hpMax - 8); }
+  wear('seed_husk'); d = snap(); { P.hp = 50; g.events.emit('combat:kill', { src: P, dst: foe, kind: 'chaff', execute: false }); note('seed_husk', `처치 뒤 체력 50 → ${r1(P.hp)}, 병 회복 배율 ${D0.flaskMul} → ${d.flaskMul}`, near(P.hp, 50 + P.hpMax * 0.03) && near(d.flaskMul, D0.flaskMul - 0.20)); }
+  wear('reaper_hook'); d = snap(); { P.hp = 50; g.events.emit('combat:kill', { src: P, dst: foe, kind: 'chaff', execute: false }); const a = P.hp; g.events.emit('combat:kill', { src: P, dst: foe, kind: 'chaff', execute: true }); note('reaper_hook', `꺾기 배율 ${D0.executeMul} → ${d.executeMul}, 꺾기 처치 체력 50 → ${r1(P.hp)}, 탐지 ${D0.detectMul} → ${d.detectMul}`, a === 50 && near(P.hp, 50 + P.hpMax * 0.12) && near(d.executeMul, D0.executeMul + 0.30) && near(d.detectMul, D0.detectMul + 0.30)); }
+  for (const l of shown) console.log(l);
+  // 세트 효과
+  wear('husk_thorn', 'seed_husk'); { P.stamina = 20; g.events.emit('combat:kill', { src: P, dst: foe, kind: 'chaff', execute: false }); ok(I.hasSet('dry_husk') && P.stamina === 30, `set 마른 껍질: 처치 기력 +10 (${P.stamina})`); }
+  wear('mole_claw', 'wolf_fang'); ok(near(out('light', { back: true }).mul, 1.3 * 1.15), 'set 사냥감의 눈: 등 뒤 ×1.3 ×1.15');
+  wear('shell_tag', 'reaper_hook'); d = snap(); ok(near(d.parryWindowAdd, D0.parryWindowAdd + 0.02), 'set 관리 소속: 튕겨내기 +0.02초');
+  wear('hunter_badge', 'minkyu_rank'); d = snap(); ok(d.staminaMax === D0.staminaMax + 15, 'set 작황표 상위권: 최대 기력 +15');
+  wear('husk_thorn'); ok(I.activeSets().length === 0, 'half a set does nothing');
+  console.log(`  세트 효과 ${CHARM_SETS.length}종: ${CHARM_SETS.map((x) => `${x.name}(${x.text})`).join(' / ')}`);
+  const dropCharms = Object.values(CHARMS).filter((c) => c.origin === 'drop');
+  ok(dropCharms.length >= 12 && dropCharms.length <= 16, `new drop charms ${dropCharms.length} (12~16)`);
+  ok(dropCharms.every((c) => c.cost && c.text && c.from && RARITY[c.tier]), 'every drop charm has an upside, a cost/condition, a source and a tier');
+  ok(dropCharms.every((c) => shown.some((l) => l.includes(c.name))), 'every drop charm was measured above');
+  ok(CHARM_SLOTS_MAX === 4, 'charm slots still capped at 4');
+  for (const c of Object.values(CHARMS)) ok(c.origin !== 'drop' || c.from.startsWith('boss:') ? true : !!ENEMIES[c.from], `charm source exists: ${c.id}`);
+  for (const id of Object.keys(BOSS_LOOT)) ok(CHARMS[BOSS_LOOT[id].charm]?.from === 'boss:' + id, `boss ${id} unique charm`);
+}
+
+console.log('\n== 재료 순환·보스·꾸러미·회차·세이브 ==');
+{
+  const g = makeLootGame(11);
+  const I = itemsSystem, S = statsSystem, L = lootSystem, st = g.state, P = g.player;
+  // 채비: 약초 3 → 약초 달인 물, 재얼음 2 + 고철 1 → 숫돌
+  st.items.herb = 7; st.items.iceShard = 2; st.items.scrap = 1;
+  ok(I.craft('tonic').ok && st.items.herb === 4 && st.items.tonic === 1, 'craft tonic: herb −3');
+  ok(I.craft('whetstone').ok && st.items.iceShard === 0 && st.items.scrap === 0 && st.items.whetstone === 1, 'craft whetstone: iceShard −2, scrap −1');
+  ok(!I.craft('whetstone').ok, 'craft refused without mats');
+  ok(st.gear.quick.includes('tonic') && st.gear.quick.includes('whetstone'), 'new consumables land in empty quick slots');
+  P.hp = 40; ok(I.useItem('tonic') && st.items.tonic === 0, 'tonic used'); tick(g, 6.5);
+  ok(Math.abs(P.hp - (40 + P.hpMax * CONSUMABLES.tonic.heal)) < 1.5, `tonic heals 25% over 6s (${r1(P.hp)})`);
+  const ctx = { src: P, dst: {}, kind: 'light', mul: 1, poiseMul: 1, incoming: false };
+  ok(I.useItem('whetstone'), 'whetstone used'); g.events.emit('combat:modify', ctx);
+  ok(Math.abs(ctx.mul - CONSUMABLES.whetstone.mul) < 1e-9, 'whetstone: damage ×1.12');
+  ok(RECIPES.some((r) => r.need.herb) && RECIPES.some((r) => r.need.iceShard), 'herb and iceShard both have a sink');
+  // 보스 첫 처치: 전설 부적 + 과심석, 곧바로 지급
+  const core0 = st.items.coreStone;
+  g.events.emit('boss:dead', { id: 'scale' }); tickL(g, 6);
+  ok(st.gear.owned.charms.includes('scale_weight') && st.items.coreStone === core0 + 1 && st.loot.bossFirst.scale, 'boss first clear: unique charm + coreStone');
+  ok(g.sys.hud.lines.some((l) => l.tier === 'legend' && /저울추/.test(l.text)), 'legend toast line');
+  const again = rollBoss('scale', false, { owned: st.gear.owned.charms }, mulberry32(1));
+  ok(!again.some((d) => d.kind === 'charm') && again.length >= 1, 'boss rematch: no duplicate charm');
+  let coreAgain = 0; { const rng = mulberry32(8); for (let i = 0; i < 4000; i++) coreAgain += rollBoss('scale', false, { owned: ['scale_weight'] }, rng).filter((d) => d.id === 'coreStone').length; }
+  console.log(`  보스 재처치 과심석 ${(coreAgain / 40).toFixed(1)}% · 거둠이 확정 1 · 사냥꾼 ${(lootRows.find((x) => x.kind === 'hunter').core / N * 100).toFixed(1)}%`);
+  ok(coreAgain / 4000 > 0.3, 'boss rematch coreStone ≥ 30%');
+  // +4/+5 도달: 거둠이 4체면 과심석 4
+  { const rng = mulberry32(3), roll = newRollState(); let c = 0; for (let i = 0; i < 4; i++) c += rollDrops('reaper', { kills: i + 1, elite: true }, rng, roll).filter((d) => d.id === 'coreStone').reduce((a, d) => a + d.n, 0); ok(c >= 4, `4 night reapers → coreStone ${c} (≥ 4 = +4와 +5)`); }
+  // 바닥에 놓인 전리품: 2 m 안에서 줍고, 저장·불러오기를 거쳐도 남는다
+  L._reset(); L.rng = () => 0.999; // 빈손
+  const pos = new THREE.Vector3(30, 0, 0);
+  L._spawn({ kind: 'item', id: 'scrap', n: 2, tier: 'common' }, pos.x, 0, pos.z, false);
+  L._spawn({ kind: 'charm', id: 'husk_thorn', n: 1, tier: 'rare' }, pos.x, 0, pos.z, false);
+  tickL(g, 1.0);
+  ok(L.ground().length === 2, 'drops stay on the ground while the player is far');
+  L.onSave(st, g);
+  const saved = migrate(JSON.parse(JSON.stringify(st)));
+  ok(saved.loot.ground.length === 2 && saved.loot.kills && saved.loot.roll, 'ground drops are saved');
+  L.onLoad(saved, g); g.state = saved; statsSystem.onLoad(saved, g); itemsSystem.onLoad(saved, g);
+  ok(L.ground().length === 2, 'ground drops come back after load');
+  const sc0 = saved.items.scrap; const had = saved.gear.owned.charms.includes('husk_thorn');
+  P.pos.set(30, 0, 0); tickL(g, 1.5);
+  ok(L.ground().length === 0 && saved.items.scrap === sc0 + 2 && !had && saved.gear.owned.charms.includes('husk_thorn'), 'auto-collected within 2 m');
+  // 옛 세이브(loot·tonic·memStat 없음)도 열린다
+  { const old = JSON.parse(JSON.stringify(newState('정다온'))); delete old.loot; delete old.memStat; delete old.items.tonic; delete old.items.whetstone; old.memories = { name_0: 'burned' }; old.origin.burnedLetters = [0];
+    const m = migrate(old); const g2 = makeLootGame(1); g2.state = m; statsSystem.onLoad(m, g2); itemsSystem.onLoad(m, g2); lootSystem.onLoad(m, g2); tick(g2, 0.1);
+    ok(m.loot && m.loot.cycle === 0 && m.items.tonic === 0 && m.memStat.name_0 === 'sen', 'old save migrates (loot defaults, name letter → primary stat)');
+    ok(statsSystem.derived.sen === 13 + NAME_LETTER_STAT && statsSystem.derived.str === 11, 'old save: burned name letter now +2 to one stat'); }
+  // 첫 처치 보상·솜씨 보상
+  { const g3 = makeLootGame(5); const e0 = g3.state.essence; lootSystem.rng = () => 0.999;
+    g3.events.emit('enemy:dead', { enemy: { kind: 'shell', pos }, kind: 'shell', essence: 100, granted: true, pos });
+    ok(g3.state.essence === e0 + firstKillEssence('shell') + 8, `first kill +${firstKillEssence('shell')} and clean-fight +8% (${g3.state.essence - e0})`);
+    const e1 = g3.state.essence; g3.events.emit('player:hurt', { dmg: 5 });
+    g3.events.emit('enemy:dead', { enemy: { kind: 'shell', pos }, kind: 'shell', essence: 100, granted: true, pos });
+    ok(g3.state.essence === e1, 'no bonus after being hit, no second first-kill bonus');
+    for (let i = 0; i < 10; i++) g3.events.emit('combat:hit', { src: g3.player, dst: {}, dmg: 1 });
+    g3.events.emit('enemy:dead', { enemy: { kind: 'shell', pos }, kind: 'shell', essence: 100, granted: true, pos });
+    ok(g3.state.essence === e1 + 15, `combo 10 → +15% (${g3.state.essence - e1})`); }
+  // 꾸러미·회차
+  ok(CACHES.length >= 6 && new Set(CACHES.map((c) => c.id)).size === CACHES.length, `caches ${CACHES.length}`);
+  ok(Math.abs(cycleEnemyMul(1) - 1.4) < 1e-9 && cycleEnemyMul(0) === 1, 'cycle enemy ×1.4');
+  { const g4 = makeLootGame(2); g4.state.loot.cycle = 1; const o = { mul: 1, incoming: false }, i2 = { mul: 1, incoming: true }; g4.events.emit('combat:modify', o); g4.events.emit('combat:modify', i2);
+    ok(Math.abs(o.mul - 1 / 1.4) < 1e-9 && Math.abs(i2.mul - 1.4) < 1e-9, 'cycle 1: enemies take ÷1.4 and deal ×1.4'); }
 }
 
 console.log(`\n${pass} pass, ${fail} fail`);

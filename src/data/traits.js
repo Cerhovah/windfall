@@ -27,8 +27,8 @@ export const TRAITS = {
     when: { count: 'ritual', n: 10 }, fx: { lanternRadiusAdd: 1 },
   },
   nameless: {
-    id: 'nameless', name: '이름 없는 자', cond: '이름 글자를 모두 태움', text: '모든 스탯 +2, 원주민 대화 일부 잠김',
-    when: { state: 'allNameBurned' }, fx: { allStats: 2 },
+    id: 'nameless', name: '이름 없는 자', cond: '이름 글자를 모두 태움', text: '모든 스탯 +1, 원주민 대화 일부 잠김',
+    when: { state: 'allNameBurned' }, fx: { allStats: 1 },
   },
   refusing_hand: {
     id: 'refusing_hand', name: '거부하는 손', cond: '수확 실적 거부 3회', text: '당도 획득 −10%',

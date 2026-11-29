@@ -39,8 +39,9 @@ export function skillDamage(base, sen = 10, mastery = 0) { return base * (1 + 0.
 // ------------------------------------------------------------------ 무기 강화 (GDD 11.1)
 /** +1..+5 비용. mats 키는 state.items 필드, salt는 state.salt, essence는 state.essence. trust: 쇠울음 신뢰 하한. */
 export const UPGRADE_COSTS = [
-// GDD 11.1 '고철 4/8/12 + 재얼음 2/소금 20/과심석 1/과심석 3': 고철은 +1~+3, 두 번째 재료는 +2~+5 (screens UPGRADE_TABLE과 같은 해석).
-// 과심석은 갱도 호위에서 1개뿐이고 S09(쇠말의 눈)가 그것을 가져가며 '셋째 단까지' 열어 주므로, +3까지는 과심석 없이 오른다.
+// GDD 11.1 '고철 4/8/12 + 재얼음 2/소금 20/과심석 1/과심석 3': 고철은 +1~+3, 두 번째 재료는 +2~+5.
+// 이 표가 유일한 원본이다(screens.js UPGRADE_TABLE은 이 표에서 만든다). +3까지는 과심석 없이 오르고,
+// +4/+5의 과심석은 밤의 거둠이(확정 1)·보스 첫 처치(확정 1)·작황표 사냥꾼과 강화 개체(낮은 확률)에서 나온다(data/loot.js).
   { lv: 1, mats: { scrap: 4 }, essence: 150 },
   { lv: 2, mats: { scrap: 8, iceShard: 2 }, essence: 300 },
   { lv: 3, mats: { scrap: 12 }, salt: 20, essence: 600, trust: 2, flagAlt: 'smith.eye' },
@@ -69,22 +70,60 @@ export const LAMPS = {
   keeper: { id: 'keeper', name: '불지기 등', radiusAdd: 0, shadowDmg: 0.3, chapter: 8, desc: '그늘 계열이 빛 안에서 30% 더 다친다.' },
 };
 
-// ------------------------------------------------------------------ 부적 (GDD 11.3)
-/** fx 키는 stats.derived에 합산. maleum 부적은 착용 중 당도 +1/2분. */
+// ------------------------------------------------------------------ 부적 (GDD 11.3 + docs/FUN_REWARDS.md)
+/**
+ * fx 키는 stats.derived에 합산(정적 효과). proc은 items.js 부적 엔진이 이벤트로 처리하는 조건부 효과 id.
+ * maleum 부적은 착용 중 당도 +1/2분. tier: common 일반 | rare 희귀 | epic 영웅 | legend 전설.
+ * origin 'drop' = 적·보스 전리품(data/loot.js가 from으로 출처를 찾는다). cost: 대가(없으면 조건부 효과).
+ * 정적 fx 키: defense, dodgeCostAdd, str, hpMax, staminaMax, poisonRes, executeMul, oilMul, fallDmgMul, thrustMul, parryWindowAdd,
+ *   essenceMul, maleumCdMul, flaskMul(병 회복 가산), staminaRegenAdd(기력 회복 가산), blockStaminaAdd(막기 기력 가산),
+ *   detectAdd(거둠이 탐지 가산), weightAdd(장비 무게 가산)
+ */
 export const CHARMS = {
-  salt_knot: { id: 'salt_knot', name: '소금 매듭', origin: 'native', fx: { defense: 4 }, text: '방어 +4', price: { salt: 40 } },
-  shell_bell: { id: 'shell_bell', name: '조개 방울', origin: 'native', fx: { dodgeCostAdd: -2 }, text: '구르기 기력 −2', price: { salt: 40 } },
-  rusty_nail: { id: 'rusty_nail', name: '녹슨 못', origin: 'native', fx: { str: 1 }, text: '근력 +1' },
-  moss_pouch: { id: 'moss_pouch', name: '이끼 주머니', origin: 'native', fx: { poisonRes: 0.5 }, text: '독 저항' },
-  ember_tooth: { id: 'ember_tooth', name: '잿불 이빨', origin: 'native', fx: { executeMul: 0.10 }, text: '꺾기 피해 +10%' },
-  lamp_wick: { id: 'lamp_wick', name: '등잔 심지', origin: 'native', fx: { oilMul: -0.15 }, text: '등불 기름 효율 +15%' },
-  net_piece: { id: 'net_piece', name: '그물 조각', origin: 'native', fx: { fallDmgMul: -0.30 }, text: '낙하 피해 −30%', price: { salt: 50 } },
-  harpoon_tip: { id: 'harpoon_tip', name: '작살촉', origin: 'native', fx: { thrustMul: 0.08 }, text: '찌르기 피해 +8%' },
-  white_seal: { id: 'white_seal', name: '흰 도장', origin: 'maleum', fx: { parryWindowAdd: 0.03 }, text: '튕겨내기 판정 +0.03초', price: { hp: 8 } },
-  receipt: { id: 'receipt', name: '접수표', origin: 'maleum', fx: { essenceMul: 0.25 }, text: '진액 +25%', price: { hp: 8 } },
-  ledger_page: { id: 'ledger_page', name: '장부 쪽', origin: 'maleum', fx: { maleumCdMul: -0.30 }, text: '마름 스킬 재사용 −30%', price: { hp: 8 } },
-  ripener: { id: 'ripener', name: '숙성 촉진제', origin: 'maleum', fx: { hpMax: 20 }, text: '최대 체력 +20', price: { hp: 8 } },
+  salt_knot: { id: 'salt_knot', name: '소금 매듭', origin: 'native', tier: 'common', fx: { defense: 4 }, text: '방어 +4', price: { salt: 40 } },
+  shell_bell: { id: 'shell_bell', name: '조개 방울', origin: 'native', tier: 'common', fx: { dodgeCostAdd: -2 }, text: '구르기 기력 −2', price: { salt: 40 } },
+  rusty_nail: { id: 'rusty_nail', name: '녹슨 못', origin: 'native', tier: 'common', fx: { str: 1 }, text: '근력 +1' },
+  moss_pouch: { id: 'moss_pouch', name: '이끼 주머니', origin: 'native', tier: 'common', fx: { poisonRes: 0.5 }, text: '독 저항' },
+  ember_tooth: { id: 'ember_tooth', name: '잿불 이빨', origin: 'native', tier: 'common', fx: { executeMul: 0.10 }, text: '꺾기 피해 +10%' },
+  lamp_wick: { id: 'lamp_wick', name: '등잔 심지', origin: 'native', tier: 'common', fx: { oilMul: -0.15 }, text: '등불 기름 효율 +15%' },
+  net_piece: { id: 'net_piece', name: '그물 조각', origin: 'native', tier: 'common', fx: { fallDmgMul: -0.30 }, text: '낙하 피해 −30%', price: { salt: 50 } },
+  harpoon_tip: { id: 'harpoon_tip', name: '작살촉', origin: 'native', tier: 'common', fx: { thrustMul: 0.08 }, text: '찌르기 피해 +8%' },
+  white_seal: { id: 'white_seal', name: '흰 도장', origin: 'maleum', tier: 'rare', fx: { parryWindowAdd: 0.03 }, text: '튕겨내기 판정 +0.03초', price: { hp: 8 } },
+  receipt: { id: 'receipt', name: '접수표', origin: 'maleum', tier: 'rare', fx: { essenceMul: 0.25 }, text: '진액 +25%', price: { hp: 8 } },
+  ledger_page: { id: 'ledger_page', name: '장부 쪽', origin: 'maleum', tier: 'rare', fx: { maleumCdMul: -0.30 }, text: '마름 스킬 재사용 −30%', price: { hp: 8 } },
+  ripener: { id: 'ripener', name: '숙성 촉진제', origin: 'maleum', tier: 'rare', fx: { hpMax: 20 }, text: '최대 체력 +20', price: { hp: 8 } },
+  // ---- 전리품 부적(적 종류마다 하나. 효과마다 대가나 발동 조건이 붙는다)
+  husk_thorn: { id: 'husk_thorn', name: '쭉정이 가시', origin: 'drop', tier: 'rare', from: 'chaff', proc: 'nth_hit', n: 4, mul: 1.6, text: '네 번째 적중마다 피해 +60%', cost: '세 번은 그대로다' },
+  seed_husk: { id: 'seed_husk', name: '씨앗 껍질', origin: 'drop', tier: 'rare', from: 'seedbug', proc: 'kill_heal', heal: 0.03, fx: { flaskMul: -0.20 }, text: '처치하면 체력 3% 회복', cost: '소금물 병 회복 −20%' },
+  unripe_pit: { id: 'unripe_pit', name: '덜 익은 씨', origin: 'drop', tier: 'rare', from: 'unripe', proc: 'kill_stamina', stamina: 25, fx: { hpMax: -8 }, text: '처치하면 기력 25 회복', cost: '최대 체력 −8' },
+  shell_tag: { id: 'shell_tag', name: '껍데기 이름표', origin: 'drop', tier: 'rare', from: 'shell', proc: 'parry_buff', mul: 1.5, dur: 6, fx: { blockStaminaAdd: 0.15 }, text: '튕겨낸 뒤 6초 안의 다음 적중 피해 +50%', cost: '막기 기력 소모 +15%' },
+  crab_plate: { id: 'crab_plate', name: '게딱지 조각', origin: 'drop', tier: 'rare', from: 'crab', fx: { defense: 10, dodgeCostAdd: 3 }, text: '방어 +10', cost: '구르기 기력 +3' },
+  mole_claw: { id: 'mole_claw', name: '녹물 발톱', origin: 'drop', tier: 'rare', from: 'mole', proc: 'back_dmg', mul: 1.3, fx: { staminaMax: -8 }, text: '등 뒤 적중 피해 +30%', cost: '최대 기력 −8' },
+  wolf_fang: { id: 'wolf_fang', name: '재눈 송곳니', origin: 'drop', tier: 'rare', from: 'wolf', proc: 'combo_dmg', n: 5, mul: 1.15, text: '연속 적중 5회부터 피해 +15%', cost: '맞으면 연속 적중이 끊긴다' },
+  deer_antler: { id: 'deer_antler', name: '짓무른 뿔', origin: 'drop', tier: 'epic', from: 'deer', proc: 'heavy_dmg', mul: 1.3, lightMul: 0.9, text: '강공격 피해 +30%', cost: '약공격 피해 −10%' },
+  pilgrim_bell: { id: 'pilgrim_bell', name: '순례자의 방울', origin: 'drop', tier: 'epic', from: 'pilgrim', proc: 'dodge_buff', mul: 1.4, dur: 4, fx: { defense: -4 }, text: '공격을 구르기로 흘린 뒤 4초 안의 다음 적중 피해 +40%', cost: '방어 −4' },
+  hunter_badge: { id: 'hunter_badge', name: '작황표 배지', origin: 'drop', tier: 'epic', from: 'hunter', proc: 'low_hp_dmg', hp: 0.3, mul: 1.25, fx: { flaskMul: -0.30 }, text: '체력 30% 미만일 때 피해 +25%', cost: '소금물 병 회복 −30%' },
+  reaper_hook: { id: 'reaper_hook', name: '거둠이의 갈고리', origin: 'drop', tier: 'legend', from: 'reaper', proc: 'execute_heal', heal: 0.12, fx: { executeMul: 0.30, detectAdd: 0.30 }, text: '꺾기 피해 +30%, 꺾기로 처치하면 체력 12% 회복', cost: '거둠이가 30% 더 멀리서 알아챈다' },
+  // ---- 보스 첫 처치 보상(전설, 보스마다 하나)
+  scale_weight: { id: 'scale_weight', name: '저울추', origin: 'drop', tier: 'legend', from: 'boss:scale', proc: 'poise_dmg', poiseMul: 1.25, fx: { weightAdd: 3 }, text: '붕괴 피해 +25%', cost: '장비 무게 +3' },
+  neulbom_barnacle: { id: 'neulbom_barnacle', name: '늘봄 따개비', origin: 'drop', tier: 'legend', from: 'boss:neulbom', fx: { hpMax: 30, staminaRegenAdd: -0.10 }, text: '최대 체력 +30', cost: '기력 회복 −10%' },
+  minkyu_rank: { id: 'minkyu_rank', name: '1위의 완장', origin: 'drop', tier: 'legend', from: 'boss:minkyu', proc: 'full_hp_dmg', mul: 1.2, takenMul: 1.1, text: '체력이 가득일 때 피해 +20%', cost: '받는 피해 +10%' },
+  root_sprout: { id: 'root_sprout', name: '뿌리 새순', origin: 'drop', tier: 'legend', from: 'boss:root', proc: 'flask_buff', mul: 1.2, dur: 8, fx: { flaskMul: -0.15 }, text: '소금물 병을 마신 뒤 8초 동안 피해 +20%', cost: '소금물 병 회복 −15%' },
 };
+/** 세트 효과: 두 부적을 함께 끼면 붙는다. fx는 정적 합산, proc은 부적 엔진. */
+export const CHARM_SETS = [
+  { id: 'dry_husk', name: '마른 껍질', parts: ['husk_thorn', 'seed_husk'], proc: 'set_kill_stamina', stamina: 10, text: '처치하면 기력 10 회복' },
+  { id: 'prey_eye', name: '사냥감의 눈', parts: ['mole_claw', 'wolf_fang'], proc: 'set_back', mul: 1.15, text: '등 뒤 적중 피해 +15% 추가' },
+  { id: 'office', name: '관리 소속', parts: ['shell_tag', 'reaper_hook'], fx: { parryWindowAdd: 0.02 }, text: '튕겨내기 판정 +0.02초' },
+  { id: 'top_rank', name: '작황표 상위권', parts: ['hunter_badge', 'minkyu_rank'], fx: { staminaMax: 15 }, text: '최대 기력 +15' },
+];
+/** 착용 중인 부적 배열에서 발동한 세트 목록. */
+export function activeSets(equipped) {
+  const eq = Array.isArray(equipped) ? equipped : [];
+  return CHARM_SETS.filter((s) => s.parts.every((id) => eq.includes(id)));
+}
+/** 부적 한 줄 설명: 효과 (+ 대가). */
+export function charmLine(id) { const c = CHARMS[id]; if (!c) return ''; return c.cost ? `${c.text}. 대가: ${c.cost}` : c.text; }
 export const CHARM_ORDER = Object.keys(CHARMS);
 export const CHARM_SLOTS_BASE = 2, CHARM_SLOTS_MAX = 4;
 /** 화에 따른 최소 부적 칸(1화 2, 4화 3, 7화 4). quests가 addCharmSlot()을 직접 불러도 된다. */
@@ -102,12 +141,20 @@ export const CONSUMABLES = {
   echoShard: { id: 'echoShard', name: '잔향 조각', quick: true, max: 9, desc: '태운 기억 1칸을 되찾는다. 이름 글자는 돌아오지 않는다.' },
   essenceLump: { id: 'essenceLump', name: '진액 덩이', quick: true, max: 99, essence: 200, desc: '쥐어짜면 진액 +200.' },
   essenceLumpBig: { id: 'essenceLumpBig', name: '큰 진액 덩이', quick: true, max: 99, essence: 500, desc: '쥐어짜면 진액 +500.' },
+  tonic: { id: 'tonic', name: '약초 달인 물', quick: true, max: 5, heal: 0.25, dur: 6, desc: '6초에 걸쳐 체력 25% 회복. 마시는 동작이 없다. 불씨터에서 약초 3으로 달인다.' },
+  whetstone: { id: 'whetstone', name: '재얼음 숫돌', quick: true, max: 5, mul: 1.12, dur: 60, desc: '60초 동안 무기 피해 +12%. 불씨터에서 재얼음 2와 고철 1로 깎는다.' },
   flaskShard: { id: 'flaskShard', name: '소금물 병 조각', max: 99, price: { hp: 10 }, desc: '두 개를 맞추면 병이 하나 는다(최대 6).' },
 };
 export const FLASK_BASE = 3, FLASK_MAX = 6, FLASK_SHARDS_PER = 2;
 export const OIL_MAX = 100;
 export const QUICK_DEFAULT = ['ampoule', 'emberPot', 'saltPinch', 'oilCan'];
-export const QUICK_POOL = ['ampoule', 'emberPot', 'saltPinch', 'oilCan', 'echoShard', 'essenceLump', 'essenceLumpBig'];
+export const QUICK_POOL = ['ampoule', 'tonic', 'whetstone', 'emberPot', 'saltPinch', 'oilCan', 'echoShard', 'essenceLump', 'essenceLumpBig'];
+/** 불씨터 채비(재료 소비처). need: state.items 재료, give: 소모품 id. */
+export const RECIPES = [
+  { id: 'tonic', give: 'tonic', n: 1, need: { herb: 3 }, label: '약초 달이기' },
+  { id: 'whetstone', give: 'whetstone', n: 1, need: { iceShard: 2, scrap: 1 }, label: '숫돌 깎기' },
+  { id: 'emberPot', give: 'emberPot', n: 1, need: { herb: 2, scrap: 2 }, label: '불씨 단지 빚기' },
+];
 
 /** 원주민 음식(이빨문 금기 판정 대상). 휴식 버프는 다음 휴식까지. */
 export const FOODS = {
@@ -120,9 +167,9 @@ export const FOODS = {
 // ------------------------------------------------------------------ 재료와 화폐 (GDD 11.5)
 export const MATERIALS = {
   scrap: { id: 'scrap', name: '고철', desc: '객차 잔해와 협곡에서 뜯어낸 쇳조각.' },
-  iceShard: { id: 'iceShard', name: '재얼음', desc: '재가 섞여 얼어붙은 고원의 얼음.' },
-  herb: { id: 'herb', name: '약초', desc: '숲과 해안의 쓴 풀. 병 조각을 맞출 때 쓴다.' },
-  coreStone: { id: 'coreStone', name: '과심석', desc: '갱도 깊은 곳의 씨앗 모양 돌. 단단하고 따뜻하다.' },
+  iceShard: { id: 'iceShard', name: '재얼음', desc: '재가 섞여 얼어붙은 고원의 얼음. 강화에 쓰고, 불씨터에서 숫돌로 깎는다.' },
+  herb: { id: 'herb', name: '약초', desc: '숲과 해안의 쓴 풀. 불씨터에서 달이면 약이 된다.' },
+  coreStone: { id: 'coreStone', name: '과심석', desc: '갱도 깊은 곳의 씨앗 모양 돌. 밤의 거둠이와 보스가 품고 있다.' },
 };
 
 // ------------------------------------------------------------------ 상점 (GDD 21)
@@ -186,4 +233,4 @@ export const GEAR = {};
 
 export function itemName(id) { return ITEMS[id]?.name || CHARMS[id]?.name || ARMOR[id]?.name || LAMPS[id]?.name || id; }
 export function itemIcon(id) { return ITEMS[id]?.icon || '·'; }
-export function itemDesc(id) { return ITEMS[id]?.desc || CHARMS[id]?.text || ARMOR[id]?.desc || LAMPS[id]?.desc || ''; }
+export function itemDesc(id) { return ITEMS[id]?.desc || charmLine(id) || ARMOR[id]?.desc || LAMPS[id]?.desc || ''; }

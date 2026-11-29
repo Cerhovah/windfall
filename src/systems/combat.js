@@ -14,9 +14,14 @@
 //   A projectile parry does not call enemies.onParried; it gives the owner a small rate-limited poise chip instead.
 // Events: combat:hit {src,dst,dmg,poise,kind,back,counter,killed,broke,pos,result?}, combat:parry {attacker,atk},
 //         combat:execute {target,dmg,killed}, combat:kill {src,dst,kind,execute}
+//         combat:justdodge {attacker}, combat:perfectparry {attacker}, combat:combo {count} (0 = reset: 3 s without a hit, or damage taken),
+//         combat:finisher {dst, kills} (last enemy of a group). combat:hit from the player also carries tier ('light'|'finisher'|'heavy'|
+//         'charged'|'skill'), knock (m/s pushed), skill (weapon skill id | null), finisher, charged — for stagger animation scaling.
+// Feel numbers live in TUNING.combat.feel (per-weapon scale: WEAPONS[id].feel). See docs/FUN_ACTION.md.
 // Hook for contracts/charms/traits: 'combat:modify' {src,dst,kind,mul,poiseMul,incoming} — listeners may scale mul/poiseMul.
 import * as THREE from 'three';
 import { WEAPONS } from '../data/weapons.js';
+import { TUNING } from '../player/tuning.js';
 
 // projectile parries (atk.proj / atk.projPos): small poise chip on the owner, shared per-owner cooldown (s)
 const PROJ_PARRY_POISE = 5;
@@ -47,6 +52,22 @@ export function isBehind(tx, tz, yaw, ax, az) {
 export function bleedStep(stacks) {
   const s = Math.min(5, (stacks || 0) + 1);
   return { stacks: s >= 5 ? 0 : s, mul: s >= 3 ? 1.15 : 1, pop: s >= 5 };
+}
+
+/** Bleed pop damage: a share of max HP, capped by weapon attack power so it cannot outgrow the build (AP x apCap). */
+export function bleedPopDamage(hpMax, isBoss, ap, cfg = TUNING.combat.bleedPop) {
+  const share = (hpMax || 0) * (isBoss ? cfg.boss : cfg.normal);
+  return Math.max(0, Math.round(Math.min(share, (ap || 0) * cfg.apCap)));
+}
+
+/** Hit feel tier of a player attack: 'light' | 'finisher' | 'heavy' | 'charged' | 'skill'. */
+export function feelTier(a) {
+  if (!a) return 'light';
+  const m = a.move || {};
+  if (a.kind === 'skill') return a.stages && a.stage < a.stages.length - 1 ? 'finisher' : 'skill';
+  if (a.kind === 'heavy') return m.chargeMax && a.charge >= m.chargeMax * 0.95 ? 'charged' : 'heavy';
+  if (a.kind === 'run' || a.finisher || m.finisher) return 'finisher';
+  return 'light';
 }
 
 /**
@@ -117,6 +138,12 @@ function cssOnce() {
     #wf-combat-fx .wf-dmg { position: absolute; left: 0; top: 0; font: 600 15px/1 serif; color: #cfc9bb; text-shadow: 0 1px 2px #000, 0 0 6px rgba(0,0,0,0.8); opacity: 0; white-space: nowrap; will-change: transform, opacity; }
     #wf-combat-fx .wf-dmg.big { color: #c98a2e; font-size: 19px; }
     #wf-combat-fx .wf-dmg.back { color: #e8e2d6; }
+    #wf-combat-fx .wf-flash.just { box-shadow: inset 0 0 90px rgba(214,220,228,0.42); }
+    #wf-combat-fx .wf-cue { position: absolute; left: 50%; top: 76%; transform: translate(-50%, 0); font: 600 20px/1 serif; letter-spacing: 0.32em; color: #e8e2d6; text-shadow: 0 1px 3px #000, 0 0 12px rgba(0,0,0,0.85); opacity: 0; white-space: nowrap; }
+    #wf-combat-fx .wf-cue.warn { top: 82%; font-size: 15px; letter-spacing: 0.2em; color: #a89f8e; }
+    #wf-combat-fx .wf-combo { position: absolute; right: 9%; top: 40%; text-align: right; font: 600 14px/1.2 serif; letter-spacing: 0.14em; color: #a89f8e; text-shadow: 0 1px 3px #000, 0 0 10px rgba(0,0,0,0.85); opacity: 0; white-space: nowrap; transform-origin: 100% 50%; }
+    #wf-combat-fx .wf-combo b { display: block; font-size: 30px; letter-spacing: 0.04em; color: #e8e2d6; font-weight: 600; }
+    #wf-combat-fx .wf-combo.hot b { color: #c98a2e; }
   `;
   document.head.appendChild(st);
 }
@@ -136,21 +163,46 @@ export const combatSystem = {
       this.layer.id = 'wf-combat-fx';
       if (!this.layer.parentNode) document.body.appendChild(this.layer);
       this.flashEls = {};
-      for (const k of ['parry', 'hurt']) { const el = document.createElement('div'); el.className = 'wf-flash ' + k; this.layer.appendChild(el); this.flashEls[k] = { el, until: 0 }; }
+      for (const k of ['parry', 'hurt', 'just']) { const el = document.createElement('div'); el.className = 'wf-flash ' + k; this.layer.appendChild(el); this.flashEls[k] = { el, until: 0 }; }
       this.nums = [];
       for (let i = 0; i < 12; i++) { const el = document.createElement('div'); el.className = 'wf-dmg'; this.layer.appendChild(el); this.nums.push({ el, pos: new THREE.Vector3(), t: 9, life: 0.9, on: false }); }
       this._numI = 0;
+      const mk = (cls) => { const el = document.createElement('div'); el.className = cls; this.layer.appendChild(el); return el; };
+      this.cueEl = mk('wf-cue'); this.warnEl = mk('wf-cue warn'); this.comboEl = mk('wf-combo');
     }
+    this._cue = { t: 9, life: 1 }; this._warn = { t: 9, life: 0.7, last: -9 }; this._comboPop = 0; this._comboShown = -1;
+    this.showCombo = true;       // the HUD may set this false and draw 'combat:combo' itself
+    this.combo = 0; this._comboT = 0; this._encKills = 0; this._encT = -99; this._perfectFlag = false; this._pendingPoise = null;
+    this._kickReq = [0, 0, 0];
+    // damage numbers default to on for now (once; the settings toggle still turns them off)
+    if (game.settings && !game.settings.dmgNumDefaultOn) { game.settings.damageNumbers = true; game.settings.dmgNumDefaultOn = true; }
     this._last = typeof performance !== 'undefined' ? performance.now() : 0;
     const ev = game.events;
     ev.on('player:execute', (e) => this._queueExecute(e?.target));
     ev.on('player:swing', (e) => {
-      const heavy = e?.kind === 'heavy';
+      const heavy = e?.kind === 'heavy' || e?.kind === 'skill' || !!e?.finisher;
       const id = e?.weapon || game.player.weaponId;
-      const pitch = id === 'axe' ? 0.8 : id === 'sickle' ? 1.2 : id === 'harpoon' ? 0.92 : 1;
+      const pitch = (id === 'axe' ? 0.8 : id === 'sickle' ? 1.2 : id === 'harpoon' ? 0.92 : 1) * (1 - 0.12 * (e?.charge || 0));
       game.audio?.sfx?.(heavy ? 'swingHeavy' : 'swingLight', { pitch: pitch * (0.95 + Math.random() * 0.1), volume: heavy ? 0.9 : 0.7 });
+      if (e?.move?.shock) this._groundShock(e.move);
     });
-    ev.on('player:evade', () => game.audio?.sfx?.('dodgeCloth', { volume: 0.35, pitch: 1.25 }));
+    ev.on('player:attack', (e) => {
+      if (!e?.skill || e.step) return;
+      const pitch = e.weapon === 'axe' ? 0.8 : e.weapon === 'sickle' ? 1.25 : 1;
+      game.audio?.sfx?.('skillStart', { volume: 0.8, pitch });
+    });
+    ev.on('player:charged', () => {
+      game.audio?.sfx?.('chargeReady', { volume: 0.9 });
+      const fx = game.sys.weaponFx;
+      if (fx?.tipWorld) fx.burst?.(fx.tipWorld(_pt), 'spark', 5, null);
+    });
+    ev.on('player:evade', (e) => { if (!e?.just) game.audio?.sfx?.('dodgeCloth', { volume: 0.35, pitch: 1.25 }); });
+    ev.on('player:justdodge', (e) => this._onJustDodge(e));
+    ev.on('player:parry', (e) => { if (e?.perfect) this._onPerfectParry(e); });
+    ev.on('player:hurt', (e) => { if (e && e.dmg > 0) this._comboReset(); });
+    ev.on('player:death', () => this._comboReset());
+    ev.on('player:nostamina', () => this._staminaWarn());
+    ev.on('player:exhausted', () => this._staminaWarn());
   },
 
   // ---------------------------------------------------------------- helpers
@@ -188,16 +240,23 @@ export const combatSystem = {
 
   _modify(ctx) { this.game.events.emit('combat:modify', ctx); return ctx; },
 
-  _req(ms, amp, t) {
+  _req(ms, amp, t, kick = 0, dir = null) {
     if (ms > this._hitstopReq) this._hitstopReq = ms;
     if (amp > this._shakeReq[0]) { this._shakeReq[0] = amp; this._shakeReq[1] = t; }
+    const K = this._kickReq || (this._kickReq = [0, 0, 0]);
+    if (dir && kick > K[2]) { K[0] = dir.x; K[1] = dir.z; K[2] = kick; }
   },
 
   _flushFeedback() {
     const g = this.game;
     if (this._hitstopReq > 0) { g.hitstop?.(this._hitstopReq); this._hitstopReq = 0; }
     if (this._shakeReq[0] > 0) { this._shake(this._shakeReq[0], this._shakeReq[1]); this._shakeReq[0] = 0; }
+    const K = this._kickReq;
+    if (K && K[2] > 0) { this._kick(K[0], K[1], K[2]); K[2] = 0; }
   },
+
+  /** Directional camera kick along world (dx, dz); scaled by settings.fxIntensity like the shake. */
+  _kick(dx, dz, amp) { const k = this.fxMul(); if (k > 0.01) this.game.rig?.kick?.(dx, dz, amp * k); },
 
   /** settings.fxIntensity (0..1, screens '연출 강도') scales sap particles and camera shake. */
   fxMul() { const v = this.game?.settings?.fxIntensity; return v == null || !isFinite(+v) ? 1 : Math.min(1, Math.max(0, +v)); },
@@ -214,6 +273,8 @@ export const combatSystem = {
       this.pendingExec.t -= dt;
       if (this.pendingExec.t <= 0) { const tg = this.pendingExec.target; this.pendingExec = null; this._doExecute(tg); }
     }
+    if (this.combo > 0) { this._comboT -= dt; if (this._comboT <= 0) this._comboReset(); }
+    if (this._pendingPoise) { const q = this._pendingPoise; this._pendingPoise = null; this._addPoise(q.e, q.pd); }
     const p = game.player, seg = p.weaponSeg, a = p.attack;
     if (!a || !seg || !seg.active) return;
     if (!a.hitIds) a.hitIds = new Set();
@@ -268,31 +329,187 @@ export const combatSystem = {
     }
     _dir.set(e.pos.x - p.pos.x, 0, e.pos.z - p.pos.z);
     if (_dir.lengthSq() < 1e-6) _dir.set(Math.sin(p.yaw), 0, Math.cos(p.yaw)); else _dir.normalize();
-    const ctx = this._modify({ src: p, dst: e, kind: a.kind, weaponId: W.id, back, counter: !!a.counter, mul: 1, poiseMul: 1, incoming: false });
-    const hitProbe = { kind: a.kind, dir: _dir, back, counter: !!a.counter, source: 'player', weaponId: W.id, weaponKind: W.kind };
+    // weapon skills count as heavy melee hits for receivers (enemy parry / shield / taboo rules); hit.skill names the skill
+    const kind = a.kind === 'skill' ? 'heavy' : a.kind, skill = a.skill || null;
+    const ctx = this._modify({ src: p, dst: e, kind, skill, weaponId: W.id, back, counter: !!a.counter, mul: 1, poiseMul: 1, incoming: false });
+    const hitProbe = { kind, dir: _dir, back, counter: !!a.counter, source: 'player', weaponId: W.id, weaponKind: W.kind };
     // axe vs the shell soldier's raised shield (enemies handles frontShield/axePoise itself)
     const shieldUp = !back && (e.shielded || (e.def?.shield && (e.shieldK ?? 0) > 0.5));
     const r = hitDamage({ ap: this.weaponAP(), moveMul: pw.mul, back, bleedMul, enemyMit: this._enemyMit(e, hitProbe), boss: !!e.isBoss, extraMul: ctx.mul, poise: pw.poise, rawPoise: true, poiseMul: ctx.poiseMul * (W.id === 'axe' && shieldUp ? (W.shieldBonus || 1) : 1) });
     let dmg = r.dmg;
-    if (pop) dmg += Math.round((e.hpMax || e.hp || 100) * (e.isBoss ? 0.04 : 0.08));
+    // bleed pop: 8 % of max HP (boss 4 %), capped at weapon AP x 2.5 so it scales with the build, not with the target's health
+    if (pop) dmg += bleedPopDamage(e.hpMax || e.hp || 100, !!e.isBoss, this.weaponAP());
     // dmg is final (back x1.5, counter, boss x0.85 applied here); poiseDmg is the raw move value (receiver applies back x1.5).
-    const hit = { dmg, poiseDmg: r.poise, kind: a.kind, dir: _dir.clone(), back, counter: !!a.counter, source: 'player', attacker: p, weaponId: W.id, weaponKind: W.kind, bleedPop: pop, pos: at.clone(), bossReduced: !!e.isBoss };
+    const hit = { dmg, poiseDmg: r.poise, kind, skill, tier: feelTier(a), dir: _dir.clone(), back, counter: !!a.counter, source: 'player', attacker: p, weaponId: W.id, weaponKind: W.kind, bleedPop: pop, pos: at.clone(), bossReduced: !!e.isBoss };
     const res = this._apply(e, hit);
     if (res.ignored || res.parried) return; // buried / intro / invulnerable / enemy parry: the receiver plays its own feedback
-    // feedback
-    const heavy = a.kind === 'heavy' || (a.charge > 0);
-    const H = g.TUNING?.combat?.hitstop || { light: 50, heavy: 90 };
-    if (heavy) this._req(H.heavy ?? 90, 0.12, 0.18); else this._req(H.light ?? 50, 0.05, 0.10);
+    // feedback: tier (light / finisher / heavy / charged / skill) x weapon feel
+    const F = TUNING.combat.feel, wf = W.feel || {};
+    const tier = feelTier(a), T = F[tier] || F.light;
+    const heavy = tier !== 'light';
+    let stop = T.stop * (wf.stop ?? 1) + (a.counter ? (F.counterBonusStop || 0) : 0);
+    let amp = T.amp * (wf.shake ?? 1), st = T.t, kick = T.kick * (wf.shake ?? 1);
+    // knockback scales with the tier, the weapon and the move; an enemy that holds its ground (armor) barely moves
+    let knock = 0;
+    if (e.vel && typeof e.vel.x === 'number' && !e.isBoss && !res.blocked) {
+      const moved = res.killed || res.broke || e.state === 'stagger' || e.broken;
+      knock = (T.knock || 0) * (wf.knock ?? 1) * (a.move?.knock ?? 1) * (back ? 1.2 : 1) * (moved ? 1 : 0.25);
+      e.vel.x += _dir.x * knock; e.vel.z += _dir.z * knock;
+    }
     const fx = g.sys.weaponFx;
-    if (this._isPaperFaction(e)) { fx?.burst?.(at, 'paper', 7 + (heavy ? 4 : 0), _dir); fx?.burst?.(at, 'ash', 3, _dir); }
-    else { fx?.burst?.(at, 'sap', 6 + Math.floor(Math.random() * 5) + (heavy ? 3 : 0), _dir); fx?.burst?.(at, 'ash', 3, _dir); } // sap count scaled by fxIntensity in the pool
+    const nBig = tier === 'charged' || tier === 'skill' ? 7 : heavy ? 4 : 0;
+    if (this._isPaperFaction(e)) { fx?.burst?.(at, 'paper', 7 + nBig, _dir); fx?.burst?.(at, 'ash', 3, _dir); }
+    else { fx?.burst?.(at, 'sap', 6 + Math.floor(Math.random() * 5) + nBig, _dir); fx?.burst?.(at, 'ash', 3, _dir); } // sap count scaled by fxIntensity in the pool
+    if (a.counter) fx?.burst?.(at, 'spark', a.counterKind === 'parry' ? 6 : 10, _dir);
     if (pop) fx?.burst?.(at, 'sap', 16, _tmp.set(0, 1, 0));
     const metal = this._isMetal(e) || res.blocked;
-    g.audio?.sfx?.(metal ? 'hitMetal' : 'hitFlesh', { volume: heavy ? 1 : 0.8, pitch: 0.92 + Math.random() * 0.16 });
+    const wPitch = W.id === 'axe' ? 0.82 : W.id === 'sickle' ? 1.15 : 1;
+    const hitPitch = wPitch * (0.92 + Math.random() * 0.16) * (tier === 'charged' ? 0.85 : 1);
+    g.audio?.sfx?.(metal ? 'hitMetal' : 'hitFlesh', { volume: heavy ? 1 : 0.8, pitch: hitPitch, heavy });
     if (pop) g.audio?.sfx?.('hitFlesh', { volume: 1, pitch: 0.7, delay: 0.04 });
+    // kill: a little extra on every kill, the full finisher on the last enemy of a group
+    let last = false;
+    if (res.killed) {
+      const K = F.kill;
+      stop += K.stop; amp = Math.max(amp, K.amp); st = Math.max(st, K.t); kick += K.kick;
+      g.audio?.sfx?.('kill', { volume: 0.9, pitch: wPitch });
+      last = this._countKill(e, p);
+    }
+    this._req(stop, amp, st, kick, _dir);
+    if (last) this._lastKill(e, at, _dir);
+    this._comboHit();
     this._number(at, dmg, back ? 'back' : heavy ? 'big' : '');
-    g.events.emit('combat:hit', { src: p, dst: e, dmg, poise: r.poise, kind: a.kind, back, counter: !!a.counter, killed: !!res.killed, broke: !!res.broke, pos: at, bleedPop: pop });
-    if (res.killed) g.events.emit('combat:kill', { src: p, dst: e, kind: e.kind, execute: false });
+    g.events.emit('combat:hit', { src: p, dst: e, dmg, poise: r.poise, kind, back, counter: !!a.counter, killed: !!res.killed, broke: !!res.broke, pos: at, bleedPop: pop, tier, knock, skill, finisher: tier === 'finisher', charged: tier === 'charged' });
+    if (res.killed) g.events.emit('combat:kill', { src: p, dst: e, kind: e.kind, execute: false, last });
+  },
+
+  // ---------------------------------------------------------------- combo counter / kill finisher / cues
+  _comboHit() {
+    this.combo++;
+    this._comboT = TUNING.combat.comboReset;
+    this._comboPop = 1;
+    this.game.events.emit('combat:combo', { count: this.combo });
+  },
+
+  _comboReset() {
+    if (!this.combo) return;
+    this.combo = 0; this._comboT = 0;
+    this.game.events.emit('combat:combo', { count: 0 });
+  },
+
+  /** Count a kill for the current encounter; true when it was the last hostile of a group (2+ kills in a row, or an elite). */
+  _countKill(e, p) {
+    if (this._clock - this._encT > 12) this._encKills = 0;
+    this._encKills++; this._encT = this._clock;
+    if (e.isBoss) return false; // bosses stage their own deaths
+    const list = this.game.sys.enemies?.hittables?.() || [];
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o || o === e || o.alive === false || o.hidden || o.friendly || !o.pos) continue;
+      if (!(o.aggro || o.isBoss)) continue;
+      const dx = o.pos.x - p.pos.x, dz = o.pos.z - p.pos.z;
+      if (dx * dx + dz * dz < 25 * 25) return false;
+    }
+    return this._encKills >= 2 || !!e.isElite;
+  },
+
+  _lastKill(e, at, dir) {
+    const g = this.game, L = TUNING.combat.feel.lastKill;
+    g.hitstop?.(L.stop, L.slowMul, L.slowSec);
+    this._shake(L.amp, L.t);
+    this._kick(dir.x, dir.z, L.kick);
+    if (this.fxMul() > 0.35) g.rig?.punchZoom?.(L.zoom);
+    g.sys.weaponFx?.burst?.(at, 'amber', 18, _tmp.set(0, 1, 0));
+    g.sys.weaponFx?.burst?.(at, 'ash', 10, dir);
+    g.audio?.sfx?.('finisher', { volume: 0.9 });
+    const kills = this._encKills;
+    this._encKills = 0;
+    g.events.emit('combat:finisher', { dst: e, kills });
+  },
+
+  /** Axe '땅 찍기' second stage: dust ring and thud at the impact point, whether or not anything is hit. */
+  _groundShock(move) {
+    const g = this.game, p = g.player;
+    _pt.set(p.pos.x + Math.sin(p.yaw) * 1.2, p.pos.y + 0.15, p.pos.z + Math.cos(p.yaw) * 1.2);
+    g.sys.weaponFx?.burst?.(_pt, 'shock', 26, _tmp.set(0, 1, 0));
+    g.sys.weaponFx?.burst?.(_pt, 'ash', 12, null);
+    g.audio?.sfx?.('groundSlam', { volume: 1 });
+    this._shake(0.18, 0.28);
+    g.rig?.kick?.(0, 0, 0, -0.12 * this.fxMul()); // camera drops with the blow
+    if (p.noise != null) p.noise = Math.max(p.noise, 26);
+  },
+
+  _onJustDodge(e) {
+    const g = this.game, p = g.player, J = TUNING.combat.justDodge;
+    g.hitstop?.(30, J.slowMul, J.slowSec);
+    g.audio?.sfx?.('justDodge', { volume: 1 });
+    this.flash('just', 220);
+    if (this.fxMul() > 0.35) g.rig?.punchZoom?.(-4);
+    _pt.set(p.pos.x, p.pos.y + 1.0, p.pos.z);
+    g.sys.weaponFx?.burst?.(_pt, 'ash', 14, null);
+    g.sys.weaponFx?.burst?.(_pt, 'spark', 6, null);
+    this._showCue('완벽 회피');
+    g.events.emit('combat:justdodge', { attacker: e?.attacker || null });
+  },
+
+  _onPerfectParry(e) {
+    const g = this.game, p = g.player, C = TUNING.combat, T = C.feel.perfectParry;
+    this._perfectFlag = true; // hitPlayer skips the plain parry sound / hit-stop for this one
+    const at = e?.attacker, hit = e?.hit;
+    _tmp.set(0, 0, 0);
+    if (hit?.dir) _tmp.set(-hit.dir.x, 0, -hit.dir.z); else _tmp.set(Math.sin(p.yaw), 0, Math.cos(p.yaw));
+    _best.set(p.pos.x, p.pos.y + 1.25, p.pos.z).addScaledVector(_tmp, 0.55);
+    const fx = g.sys.weaponFx;
+    fx?.burst?.(_best, 'spark', 26, _tmp);
+    fx?.burst?.(_best, 'amber', 10, _tmp);
+    g.audio?.sfx?.('perfectParry', { volume: 1 });
+    g.hitstop?.(T.stop);
+    this._shake(T.amp, T.t);
+    this._kick(_tmp.x, _tmp.z, T.kick);
+    this.flash('parry', 160);
+    this._showCue('완벽 방어');
+    // extra poise on the attacker (after enemies.onParried has run); projectiles keep their own small chip
+    if (at && !(hit?.proj || hit?.projPos)) this._pendingPoise = { e: at, pd: C.perfectParryPoise };
+    g.events.emit('combat:perfectparry', { attacker: at || null });
+  },
+
+  /** Poise damage without a hit (perfect parry bonus). */
+  _addPoise(e, pd) {
+    if (!e || e.alive === false || e.broken || !(pd > 0)) return;
+    if (typeof e.addParryPoise === 'function') { e.addParryPoise(pd); return; }
+    if (e.isBoss) {
+      if (!Number.isFinite(e.poise) || !Number.isFinite(e.poiseMax)) return;
+      e.poise += pd; e.poiseIdle = 0;
+      if (e.poise >= e.poiseMax && typeof e.enterBroken === 'function') e.enterBroken();
+      return;
+    }
+    const p = this.game.player;
+    _dir.set(e.pos.x - p.pos.x, 0, e.pos.z - p.pos.z);
+    if (_dir.lengthSq() < 1e-6) _dir.set(0, 0, 1); else _dir.normalize();
+    this._apply(e, { dmg: 0, poiseDmg: pd, kind: 'parry', dir: _dir.clone(), back: false, counter: false, source: 'parry', attacker: p, bossReduced: true });
+  },
+
+  _staminaWarn() {
+    const t = now();
+    if (t - this._warn.last < 600) return;
+    this._warn.last = t; this._warn.t = 0; this._warn.life = 0.7;
+    this.game.audio?.sfx?.('staminaEmpty', { volume: 0.8 });
+    if (this.warnEl) this.warnEl.textContent = '기력 부족';
+  },
+
+  /** Small line when the weapon in hand changes: its skill name and how to use it. */
+  _skillHint(weaponId) {
+    const S = WEAPONS[weaponId]?.skill;
+    if (!S || !this.warnEl) return;
+    const code = this.game.input?.bindings?.weaponSkill?.[0] || '';
+    const key = code.replace(/^Key|^Digit/, '');
+    this._warn.t = 0; this._warn.life = 2.6;
+    this.warnEl.textContent = `무기 기술 · ${S.name}${key ? ` (${key})` : ''}`;
+  },
+
+  _showCue(text) {
+    this._cue.t = 0;
+    if (this.cueEl) this.cueEl.textContent = text;
   },
 
   _apply(e, hit) {
@@ -329,6 +546,8 @@ export const combatSystem = {
     const H = g.TUNING?.combat?.hitstop || {};
     g.hitstop?.(H.execute ?? 160, 0.3, 0.4);
     this._shake(0.2, 0.3);
+    this._kick(_dir.x, _dir.z, 0.24);
+    this._comboHit();
     if (this.fxMul() > 0.35) g.rig?.punchZoom?.(-8);
     g.sys.weaponFx?.burst?.(_pt, 'amber', 26, _tmp.set(0, 1, 0));
     g.sys.weaponFx?.burst?.(_pt, 'sap', 10, _dir);
@@ -359,6 +578,7 @@ export const combatSystem = {
       dmg, poiseDmg: (atk.poiseDmg ?? 10) * (ctx.poiseMul ?? 1), unparryable: !!atk.unparryable, knockdown: !!atk.knockdown,
       attacker, facingSrc: src, dir, kind: atk.kind || 'melee', id: atk.id, atkId: atk.id, attackId: atk.id, enemyKind: attacker?.kind ?? attacker?.bossId, isBoss: !!(attacker?.isBoss || atk.boss), grab: !!atk.grab, raw, proj: isProj, projPos: pp || null,
     };
+    this._perfectFlag = false;
     let r = p.receiveHit?.(hit) || { result: 'ignored', dmg: 0 };
     if (typeof r === 'string') r = { result: r, dmg: r === 'hit' || r === 'knockdown' || r === 'dead' ? dmg : 0 };
     const C = g.TUNING?.combat?.hitstop || {};
@@ -368,11 +588,15 @@ export const combatSystem = {
       case 'parry': {
         _tmp.set(-dir.x, 0, -dir.z);
         _best.copy(_pt).addScaledVector(_tmp, 0.55);
-        fx?.burst?.(_best, 'spark', 12, _tmp);
-        g.audio?.sfx?.('parry', { volume: 1 });
-        g.hitstop?.(C.parry ?? 80);
-        this._shake(0.08, 0.12);
-        this.flash('parry');
+        const perfect = this._perfectFlag; this._perfectFlag = false;
+        if (!perfect) { // a perfect parry already played its own, bigger feedback (player:parry {perfect})
+          fx?.burst?.(_best, 'spark', 12, _tmp);
+          g.audio?.sfx?.('parry', { volume: 1 });
+          g.hitstop?.(C.parry ?? 80);
+          this._shake(0.08, 0.12);
+          this._kick(_tmp.x, _tmp.z, 0.07);
+          this.flash('parry');
+        }
         // projectile parry: no full onParried (+30 boss poise, act cancel); only a small, rate-limited poise chip
         if (isProj) this._projParryPoise(attacker);
         // enemies.onParried forwards to boss entities (e.isBoss -> e.onParried()); without enemies, call the attacker directly
@@ -394,6 +618,7 @@ export const combatSystem = {
         g.audio?.sfx?.('hitMetal', { volume: 0.8, pitch: 0.75 });
         g.hitstop?.(C.hurt ?? 70);
         this._shake(0.12, 0.2);
+        this._kick(dir.x, dir.z, 0.14);
         fx?.burst?.(_pt, 'spark', 6, dir);
         break;
       }
@@ -403,6 +628,7 @@ export const combatSystem = {
         const big = atk.kind === 'bossHeavy' || (isBoss && (atk.heavy || atk.knockdown || (atk.poiseDmg ?? 0) >= 30));
         g.hitstop?.(big ? (C.bossHeavy ?? 110) : (C.hurt ?? 70));
         this._shake(big ? 0.3 : 0.15, big ? 0.35 : 0.2);
+        this._kick(dir.x, dir.z, big ? 0.26 : 0.12);
         this.flash('hurt');
         fx?.burst?.(_pt, 'sap', 8, dir);
         fx?.burst?.(_pt, 'ash', 3, dir);
@@ -432,10 +658,10 @@ export const combatSystem = {
   },
 
   // ---------------------------------------------------------------- screen feedback
-  flash(kind) {
+  flash(kind, ms = 80) {
     const f = this.flashEls?.[kind];
     if (!f) return;
-    f.until = now() + 80;
+    f.until = now() + ms;
     f.el.style.transition = 'none';
     f.el.style.opacity = '1';
   },
@@ -457,6 +683,7 @@ export const combatSystem = {
       const f = this.flashEls[k];
       if (f.until && t >= f.until) { f.el.style.transition = 'opacity 0.12s linear'; f.el.style.opacity = '0'; f.until = 0; }
     }
+    this._updateCues(raw, game);
     if (this.nums) {
       const cam = game.camera, w = window.innerWidth, h = window.innerHeight;
       for (const n of this.nums) {
@@ -472,8 +699,41 @@ export const combatSystem = {
     }
   },
 
-  onNewGame() { this.pendingExec = null; this.bleed = new WeakMap(); },
-  onLoad() { this.pendingExec = null; this.bleed = new WeakMap(); },
+  _updateCues(raw, game) {
+    if (!this.cueEl) return;
+    const play = game.mode === 'play';
+    const wid = game.player?.weaponId;
+    if (play && wid && wid !== this._hintWeapon) { const first = this._hintWeapon === undefined; this._hintWeapon = wid; if (!first) this._skillHint(wid); }
+    const c = this._cue;
+    if (c.t < c.life) {
+      c.t += raw;
+      const k = c.t / c.life;
+      this.cueEl.style.opacity = !play || k >= 1 ? '0' : String(Math.min(1, k * 8, (1 - k) * 3).toFixed(2));
+      this.cueEl.style.letterSpacing = (0.32 + 0.1 * Math.min(1, k * 2)).toFixed(3) + 'em';
+    }
+    const w = this._warn;
+    if (w.t < w.life) {
+      w.t += raw;
+      const k = w.t / w.life;
+      this.warnEl.style.opacity = !play || k >= 1 ? '0' : String(Math.min(1, w.t * 14, (w.life - w.t) * 4).toFixed(2));
+    }
+    // running hit counter ('연속 타격'): shown from 3 hits, fades with the reset timer
+    const n = this.showCombo && play && this.combo >= 3 ? this.combo : 0;
+    if (n !== this._comboShown) {
+      this._comboShown = n;
+      if (n) { this.comboEl.innerHTML = `<b>${n}</b>연속 타격`; this.comboEl.classList.toggle('hot', n >= 10); }
+      else this.comboEl.style.opacity = '0';
+    }
+    if (n) {
+      this._comboPop = Math.max(0, this._comboPop - raw * 7);
+      this.comboEl.style.opacity = String(Math.min(1, this._comboT / 0.6).toFixed(2));
+      this.comboEl.style.transform = `scale(${(1 + 0.22 * this._comboPop).toFixed(3)})`;
+    }
+  },
+
+  _resetFeel() { this.combo = 0; this._comboT = 0; this._encKills = 0; this._pendingPoise = null; this._perfectFlag = false; },
+  onNewGame() { this.pendingExec = null; this.bleed = new WeakMap(); this._resetFeel(); },
+  onLoad() { this.pendingExec = null; this.bleed = new WeakMap(); this._resetFeel(); },
 };
 
 function now() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }

@@ -487,3 +487,197 @@ function siteOk(x, z, zn, env, sites, restR) {
   for (const s of sites) if ((x - s.x) ** 2 + (z - s.z) ** 2 < 20 * 20) return false;
   return true;
 }
+
+// ================================================================ 무리 전술 · 습관 대응 · 정예 접사 (docs/FUN_AI.md)
+
+/** 종류별 기질. morale: 사기 붕괴 확률 계수(0 = 흔들리지 않음), coward: 이 체력 비율 아래에서 한 번 물러난다,
+ *  caller: 증원을 부를 수 있다, flank: 등 뒤로 돈다, skittish: 거리를 두고 틈만 노린다,
+ *  tricks: 습관 대응 수단(delay 늦춘 휘두름, again 한 번 더, feint 속임 동작, red 튕겨내기 불가 변형) */
+const TEMPER = {
+  chaff: { morale: 0.6, coward: 0.3, caller: true, flank: true, tricks: ['again'] },
+  unripe: {},
+  shell: { morale: 0.25, caller: true, flank: true, tricks: ['delay', 'feint', 'red'] },
+  crab: { morale: 0.3, tricks: ['delay'] },
+  deer: { tricks: ['delay'] },
+  mole: {},
+  pilgrim: { tricks: ['delay', 'feint'] },
+  wolf: { morale: 1, coward: 0.3, tricks: ['again'] },
+  seedbug: { skittish: true },
+  reaper: { tricks: ['delay', 'feint'] },
+  hunter: { flank: true, tricks: ['delay', 'feint', 'red'] },
+  backwalker: { tricks: ['delay'] },
+};
+for (const [id, t] of Object.entries(TEMPER)) if (ENEMIES[id]) Object.assign(ENEMIES[id], { morale: 0, coward: 0, caller: false, flank: false, skittish: false, tricks: null }, t);
+/** 파고드는 거리: 제자리 공격(minRange 0)이 닿는 거리의 90%. 정면 역할은 공격할 차례에 이 거리까지 좁힌다. */
+for (const def of Object.values(ENEMIES)) {
+  let r = 0;
+  for (const x of def.attacks) if (!x.followOnly && x.weight > 0 && !x.minRange && !x.tags.includes('behind')) r = Math.max(r, x.reach);
+  def.pressR = r > 0 ? +(r * 0.9).toFixed(2) : AI.strafeMin;
+}
+
+export const TACTICS = {
+  roleEvery: 0.5,        // 역할 재배정 주기(초)
+  flankMax: 2,           // 동시에 등 뒤로 도는 수
+  flankPatience: 4.5,    // 빈틈이 없어도 이만큼 기다리면 측면이 들어온다
+  skirmishPatience: 6.5,
+  contactGap: 0.45,      // 두 공격의 예상 접촉 시각 최소 간격(초). 겹치면 뒤 공격의 예비동작을 늘린다
+  callDelayMin: 6, callDelayMax: 11, callTime: 1.8, callGroup: 3,
+  punishCd: 4,           // 병·헛친 강공격 응징 간격
+  punishRange: 8,
+  trickCd: 5, trickGlobalCd: 2,
+  habitHalfLife: 14,     // 방어 습관 기억 반감기(초)
+  habitMin: 3,           // 이만큼 쌓여야 습관으로 본다
+  fightReset: 8,         // 교전이 이만큼 끊기면 습관·호출을 지운다
+  moraleRange: 14,
+  feintAt: 0.55,         // 예비동작의 이 지점에서 속임 동작을 푼다
+  feintWait: 0.22,
+};
+
+/** 정예 접사. color는 머리 위 표식 색(§3.1의 주황·청백·보라·붉은 결·흰 섬광과 겹치지 않는 탁한 색). */
+export const AFFIXES = {
+  swift: { id: 'swift', name: '신속', color: '#6fb7a8', desc: '발과 공격 간격이 빠르다.', moveMul: 1.3, cdMul: 0.7 },
+  sturdy: { id: 'sturdy', name: '강인', color: '#8f8a80', desc: '쉽게 무너지지 않는다. 약공격에는 움찔하지 않는다.', poiseMul: 1.5 },
+  leech: { id: 'leech', name: '흡혈', color: '#7a3f73', desc: '공격을 맞히면 체력을 되찾는다.', healFrac: 0.12 },
+  volatile: { id: 'volatile', name: '폭발', color: '#b8a13a', desc: '쓰러진 뒤 붉게 부풀다가 터진다.', fuse: 1.2, radius: 3.2, dmgMul: 1.2 },
+  split: { id: 'split', name: '분열', color: '#7f9a4a', desc: '쓰러지면 작은 둘로 갈라진다.', n: 2, scale: 0.62, levelMul: 0.5 },
+  shield: { id: 'shield', name: '보호막', color: '#9fb6c9', desc: '강공격이나 튕겨내기로 깨기 전에는 피해가 거의 들어가지 않는다.', absorb: 0.85 },
+  command: { id: 'command', name: '지휘', color: '#d8cfa8', desc: '살아 있는 동안 주변 적을 재촉한다.', radius: 10, cdMul: 0.7, moveMul: 1.15 },
+};
+export const AFFIX_IDS = Object.keys(AFFIXES);
+export const ELITE = { label: '정예', hpMul: 1.3, scale: 1.12, essencePerAffix: 0.5, minChapter: 3 };
+
+/** 이 종류에 붙일 수 있는 접사인가 */
+export function affixAllowed(def, id, have = null) {
+  if (!def || !AFFIXES[id]) return false;
+  if (have && have.includes(id)) return false;
+  if (id === 'split' && (def.elite || def.burrows || def.human || def.id === 'seedbug' || (def.pool || 6) < 4)) return false;
+  if (id === 'shield' && (def.shield || def.frontShield)) return false;
+  if (have && ((id === 'shield' && have.includes('sturdy')) || (id === 'sturdy' && have.includes('shield')))) return false;
+  if (id === 'command' && def.id === 'seedbug') return false;
+  return true;
+}
+/** 접사 n개를 겹치지 않게 고른다 */
+export function rollAffixes(def, n, rng = Math.random) {
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const pool = AFFIX_IDS.filter((id) => affixAllowed(def, id, out));
+    if (!pool.length) break;
+    out.push(pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))]);
+  }
+  return out;
+}
+/** 스폰 무리에 정예가 낄 확률. ctx: {chapter, region, clock, night, blood, bonus(연출가 배율)} */
+export function eliteChance(ctx) {
+  const ch = ctx.chapter || 1;
+  if (ch < ELITE.minChapter) return 0;
+  const p = 0.06 + 0.02 * (ch - ELITE.minChapter) + 0.02 * (ctx.region || 0) + 0.01 * (ctx.clock || 0) + (ctx.night ? 0.05 : 0) + (ctx.blood ? 0.08 : 0);
+  return Math.max(0, Math.min(0.4, p * (ctx.bonus ?? 1)));
+}
+/** 접사 수: 기본 1, 6화 이후 가끔 2, 핏빛 달 밤의 거둠이는 2 */
+export function affixCount(ctx, rng = Math.random) {
+  if (ctx.blood && ctx.defElite) return 2;
+  return (ctx.chapter || 1) >= 6 && rng() < 0.35 ? 2 : 1;
+}
+export function eliteEssence(base, n) { return Math.round(base * (1 + ELITE.essencePerAffix * n)); }
+export function eliteName(def, ids) { return `${ELITE.label} ${def.name} · ${ids.map((id) => AFFIXES[id].name).join('·')}`; }
+
+/**
+ * 역할 배정(늑대 무리는 자체 포위 로직을 쓰므로 제외). list[0..n): {alive, aggro, passive, def, dist, role, flankSide, caller, skirmish, uid}
+ * front 1(락온 대상 우선, 없으면 가장 가까운 적) · flank 최대 flankMax · skirmish(겁 많은 종류·한 번 물러난 적) · caller · support(나머지)
+ */
+export function assignRoles(list, n, lockTarget = null) {
+  let front = null, bestD = Infinity, count = 0;
+  for (let i = 0; i < n; i++) {
+    const e = list[i];
+    if (!e.alive || !e.aggro || e.passive || e.def.pack || e.def.burrows) continue;
+    count++;
+    if (e.def.skittish || e.skirmish || e.caller) continue;
+    const d = e.dist - (e === lockTarget ? 4 : 0) - (e.role === 'front' ? 1.5 : 0);
+    if (d < bestD) { bestD = d; front = e; }
+  }
+  let flanks = 0;
+  for (let i = 0; i < n; i++) {
+    const e = list[i];
+    if (!e.alive || !e.aggro || e.passive || e.def.pack || e.def.burrows) continue;
+    if (e === front || count === 1) { e.role = 'front'; continue; }
+    if (e.caller) { e.role = 'caller'; continue; }
+    if (e.def.skittish || e.skirmish) { e.role = 'skirmish'; continue; }
+    if (e.def.flank && flanks < TACTICS.flankMax) {
+      if (e.role !== 'flank') e.flankSide = flanks % 2 ? 1 : -1;
+      e.role = 'flank'; flanks++;
+      continue;
+    }
+    e.role = 'support';
+  }
+  return front;
+}
+
+/** 방어 습관. h: {dodge, parry, block} 가중 횟수 → 'dodge' | 'parry' | null */
+export function habitStyle(h) {
+  const total = h.dodge + h.parry + h.block;
+  if (total < TACTICS.habitMin) return null;
+  if (h.dodge >= TACTICS.habitMin && h.dodge / total >= 0.6) return 'dodge';
+  if (h.parry >= TACTICS.habitMin && h.parry / total >= 0.5) return 'parry';
+  return null;
+}
+const TRICK_FAMILY = { delay: 'catch', again: 'catch', feint: 'bait', red: 'bait' };
+export function trickFamily(t) { return TRICK_FAMILY[t] || null; }
+/** 이 공격에 습관 대응을 붙여도 되는가(잡기·돌진·광역·등 뒤·이미 불가 공격은 건드리지 않는다) */
+export function trickable(a) {
+  if (!a || a.grab || a.unparryable || a.variant) return false;
+  const t = a.tags;
+  return !(t.includes('charge') || t.includes('aoe') || t.includes('behind') || t.includes('feint') || t.includes('blind') || t.includes('emerge'));
+}
+/**
+ * 습관 대응 고르기. tricks: 종류가 가진 수단, style: habitStyle 결과, diff: 0..1 난이도, locked: 이 적이 이미 쓴 계열('catch'|'bait')
+ * 구르기 습관 → delay / again(구르기 잡기), 튕겨내기 습관 → feint / red. 한 적은 한 교전에서 한 계열만 쓴다.
+ */
+export function pickTrick(tricks, style, diff, rng, a, locked = null) {
+  if (!tricks || !style || diff < 0.05 || !trickable(a)) return null;
+  if (style === 'dodge' && locked !== 'bait') {
+    if (rng() > 0.25 + 0.35 * diff) return null;
+    const canAgain = tricks.includes('again') && !a.next, canDelay = tricks.includes('delay');
+    if (canAgain && canDelay) return rng() < 0.5 ? 'again' : 'delay';
+    return canDelay ? 'delay' : canAgain ? 'again' : null;
+  }
+  if (style === 'parry' && locked !== 'catch') {
+    const r = rng();
+    const pRed = tricks.includes('red') && diff >= 0.2 ? 0.08 + 0.12 * diff : 0;
+    const pFeint = tricks.includes('feint') ? 0.22 + 0.3 * diff : 0;
+    if (r < pRed) return 'red';
+    if (r < pRed + pFeint) return 'feint';
+  }
+  return null;
+}
+/** 공격 변형(한 번 만들어 캐시). 예고 규칙을 그대로 지킨다: red = 붉은 결 + 튕겨내기 불가, feint = 섬광 없음 + 판정 없음. */
+export function attackVariant(a, kind) {
+  const key = '_v_' + kind;
+  if (a[key]) return a[key];
+  let v;
+  if (kind === 'delay') v = { ...a, windup: +(a.windup * 1.5 + 0.1).toFixed(3), variant: 'delay', base: a };
+  else if (kind === 'again') v = { ...a, windup: Math.max(0.45, +(a.windup * 0.85).toFixed(3)), recovery: a.recovery + 0.15, next: undefined, followOnly: true, variant: 'again', base: a };
+  else if (kind === 'red') v = { ...a, windup: Math.max(0.7, +(a.windup * 1.25).toFixed(3)), unparryable: true, tells: { redGrain: true }, variant: 'red', base: a };
+  else if (kind === 'feint') v = { ...a, tells: {}, dmg: 0, poiseDmg: 0, feint: true, next: undefined, variant: 'feint', base: a };
+  else return a;
+  Object.defineProperty(a, key, { value: v, enumerable: false });
+  return v;
+}
+/** 사기 붕괴 판정. cause: 'leader'|'elite'|'execute'. 반환 'flee' | 'waver' | null */
+export function moraleRoll(def, cause, remaining, hpFrac, rng = Math.random) {
+  const m = def.morale || 0;
+  if (m <= 0) return null;
+  if (def.pack && cause !== 'execute') return 'flee';
+  const base = cause === 'execute' ? 0.2 : remaining <= 2 ? 0.75 : 0.5;
+  const pFlee = Math.min(0.95, base * m * 1.4 + (hpFrac < 0.5 ? 0.15 : 0));
+  if (rng() < pFlee) return 'flee';
+  return rng() < Math.min(1, m * 1.6 + 0.2) ? 'waver' : null;
+}
+/** 예상 접촉 시각 tc가 다른 공격(others[0..n))과 gap 안에서 겹치면 뒤로 미룬 값을 돌려준다 */
+export function staggerContact(tc, others, n, gap = TACTICS.contactGap) {
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) if (Math.abs(tc - others[i]) < gap - 1e-6) { tc = others[i] + gap; moved = true; }
+    if (!moved) break;
+  }
+  return tc;
+}

@@ -1,13 +1,15 @@
 // 잔향첩(GDD 10.2, 10.3): 출신 5종, 기억 24칸(출신 3 + 사람 6 + 장소 5 + 감각 6 + 이름 글자 2~4, 2자 이름은 감각 2칸 추가),
 // 숙성 필요 진액 공식, 숙련 단계표. 순수 데이터와 순수 함수만 둔다(Node 시뮬레이션에서도 import).
 
-/** 기억 종류별 지불 보너스(GDD 10.3 표). 되찾아도 보너스는 유지된다. */
+/** 기억 종류별 지불 보너스(GDD 10.3 표). 되찾으면 보너스도 사라지고, 다시 태우면 다시 붙는다. */
+/** 이름 글자 1칸이 올리는 스탯(고른 스탯 하나, 기본은 주 스탯). */
+export const NAME_LETTER_STAT = 2;
 export const MEMORY_KIND = {
   origin: { label: '출신 기억', bonus: '출신 보정 ×1.5', order: 0 },
   people: { label: '사람 기억', bonus: '최대 체력 +6', order: 1, hpMax: 6 },
   place: { label: '장소 기억', bonus: '최대 기력 +5', order: 2, staminaMax: 5 },
   sense: { label: '감각 기억', bonus: '감응 +1', order: 3, sen: 1 },
-  name: { label: '이름 글자', bonus: '모든 스탯 +1, 이름에서 그 글자가 사라진다', order: 4, all: 1 },
+  name: { label: '이름 글자', bonus: '고른 스탯 하나 +2, 이름에서 그 글자가 사라진다', order: 4, one: NAME_LETTER_STAT },
 };
 
 /**
@@ -115,14 +117,15 @@ export function buildMemoryList(job = 'conv', letters = ['정', '다', '온']) {
 
 // ------------------------------------------------------------------ 숙성 곡선 (GDD 10.3)
 export const RIPEN_MAX = 30;
-export const RIPEN_HP_COST = 4;          // 대가 '최대 체력 −4 영구'
+export const RIPEN_HP_COST = 8;          // 대가 '최대 체력 −8 영구'(지구 1포인트 = 체력 +8이므로 이 대가로는 체력이 늘지 않는다)
+export const RIPEN_MEMORY_SUGAR = 2;     // 기억을 태워 숙성하면 당도 +2(익을수록 수확에 가까워진다)
 export const RIPEN_HP_CAP = 40;          // 이 대가로 누적 가능한 상한
 export const RIPEN_REFUSE_HUSK = 5;      // 거부 5회 → 쭉정이 해금
 export const SKILL_OFFER_LEVELS = [3, 6, 10, 14];
 
-/** 곡선 계수(F1 패널·밸런스 조정용). 기본값은 GDD 10.3 공식 그대로. tools/combat.sim.mjs가 경제 대비 도달 숙성을 출력한다. */
-export const RIPEN_CURVE = { a: 80, b: 1.16, c: 20 };
-/** need(L→L+1) = round(80 × 1.16^(L−1) + 20 × L) */
+/** 곡선 계수(F1 패널·밸런스 조정용). b는 GDD 10.3 예시 비용(10→11 약 551, 15→16 약 1,148)에 맞춘 1.18. tools/combat.sim.mjs가 경제 대비 도달 숙성을 출력한다. */
+export const RIPEN_CURVE = { a: 80, b: 1.18, c: 20 };
+/** need(L→L+1) = round(80 × 1.18^(L−1) + 20 × L) */
 export function ripenNeed(L) {
   if (L >= RIPEN_MAX) return Infinity;
   return Math.round(RIPEN_CURVE.a * Math.pow(RIPEN_CURVE.b, L - 1) + RIPEN_CURVE.c * L);

@@ -54,6 +54,31 @@ TUNING.combat = {
   flask: { dur: 0.8, heal: 0.4, moveMul: 0.4 },
   executeRange: 2.4,
 };
+// ---- action feel (docs/FUN_ACTION.md). Times in seconds unless noted.
+Object.assign(TUNING.walk, { coyote: 0.12, jumpBuffer: 0.12 });
+Object.assign(TUNING.combat, {
+  parryCost: 8, parryRefund: 12,             // press costs 8; success gives 12 back (net +4)
+  perfectParry: 0.07, perfectParryRefund: 20, perfectCounterMul: 1.6, perfectCounter: 0.9, perfectParryPoise: 20,
+  justDodge: { window: 0.12, slowMul: 0.3, slowSec: 0.4, counter: 1.5, counterMul: 1.5, poiseMul: 1.5, refund: 15, iframe: 0.3, cooldown: 0.8 },
+  lateCancel: 0.5,                           // dodge / guard may cancel any attack after this fraction of its recovery
+  chainWindow: 0.45,                         // light combo continues this long after a swing ends
+  // soft aim + magnetism: without lock-on an attack turns to the nearest enemy in the cone; the lunge stretches to close the gap
+  magnet: { range: 4.5, coneDeg: 55, extra: 1.3, gap: 0.75 },
+  // hit feel tiers: stop (ms) / shake amp, time / camera kick (m) / enemy knockback (m/s). Scaled per weapon by WEAPONS[id].feel.
+  feel: {
+    light:    { stop: 50,  amp: 0.05, t: 0.10, kick: 0.05, knock: 0.6 },
+    finisher: { stop: 80,  amp: 0.10, t: 0.16, kick: 0.12, knock: 2.2 },
+    heavy:    { stop: 90,  amp: 0.12, t: 0.18, kick: 0.14, knock: 2.6 },
+    charged:  { stop: 130, amp: 0.20, t: 0.26, kick: 0.22, knock: 4.2 },
+    skill:    { stop: 110, amp: 0.16, t: 0.22, kick: 0.18, knock: 3.4 },
+    kill:     { stop: 40,  amp: 0.06, t: 0.12, kick: 0.08 },                      // added on top of the hit tier
+    lastKill: { stop: 140, amp: 0.22, t: 0.30, kick: 0.20, slowMul: 0.35, slowSec: 0.5, zoom: -5 },
+    perfectParry: { stop: 120, amp: 0.14, t: 0.18, kick: 0.16 },
+    counterBonusStop: 25,
+  },
+  comboReset: 3.0,
+  bleedPop: { normal: 0.08, boss: 0.04, apCap: 2.5 },
+});
 TUNING.camera.lock = { dist: 4.6, bossDist: 6.5, shoulder: 0.6, closePitch: -0.1 };
 
 // Snapshot of base values so upgrades can be re-applied idempotently.

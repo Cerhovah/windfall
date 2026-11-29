@@ -7,8 +7,8 @@ import * as THREE from 'three';
 import { WEAPONS, WEAPON_ORDER } from '../data/weapons.js';
 import {
   weaponAPCalc, reqMet as reqMetCalc, UPGRADE_COSTS, UPGRADE_MAX, ARMOR, armorPieceWeight, LAMPS, CHARMS, CHARM_SLOTS_MAX, CHARM_SLOTS_BASE,
-  charmSlotsForChapter, MALEUM_CHARM_SUGAR_SEC, CONSUMABLES, FLASK_BASE, FLASK_MAX, FLASK_SHARDS_PER, OIL_MAX, QUICK_DEFAULT,
-  FOODS, MATERIALS, MALEUM_SHOP, MALEUM_SHOP_CAP, NATIVE_SHOP, nativePrice, GATHER_TYPES, ITEMS,
+  charmSlotsForChapter, MALEUM_CHARM_SUGAR_SEC, CONSUMABLES, FLASK_BASE, FLASK_MAX, FLASK_SHARDS_PER, OIL_MAX, QUICK_DEFAULT, QUICK_POOL,
+  FOODS, MATERIALS, MALEUM_SHOP, MALEUM_SHOP_CAP, NATIVE_SHOP, nativePrice, GATHER_TYPES, ITEMS, CHARM_SETS, RECIPES, charmLine,
 } from '../data/items.js';
 import { sysSay, sysLine, sfx } from './stats.js';
 import { NATIVE_SKILLS } from '../data/maleum.js';
@@ -96,6 +96,10 @@ export const itemsSystem = {
   _sugarT: 0,
   _zones: [],
   _checkT: 0,
+  _eq: new Set(),      // 착용 중인 부적 id
+  _sets: [],           // 발동한 세트
+  /** 조건부 부적 상태: hitN(적중 횟수), combo(연속 적중)·comboT, parryT·dodgeT·flaskT·whetT(남은 초), tonicT·tonicRate */
+  _p: { hitN: 0, combo: 0, comboT: 0, extCombo: 0, extT: 0, parryT: 0, dodgeT: 0, flaskT: 0, whetT: 0, tonicT: 0, tonicRate: 0 },
   _hud: { weapon: null, alt: null, flask: 0, flaskMax: 0, shards: 0, oil: 0, quick: [], quickIdx: 0, quickId: null, quickCount: 0, quickName: '' },
 
   init(game) {
@@ -109,10 +113,107 @@ export const itemsSystem = {
       if (Math.random() < 0.10) this.addFlaskShard(1);
     });
     ev.on('collect:gather', (p) => this._onGather(p));
+    this._bindCharms(ev);
   },
 
-  onNewGame(state) { this._ensure(state); this._fxDirty = true; },
-  onLoad(state) { this._ensure(state); this._fxDirty = true; },
+  onNewGame(state) { this._ensure(state); this._fxDirty = true; this._resetProcs(); },
+  onLoad(state) { this._ensure(state); this._fxDirty = true; this._resetProcs(); },
+  _resetProcs() { const P = this._p; for (const k in P) P[k] = 0; },
+
+  // ---------------------------------------------------------------- 조건부 부적 엔진 (docs/FUN_REWARDS.md §2)
+  // 정적 효과는 fxSum → stats.derived. 조건부 효과는 여기서 combat:modify(피해 배율)와 전투 이벤트로 처리한다.
+  has(id) { this.fxSum(); return this._eq.has(id); },
+  hasSet(id) { this.fxSum(); return this._sets.some((s) => s.id === id); },
+  activeSets() { this.fxSum(); return this._sets; },
+  /** 지금의 연속 적중 수(자체 집계와 combat:combo 중 큰 값). 맞으면 0. */
+  combo() { const P = this._p; return Math.max(P.comboT > 0 ? P.combo : 0, P.extT > 0 ? P.extCombo : 0); },
+  _bindCharms(ev) {
+    const g = this.game, P = this._p;
+    ev.on('combat:modify', (ctx) => this._charmModify(ctx));
+    ev.on('combat:hit', (p) => {
+      if (!p || p.src !== g.player || p.dst === g.player) return;
+      P.combo++; P.comboT = 5;
+    });
+    ev.on('combat:combo', (p) => { P.extCombo = p?.count | 0; P.extT = P.extCombo > 0 ? 5 : 0; });
+    ev.on('player:hurt', (p) => { if (p && p.dmg > 0 && !p.blocked) { P.combo = 0; P.comboT = 0; P.extCombo = 0; P.extT = 0; } });
+    const parried = () => { if (this.has('shell_tag')) P.parryT = CHARMS.shell_tag.dur; };
+    ev.on('combat:parry', parried);
+    ev.on('combat:perfectparry', parried);
+    const dodged = () => { if (this.has('pilgrim_bell')) P.dodgeT = CHARMS.pilgrim_bell.dur; };
+    ev.on('combat:justdodge', dodged);
+    ev.on('player:evade', dodged);
+    ev.on('player:flask', () => { if (this.has('root_sprout')) P.flaskT = CHARMS.root_sprout.dur; });
+    ev.on('combat:kill', (p) => this._charmKill(p));
+    ev.on('player:death', () => this._resetProcs());
+  },
+  /** combat:modify {src,dst,kind,back,mul,poiseMul,incoming}. 플레이어 공격의 피해·붕괴 배율과 받는 피해 배율. */
+  _charmModify(ctx) {
+    if (!ctx || !this.game?.state?.gear) return;
+    this.fxSum();
+    const E = this._eq, P = this._p, pl = this.game.player;
+    if (ctx.incoming) {
+      if (E.has('minkyu_rank')) ctx.mul = (ctx.mul ?? 1) * CHARMS.minkyu_rank.takenMul;
+      return;
+    }
+    let m = 1;
+    if (P.whetT > 0) m *= CONSUMABLES.whetstone.mul;
+    const exec = ctx.kind === 'execute';
+    if (E.has('husk_thorn') && !exec) { P.hitN++; if (P.hitN % CHARMS.husk_thorn.n === 0) m *= CHARMS.husk_thorn.mul; }
+    if (E.has('shell_tag') && P.parryT > 0) { m *= CHARMS.shell_tag.mul; P.parryT = 0; }
+    if (E.has('pilgrim_bell') && P.dodgeT > 0) { m *= CHARMS.pilgrim_bell.mul; P.dodgeT = 0; }
+    if (E.has('deer_antler')) { if (ctx.kind === 'heavy') m *= CHARMS.deer_antler.mul; else if (ctx.kind === 'light') m *= CHARMS.deer_antler.lightMul; }
+    if (ctx.back) {
+      if (E.has('mole_claw')) m *= CHARMS.mole_claw.mul;
+      if (this._sets.some((s) => s.proc === 'set_back')) m *= CHARM_SETS.find((s) => s.proc === 'set_back').mul;
+    }
+    if (E.has('wolf_fang') && this.combo() >= CHARMS.wolf_fang.n) m *= CHARMS.wolf_fang.mul;
+    if (pl && pl.hpMax > 0) {
+      if (E.has('hunter_badge') && pl.hp < pl.hpMax * CHARMS.hunter_badge.hp) m *= CHARMS.hunter_badge.mul;
+      if (E.has('minkyu_rank') && pl.hp >= pl.hpMax - 0.5) m *= CHARMS.minkyu_rank.mul;
+    }
+    if (E.has('root_sprout') && P.flaskT > 0) m *= CHARMS.root_sprout.mul;
+    if (m !== 1) ctx.mul = (ctx.mul ?? 1) * m;
+    if (E.has('scale_weight')) ctx.poiseMul = (ctx.poiseMul ?? 1) * CHARMS.scale_weight.poiseMul;
+  },
+  /** combat:kill {src,dst,kind,execute}: 처치 시 회복 계열 */
+  _charmKill(p) {
+    const pl = this.game.player;
+    if (!pl || pl.state === 'dead' || !this.game?.state?.gear) return;
+    this.fxSum();
+    const E = this._eq;
+    let sta = 0, heal = 0;
+    if (E.has('unripe_pit')) sta += CHARMS.unripe_pit.stamina;
+    for (const s of this._sets) if (s.proc === 'set_kill_stamina') sta += s.stamina;
+    if (E.has('seed_husk')) heal += CHARMS.seed_husk.heal;
+    if (E.has('reaper_hook') && p?.execute) heal += CHARMS.reaper_hook.heal;
+    if (sta > 0 && typeof pl.stamina === 'number') pl.stamina = Math.min(pl.staminaMax ?? 100, pl.stamina + sta);
+    if (heal > 0) pl.heal?.(pl.hpMax * heal);
+    if (sta > 0 || heal > 0) fx.emit(pl.pos.x, pl.pos.y + 1.1, pl.pos.z, 8, heal > 0 ? COLORS.amber : COLORS.salt, { speed: 0.9, up: 1.3, life: 0.5, size: 0.1, grav: 1 });
+  },
+  _tickProcs(dt) {
+    const P = this._p, pl = this.game.player;
+    if (P.comboT > 0) { P.comboT -= dt; if (P.comboT <= 0) P.combo = 0; }
+    if (P.extT > 0) { P.extT -= dt; if (P.extT <= 0) P.extCombo = 0; }
+    if (P.parryT > 0) P.parryT -= dt;
+    if (P.dodgeT > 0) P.dodgeT -= dt;
+    if (P.flaskT > 0) P.flaskT -= dt;
+    if (P.whetT > 0) P.whetT -= dt;
+    if (P.tonicT > 0 && pl && pl.state !== 'dead') {
+      const step = Math.min(dt, P.tonicT);
+      P.tonicT -= step;
+      pl.hp = Math.min(pl.hpMax, pl.hp + P.tonicRate * step);
+    }
+  },
+  /** HUD·화면용: 지금 걸려 있는 버프 [{id, name, left}] */
+  buffs() {
+    const P = this._p, out = [];
+    if (P.whetT > 0) out.push({ id: 'whetstone', name: '숫돌', left: P.whetT });
+    if (P.tonicT > 0) out.push({ id: 'tonic', name: '약초', left: P.tonicT });
+    if (P.parryT > 0) out.push({ id: 'shell_tag', name: '이름표', left: P.parryT });
+    if (P.dodgeT > 0) out.push({ id: 'pilgrim_bell', name: '방울', left: P.dodgeT });
+    if (P.flaskT > 0) out.push({ id: 'root_sprout', name: '새순', left: P.flaskT });
+    return out;
+  },
 
   _ensure(st) {
     st.gear = st.gear || {};
@@ -135,7 +236,10 @@ export const itemsSystem = {
     if (typeof G.quickIdx !== 'number') G.quickIdx = 0;
     st.items = st.items || {};
     const I = st.items;
-    const defs = { flask: FLASK_BASE, flaskMax: FLASK_BASE, flaskShards: 0, ampoule: 0, oil: OIL_MAX, oilCan: 0, saltPinch: 0, emberPot: 0, scrap: 0, iceShard: 0, herb: 0, coreStone: 0, essenceLump: 0, essenceLumpBig: 0, echoShard: 0 };
+    const defs = { flask: FLASK_BASE, flaskMax: FLASK_BASE, flaskShards: 0, ampoule: 0, oil: OIL_MAX, oilCan: 0, saltPinch: 0, emberPot: 0, scrap: 0, iceShard: 0, herb: 0, coreStone: 0, essenceLump: 0, essenceLumpBig: 0, echoShard: 0, tonic: 0, whetstone: 0 };
+    // 없어진 부적 id(옛 세이브)는 걷어 낸다
+    G.owned.charms = G.owned.charms.filter((id) => CHARMS[id]);
+    G.charms = G.charms.map((id) => (id && CHARMS[id] ? id : null));
     for (const k in defs) if (typeof I[k] !== 'number') I[k] = defs[k];
     if (!Array.isArray(I.keepsakes)) I.keepsakes = [];
     if (I.food === undefined) I.food = null;
@@ -148,6 +252,7 @@ export const itemsSystem = {
     fx.pool?.update(dt);
     this._updateZones(dt);
     if (game.mode !== 'play') return;
+    this._tickProcs(dt);
     // 입력: X 교체, V 퀵아이템, 1~4 선택
     const inp = game.input;
     if (!game.ui.modalOpen && inp.enabled !== false) {
@@ -305,19 +410,21 @@ export const itemsSystem = {
     let w = WEAPONS[G.weapons[G.main]?.id]?.weight || 0;
     if (G.alt >= 0 && G.weapons[G.alt]) w += WEAPONS[G.weapons[G.alt].id]?.weight || 0;
     w += armorPieceWeight(G.armor.head, 'head') + armorPieceWeight(G.armor.body, 'body');
+    w += this.fxSum().weightAdd || 0;
     return w;
   },
 
   // ---------------------------------------------------------------- 부적
   charms() {
     const G = this.game.state.gear;
-    return { slots: G.charms.slice(), owned: G.owned.charms.slice(), max: CHARM_SLOTS_MAX, list: G.owned.charms.map((id) => ({ ...CHARMS[id], equipped: G.charms.includes(id) })) };
+    return { slots: G.charms.slice(), owned: G.owned.charms.slice(), max: CHARM_SLOTS_MAX, sets: this.activeSets().map((s) => s.id), list: G.owned.charms.map((id) => ({ ...CHARMS[id], line: charmLine(id), equipped: G.charms.includes(id) })) };
   },
   giveCharm(id) {
     const G = this.game.state.gear;
     if (!CHARMS[id]) return false;
-    if (!G.owned.charms.includes(id)) G.owned.charms.push(id);
-    this.game.events.emit('gear:get', { kind: 'charm', id });
+    const fresh = !G.owned.charms.includes(id);
+    if (fresh) G.owned.charms.push(id);
+    this.game.events.emit('gear:get', { kind: 'charm', id, fresh });
     return true;
   },
   equipCharm(slot, id) {
@@ -347,7 +454,15 @@ export const itemsSystem = {
     for (const k in out) out[k] = 0;
     const st = this.game?.state, G = st?.gear;
     if (!G) return out;
-    for (const id of G.charms) { const f = id && CHARMS[id]?.fx; if (f) for (const k in f) out[k] = (out[k] || 0) + f[k]; }
+    this._eq.clear();
+    for (const id of G.charms) { if (id && CHARMS[id]) this._eq.add(id); const f = id && CHARMS[id]?.fx; if (f) for (const k in f) out[k] = (out[k] || 0) + f[k]; }
+    // 세트 효과(두 부적을 함께 낀 경우)
+    this._sets.length = 0;
+    for (const S of CHARM_SETS) {
+      if (!S.parts.every((id) => this._eq.has(id))) continue;
+      this._sets.push(S);
+      if (S.fx) for (const k in S.fx) out[k] = (out[k] || 0) + S.fx[k];
+    }
     const head = ARMOR[G.armor.head], body = ARMOR[G.armor.body];
     if (head?.oilMul || body?.oilMul) out.oilMul = (out.oilMul || 0) + (body?.oilMul || head?.oilMul || 0);
     const lamp = LAMPS[G.armor.lamp];
@@ -370,6 +485,11 @@ export const itemsSystem = {
     const max = CONSUMABLES[id]?.max ?? 9999;
     const before = st.items[id] || 0;
     st.items[id] = Math.max(0, Math.min(max, before + n));
+    // 처음 손에 넣은 퀵아이템은 비어 있는(수량 0) 퀵 칸에 알아서 들어간다
+    if (n > 0 && before <= 0 && CONSUMABLES[id]?.quick && Array.isArray(st.gear?.quick) && !st.gear.quick.includes(id)) {
+      const i = st.gear.quick.findIndex((q) => !(st.items[q] > 0));
+      if (i >= 0) { st.gear.quick[i] = id; g.events.emit('quick:select', { idx: st.gear.quickIdx, id: st.gear.quick[st.gear.quickIdx] }); }
+    }
     g.events.emit('item', { id, n: st.items[id] - before, total: st.items[id] });
     return st.items[id] - before > 0 || n <= 0;
   },
@@ -436,6 +556,32 @@ export const itemsSystem = {
     return true;
   },
 
+  // ---------------------------------------------------------------- 채비(불씨터에서 재료 → 소모품)
+  /** [{id, label, name, need, have, max, can, reason}] */
+  recipes() {
+    const I = this.game.state.items;
+    return RECIPES.map((R) => {
+      const C = CONSUMABLES[R.give], have = I[R.give] || 0;
+      let reason = null;
+      for (const k in R.need) if ((I[k] || 0) < R.need[k]) reason = 'mats';
+      if (have >= (C?.max ?? 99)) reason = 'full';
+      const needText = Object.entries(R.need).map(([k, n]) => `${MATERIALS[k]?.name || k} ${n}`).join(' · ');
+      return { id: R.id, label: R.label, name: C?.name || R.give, need: R.need, needText, have, max: C?.max ?? 99, can: !reason, reason };
+    });
+  },
+  craft(id) {
+    const g = this.game, I = g.state.items;
+    const R = RECIPES.find((r) => r.id === id);
+    const info = R && this.recipes().find((r) => r.id === id);
+    if (!R || !info) return { ok: false, reason: 'none' };
+    if (!info.can) return { ok: false, reason: info.reason };
+    for (const k in R.need) { I[k] -= R.need[k]; g.events.emit('item', { id: k, n: -R.need[k], total: I[k] }); }
+    this.addItem(R.give, R.n);
+    sfx(g, 'craft', { volume: 0.6 });
+    g.events.emit('craft', { id: R.id, give: R.give, n: R.n });
+    return { ok: true, id: R.give, total: I[R.give] };
+  },
+
   // ---------------------------------------------------------------- 퀵아이템
   selectQuick(i) {
     const G = this.game.state.gear;
@@ -444,6 +590,18 @@ export const itemsSystem = {
     this.game.events.emit('quick:select', { idx: i, id: G.quick[i] });
   },
   setQuick(i, id) { const G = this.game.state.gear; if (i < 0 || i > 3 || !CONSUMABLES[id]?.quick) return false; G.quick[i] = id; this.game.events.emit('quick:select', { idx: G.quickIdx, id: G.quick[G.quickIdx] }); return true; },
+  /** 장비 화면: 퀵 칸 i를 가진 것 중 다음 퀵아이템으로 돌린다. */
+  cycleQuick(i) {
+    const st = this.game.state, G = st.gear;
+    if (i < 0 || i > 3) return false;
+    const pool = QUICK_POOL.filter((id) => (st.items[id] || 0) > 0 || id === G.quick[i]);
+    if (!pool.length) return false;
+    for (let k = 1; k <= pool.length; k++) {
+      const id = pool[(pool.indexOf(G.quick[i]) + k) % pool.length];
+      if (id === G.quick[i] || !G.quick.includes(id)) return this.setQuick(i, id);
+    }
+    return false;
+  },
   useQuick() { const G = this.game.state.gear; return this.useItem(G.quick[G.quickIdx]); },
 
   useItem(id) {
@@ -473,6 +631,18 @@ export const itemsSystem = {
         break;
       case 'echoShard':
         if (!g.sys.stats?.regainMemory?.()) return false;
+        break;
+      case 'tonic':
+        if (p.hp >= p.hpMax) return false;
+        this._p.tonicT = C.dur; this._p.tonicRate = (p.hpMax * C.heal) / C.dur;
+        fx.emit(p.pos.x, p.pos.y + 1.2, p.pos.z, 10, COLORS.salt, { speed: 0.8, up: 1.2, life: 0.6, size: 0.1, grav: 1 });
+        sfx(g, 'flask', { volume: 0.5, pitch: 1.3 });
+        break;
+      case 'whetstone':
+        if (this._p.whetT > C.dur - 5) return false;
+        this._p.whetT = C.dur;
+        fx.emit(p.pos.x, p.pos.y + 1.0, p.pos.z, 12, COLORS.bone, { speed: 1.6, up: 0.8, life: 0.4, size: 0.08, grav: -3 });
+        sfx(g, 'scrape', { volume: 0.6 });
         break;
       case 'essenceLump': case 'essenceLumpBig':
         g.sys.stats?.addEssence?.(C.essence, 'lump');
@@ -588,7 +758,7 @@ export const itemsSystem = {
       const trust = st.trust?.[e.village || village] || 0;
       const price = nativePrice(e.salt, sugar, trust);
       const name = e.kind === 'armor' ? ARMOR[e.id].name : e.kind === 'lamp' ? LAMPS[e.id].name : e.kind === 'charm' ? CHARMS[e.id].name : CONSUMABLES[e.id].name;
-      const desc = e.kind === 'armor' ? ARMOR[e.id].desc : e.kind === 'lamp' ? LAMPS[e.id].desc : e.kind === 'charm' ? CHARMS[e.id].text : CONSUMABLES[e.id].desc;
+      const desc = e.kind === 'armor' ? ARMOR[e.id].desc : e.kind === 'lamp' ? LAMPS[e.id].desc : e.kind === 'charm' ? charmLine(e.id) : CONSUMABLES[e.id].desc;
       let reason = null;
       if (st.salt < price) reason = 'salt';
       if (e.kind === 'armor' && st.gear.owned.armor.includes(e.id)) reason = 'owned';

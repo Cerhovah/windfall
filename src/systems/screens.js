@@ -82,14 +82,8 @@ export const CHARMS = {
 };
 const MEM_KIND = { person: '사람', people: '사람', place: '장소', sense: '감각', name: '이름 글자', origin: '출신' };
 
-/** 강화 비용(§11.1). lv = 도달할 단계(1..5). trust = 쇠울음 신뢰 요구치. */
-export const UPGRADE_TABLE = [null,
-  { scrap: 4, essence: 150, trust: 0 },
-  { scrap: 8, iceShard: 2, essence: 300, trust: 0 },
-  { scrap: 12, salt: 20, essence: 600, trust: 1 },
-  { coreStone: 1, essence: 1000, trust: 2 },
-  { coreStone: 3, essence: 1600, trust: 3 },
-];
+/** 강화 비용(§11.1). lv = 도달할 단계(1..5). trust = 쇠울음 신뢰 요구치. 원본은 data/items.js UPGRADE_COSTS 하나다. */
+export const UPGRADE_TABLE = [null, ...ITEMDATA.UPGRADE_COSTS.map((c) => ({ ...c.mats, ...(c.salt ? { salt: c.salt } : {}), essence: c.essence, trust: c.trust || 0 }))];
 export const MAT_NAMES = { scrap: '고철', iceShard: '재얼음', salt: '소금', coreStone: '과심석', essence: '진액', herb: '약초' };
 export function upgradeCost(lv) { return UPGRADE_TABLE[lv] || null; }
 /** 무기 AP 대체 계산: base × (1 + 0.1×강화) × (정산 1.25). */
@@ -611,36 +605,80 @@ export const screensSystem = {
     }
     asec.appendChild(h('div.tw-row', {}, h('span.lbl', {}, '등불'), h('span.val', {}, nameOf(gear.armor?.lamp, LAMPS, 'LAMPS') || '없음')));
     if (def != null) asec.appendChild(h('div.tw-sub', {}, `방어 ${Math.round(def)}`));
-    // 부적
-    const csec = h('div.tw-sec', {}, h('h3', {}, '부적', h('span.tw-count', {}, `${(gear.charms || []).filter(Boolean).length} / ${(gear.charms || []).length}`)));
+    // 부적: 등급 색, 효과와 대가, 세트 효과. 칸 수가 적으니 무엇을 낄지가 선택이다.
+    const TIER = { common: '일반', rare: '희귀', epic: '영웅', legend: '전설' };
+    const tierOf = (id) => A5.CHARMS[id]?.tier || 'common';
+    const lineOf = (id) => (ITEMDATA.charmLine ? ITEMDATA.charmLine(id) : '') || A5.CHARMS[id]?.text || CHARMS[id]?.desc || '';
+    const csec = h('div.tw-sec', {}, h('h3', {}, '부적', h('span.tw-count', {}, `${(gear.charms || []).filter(Boolean).length} / ${(gear.charms || []).length}칸`)));
     const ownedCharms = gear.owned?.charms || [];
     const cgrid = h('div.tw-charms');
     (gear.charms || []).forEach((cid, i) => {
       const c = A5.CHARMS[cid] || CHARMS[cid];
       const mal = c?.maleum || c?.origin === 'maleum';
-      cgrid.appendChild(h('div.tw-card.tw-charm' + (mal ? '.maleum' : '') + (cid ? '' : '.empty'), {},
-        h('div.nm', {}, cid ? nameOf(cid, CHARMS, 'CHARMS') : '빈 칸'), c ? h('div.tw-sub', {}, c.text || c.desc || '') : null,
+      cgrid.appendChild(h('div.tw-card.tw-charm' + (mal ? '.maleum' : '') + (cid ? '.lt-' + tierOf(cid) : '.empty'), {},
+        h('div.nm', {}, cid ? nameOf(cid, CHARMS, 'CHARMS') : '빈 칸', cid ? h('span.tw-chip.lt', {}, TIER[tierOf(cid)]) : null), c ? h('div.tw-sub', {}, lineOf(cid)) : null,
         cid ? h('button.btn.sm.ghost', { onclick: () => { this._equipCharm(i, null); this._renderBookTab(); } }, '빼기') : null));
     });
+    csec.appendChild(cgrid);
+    // 세트 효과
+    const sets = ITEMDATA.CHARM_SETS || [];
+    const eq = (gear.charms || []).filter(Boolean);
+    const setRows = sets.filter((S) => S.parts.some((id) => ownedCharms.includes(id))).map((S) => {
+      const on = S.parts.every((id) => eq.includes(id));
+      return h('div.tw-row.tw-set' + (on ? '.on' : ''), {}, h('span.lbl', {}, '세트 효과'), h('span.val', {}, `${S.name} — ${S.parts.map((id) => (ownedCharms.includes(id) ? A5.CHARMS[id]?.name : '알 수 없는 부적')).join(' + ')}`),
+        h('span.tw-sub', {}, on ? `${S.text} (발동 중)` : S.text));
+    });
+    for (const r of setRows) csec.appendChild(r);
     const free = ownedCharms.filter((id) => !(gear.charms || []).includes(id));
     if (free.length) {
-      const fr = h('div.tw-row', {}, h('span.lbl', {}, '소지'));
-      for (const id of free) fr.appendChild(h('button.btn.sm' + ((A5.CHARMS[id]?.origin === 'maleum' || CHARMS[id]?.maleum) ? '.sys' : '.ghost'), { onclick: () => {
+      const order = { legend: 0, epic: 1, rare: 2, common: 3 };
+      free.sort((a, b) => (order[tierOf(a)] ?? 9) - (order[tierOf(b)] ?? 9));
+      csec.appendChild(h('div.tw-sub', {}, `소지 ${free.length}개 — 눌러서 빈 칸에 낀다.`));
+      const fgrid = h('div.tw-charms.owned');
+      for (const id of free) fgrid.appendChild(h('button.tw-card.tw-charm.pick.lt-' + tierOf(id) + ((A5.CHARMS[id]?.origin === 'maleum' || CHARMS[id]?.maleum) ? '.maleum' : ''), { onclick: () => {
         const slot = (gear.charms || []).indexOf(null);
-        if (slot < 0) { this._msg('빈 부적 칸이 없다.'); return; }
+        if (slot < 0) { this._msg('빈 부적 칸이 없다. 먼저 하나를 뺀다.'); return; }
         this._equipCharm(slot, id); this._renderBookTab();
-      } }, nameOf(id, CHARMS, 'CHARMS')));
-      csec.append(cgrid, fr);
-    } else csec.appendChild(cgrid);
+      } }, h('div.nm', {}, nameOf(id, CHARMS, 'CHARMS'), h('span.tw-chip.lt', {}, TIER[tierOf(id)])), h('div.tw-sub', {}, lineOf(id))));
+      csec.appendChild(fgrid);
+    }
     // 소지품
     const it = st.items || {};
     const isec = h('div.tw-sec', {}, h('h3', {}, '소지품'),
       h('div.tw-wallet', {},
         ...[['소금물 병', `${it.flask ?? 0} / ${it.flaskMax ?? 3}`], ['병 조각', it.flaskShards || 0], ['회복 앰플', it.ampoule || 0], ['등불 기름', Math.round(it.oil ?? 0)],
           ['소금 한 줌', it.saltPinch || 0], ['불씨 단지', it.emberPot || 0], ['진액', Math.round(st.essence || 0)], ['소금', Math.round(st.salt || 0)],
+          ['약초 달인 물', it.tonic || 0], ['재얼음 숫돌', it.whetstone || 0],
           ['고철', it.scrap || 0], ['재얼음', it.iceShard || 0], ['약초', it.herb || 0], ['과심석', it.coreStone || 0], ['진액 덩이', it.essenceLump || 0], ['잔향 조각', it.echoShard || 0]]
           .map(([k, v]) => h('div.tw-stat', {}, h('span', {}, k), h('b', {}, String(v))))));
+    // 퀵아이템 칸(V로 사용, 1~4로 선택): 눌러서 가진 것 중 다음 것으로 바꾼다
+    if (items?.cycleQuick && Array.isArray(gear.quick)) {
+      const qrow = h('div.tw-row', {}, h('span.lbl', {}, '퀵아이템'));
+      gear.quick.forEach((qid, i) => qrow.appendChild(h('button.btn.sm' + (i === gear.quickIdx ? '' : '.ghost'), { onclick: () => { items.cycleQuick(i); this._renderBookTab(); } },
+        `${i + 1} · ${ITEMDATA.CONSUMABLES?.[qid]?.name || qid} ${it[qid] || 0}`)));
+      isec.appendChild(qrow);
+      isec.appendChild(h('div.tw-sub', {}, '칸을 누르면 가진 것 중 다음 것으로 바뀐다. V로 쓰고 1~4로 고른다.'));
+    }
+    // 사냥 기록: 적마다 처치 수, 나오는 부적, 확정 보상까지 남은 처치 수
+    let hunt = null;
+    try { hunt = game.sys.loot?.bestiary?.() || null; } catch (_) { hunt = null; }
+    let hsec = null;
+    if (hunt && hunt.length) {
+      const seenN = hunt.filter((x) => x.seen).length;
+      hsec = h('div.tw-sec', {}, h('h3', {}, '사냥 기록', h('span.tw-count', {}, `${seenN} / ${hunt.length}`)),
+        h('div.tw-sub', {}, '희귀 이상은 강화 개체, 꺾기 처치, 연속 적중 5회 이상에서 더 잘 나온다. 오래 빈손이면 다음 희귀가 확정된다.'),
+        h('div.tw-grid2', {}, ...hunt.map((x) => {
+          const left = x.milestone > 0 ? Math.max(0, x.milestone - x.kills) : 0;
+          const pending = x.charms.some((c) => !c.owned && A5.CHARMS[c.id]?.origin === 'drop');
+          return h('div.tw-card.tw-hunt' + (x.seen ? '' : '.locked'), {},
+            h('div.nm', {}, x.name, x.seen ? h('span.tw-chip', {}, `처치 ${x.kills}`) : null),
+            ...x.charms.map((c) => h('div.tw-sub.lt-' + c.tier, {}, h('span.tw-chip.lt', {}, TIER[c.tier]), ` ${c.name}${c.owned ? ' — 획득' : ''}`)),
+            x.core ? h('div.tw-sub', {}, `과심석 ${x.core}`) : null,
+            x.seen && pending && x.milestone > 0 ? h('div.tw-sub', {}, left > 0 ? `${left}회 더 처치하면 부적 확정` : '다음 처치에 부적 확정') : null);
+        })));
+    }
     body.append(wsec, asec, csec, isec);
+    if (hsec) body.append(hsec);
   },
   _equipArmor(slot, id) {
     const game = this.game;

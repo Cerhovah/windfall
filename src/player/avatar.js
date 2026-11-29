@@ -472,7 +472,7 @@ export class Avatar {
     const st = p.state;
     if (p.lantern !== undefined && !!p.lantern !== this.lanternOn) this.setLantern(p.lantern);
     this.root.position.copy(p.pos);
-    this.root.rotation.set(0, p.yaw, 0);
+    this.root.rotation.set(0, p.yaw + this._spinYaw(p), 0);
     if ((this._mutT -= dt) <= 0) { this._mutT = 0.5; this._readMutations(p); }
 
     const T = this._tgt;
@@ -677,14 +677,29 @@ export class Avatar {
     if (p.exhaustT > 0) lerpPose(T, T, EXHAUST, 0.5);
   }
 
+  /** Whole-body turn for round sweeps (arc >= 300 deg: sickle whirl, axe finisher): one full turn over the active frames. */
+  _spinYaw(p) {
+    const a = p.state === 'attack' ? p.attack : null, m = a && a.move;
+    if (!m || !(m.arc >= 300) || m.shock || m.thrust || m.overhead) return 0;
+    const k = clamp((a.t - m.windup) / Math.max(0.01, m.active), 0, 1);
+    if (k <= 0 || k >= 1) return 0;
+    return (a.mirror ? -1 : 1) * Math.PI * 2 * k; // follows the weapon tip (linear, like the hit sweep)
+  }
+
   /** Attack key poses. Returns weapon aim weight (0..1). */
   _attackPose(T, p) {
     const a = p.attack;
     if (!a || !a.move) return 0;
     const m = a.move;
+    if (m.noHit) {
+      // movement-only skill stage (harpoon step back): hop backwards, weapon held out
+      const k = clamp(a.t / Math.max(0.01, m.windup + m.active + m.recovery), 0, 1);
+      lerpPose(T, STAND, BACKSTEP, Math.sin(Math.PI * clamp(k * 1.15, 0, 1)));
+      return 0;
+    }
     const arch = m.thrust ? 'thrust' : m.overhead ? 'overhead' : 'swing';
     const set = ATK[arch][TWO_HAND[a.weaponId] ? 1 : 0][a.mirror ? 1 : 0];
-    const heavy = a.kind === 'heavy';
+    const heavy = a.kind === 'heavy' || a.kind === 'skill' || !!m.finisher;
     const wind = heavy ? set.windH : set.wind;
     const wu = Math.max(0.01, m.windup), ac = Math.max(0.01, m.active), rc = Math.max(0.01, m.recovery);
     const t = a.t;

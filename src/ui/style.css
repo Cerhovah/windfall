@@ -285,3 +285,20 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .title-screen .foot { position: absolute; bottom: 20px; left: 9vw; font-size: 12px; color: var(--bone-faint); letter-spacing: 1px; }
 .title-window { position: absolute; right: 16vw; top: 14vh; width: 150px; height: 96px; border: 1px solid rgba(207, 227, 255, .75); background: rgba(207, 227, 255, .07); box-shadow: 0 0 40px rgba(207, 227, 255, .25), inset 0 0 18px rgba(207, 227, 255, .2); animation: titleWin 7s ease-in-out infinite; font-family: var(--mono); font-size: 10px; color: rgba(207, 227, 255, .8); padding: 8px 10px; line-height: 1.6; overflow: hidden; }
 @keyframes titleWin { 0%, 100% { opacity: .82; transform: translateY(0); } 50% { opacity: .6; transform: translateY(-4px); } 51% { opacity: .9; } 52% { opacity: .55; } }
+
+/* 전리품 알림 (hud.loot): 등급 색 — 일반 회백 / 희귀 청 / 영웅 보라 / 전설 금 */
+.hud-loot { position: absolute; right: 26px; top: 34%; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; pointer-events: none; max-width: 440px; }
+.hud-loot .ll { --tc: #b9b3a8; background: rgba(10, 10, 12, .74); border-right: 3px solid var(--tc); padding: 5px 12px 5px 10px; font-size: 14px; color: var(--bone); display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 2px 8px; animation: lootIn .28s ease-out; text-align: right; }
+.hud-loot .ll .tg { font-size: 11px; letter-spacing: 1px; color: var(--tc); border: 1px solid var(--tc); padding: 0 5px; line-height: 16px; }
+.hud-loot .ll .tx { color: var(--tc); font-weight: 600; }
+.hud-loot .ll .sb { flex-basis: 100%; font-size: 12px; color: var(--bone-soft); }
+.hud-loot .ll.t-common .tx { color: var(--bone); font-weight: 400; }
+.hud-loot .ll.t-rare { --tc: #5aa2d6; }
+.hud-loot .ll.t-epic { --tc: #a773e0; }
+.hud-loot .ll.t-legend { --tc: #f0a030; }
+.hud-loot .ll.big { font-size: 17px; padding: 8px 14px 8px 12px; box-shadow: 0 0 22px -6px var(--tc); }
+.hud-loot .ll.t-legend.big { font-size: 19px; background: rgba(22, 15, 6, .86); }
+.hud-loot .ll.quiet { font-size: 12px; padding: 3px 10px; opacity: .85; }
+.hud-loot .ll.quiet .sb { flex-basis: auto; }
+.hud-loot .ll.out { opacity: 0; transition: opacity .45s; }
+@keyframes lootIn { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }

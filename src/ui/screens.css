@@ -237,3 +237,15 @@
 /* 코드 */
 .wf-codes { width: min(600px, 94vw); }
 html.wf-streamer .tw-dlg-text { font-size: 1.15em; }
+
+/* 부적 등급 색·세트 효과·사냥 기록 (docs/FUN_REWARDS.md) */
+.tw .lt-common { --lt: #b9b3a8; } .tw .lt-rare { --lt: #5aa2d6; } .tw .lt-epic { --lt: #a773e0; } .tw .lt-legend { --lt: #f0a030; }
+.tw .tw-charm[class*="lt-"] { border-left: 3px solid var(--lt); }
+.tw .tw-charm[class*="lt-"] .nm { color: var(--lt); }
+.tw .tw-chip.lt { color: var(--lt); border-color: var(--lt); margin-left: 8px; font-size: 11px; }
+.tw .tw-charms.owned { margin-top: 6px; }
+.tw button.tw-charm.pick { font: inherit; text-align: left; cursor: pointer; background: rgba(16, 16, 18, .6); color: inherit; }
+.tw button.tw-charm.pick:hover { background: rgba(60, 58, 52, .5); }
+.tw .tw-set .val { color: #8f897e; } .tw .tw-set.on .val, .tw .tw-set.on .tw-sub { color: #c98a2e; }
+.tw .tw-hunt .tw-sub[class*="lt-"] { color: var(--lt); }
+.tw .tw-hunt.locked { opacity: .5; }

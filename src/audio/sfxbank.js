@@ -279,6 +279,46 @@ const SFX = {
     h._tone({ freq: 90 * p, slideTo: 48, type: 'sine', t, a: 0.004, d: 0.3, peak: 0.3 * v });
     h._noise({ t, a: 0.004, d: 0.25, peak: 0.12 * v, freq: 400, type: 'lowpass', q: 0.6, buf: 'brown', pan: o.pan });
   },
+  // ---- 타격감 (docs/FUN_ACTION.md)
+  justDodge: (h, t, v, p, o) => { // 완벽 회피: 공기가 빨려 들어갔다가 낮게 울린다
+    h._noise({ t, a: 0.06, d: 0.34, peak: 0.16 * v, freq: 2400 * p, slideTo: 420 * p, q: 1.4, buf: 'pink', pan: o.pan });
+    h._tone({ freq: 196 * p, slideTo: 98 * p, type: 'sine', t: t + 0.02, a: 0.02, d: 0.55, peak: 0.16 * v, wet: 0.4 });
+    h._tone({ freq: 1568 * p, type: 'sine', t: t + 0.03, a: 0.004, d: 0.3, peak: 0.03 * v, wet: 0.5 });
+    h.duck(-5, 0.45);
+    h.priority('impact', 0.3);
+  },
+  perfectParry: (h, t, v, p, o) => { // 완벽 방어: 튕겨내기보다 높고 길게, 아래에 묵직한 한 번
+    SFX.parry(h, t, v, p * 1.18, o);
+    h._fm({ f: 4200 * p, ratio: 1.5, index: 1.6, indexEnd: 0.1, t: t + 0.015, a: 0.001, d: 0.7, peak: 0.05 * v, wet: 0.5, pan: o.pan });
+    h._tone({ freq: 82 * p, slideTo: 44, type: 'sine', t, a: 0.002, d: 0.3, peak: 0.34 * v });
+    h.duck(-6, 0.35);
+  },
+  finisher: (h, t, v, p, o) => { // 무리의 마지막 적을 쓰러뜨림
+    h._tone({ freq: 74 * p, slideTo: 36, type: 'sine', t, a: 0.003, d: 0.7, peak: 0.42 * v });
+    h._noise({ t, a: 0.003, d: 0.4, peak: 0.2 * v, freq: 900, slideTo: 220, type: 'lowpass', q: 0.7, buf: 'brown', pan: o.pan });
+    h._tone({ freq: 49, type: 'sine', t: t + 0.1, a: 0.08, d: 1.3, peak: 0.12 * v, wet: 0.4 });
+    h.duck(-7, 0.7);
+    h.priority('impact');
+  },
+  chargeReady: (h, t, v, p) => { // 강공격 차지 끝
+    h._tone({ freq: 1320 * p, type: 'sine', t, a: 0.002, d: 0.16, peak: 0.035 * v, wet: 0.3 });
+    h._noise({ t, a: 0.002, d: 0.05, peak: 0.06 * v, freq: 3200, q: 2 });
+  },
+  skillStart: (h, t, v, p, o) => { // 무기 기술 시작: 옷자락과 숨
+    h._noise({ t, a: 0.03, d: 0.22, peak: 0.12 * v, freq: 420 * p, slideTo: 1500 * p, q: 0.9, buf: 'pink', pan: o.pan });
+    h._tone({ freq: 110 * p, slideTo: 150 * p, type: 'triangle', t, a: 0.02, d: 0.2, peak: 0.05 * v, filter: { freq: 600 } });
+  },
+  groundSlam: (h, t, v, p, o) => { // 땅 찍기
+    h._tone({ freq: 64 * p, slideTo: 30, type: 'sine', t, a: 0.002, d: 0.5, peak: 0.5 * v });
+    h._noise({ t, a: 0.002, d: 0.35, peak: 0.26 * v, freq: 500, slideTo: 140, type: 'lowpass', q: 0.6, buf: 'brown', pan: o.pan });
+    h._noise({ t: t + 0.05, a: 0.02, d: 0.5, peak: 0.07 * v, freq: 1800, slideTo: 700, q: 0.7, buf: 'pink' });
+    h.priority('impact');
+  },
+  staminaEmpty: (h, t, v) => { // 기력 부족: 마른 헛숨
+    h._noise({ t, a: 0.01, d: 0.12, peak: 0.07 * v, freq: 900, slideTo: 500, q: 1.2, buf: 'pink' });
+    h._tone({ freq: 150, slideTo: 110, type: 'triangle', t, a: 0.004, d: 0.1, peak: 0.04 * v, filter: { freq: 500 } });
+  },
+  comboTick: (h, t, v, p) => h._tone({ freq: 520 * p, type: 'sine', t, a: 0.002, d: 0.05, peak: 0.02 * v }),
   dodgeCloth: (h, t, v, p, o) => {
     h._noise({ t, a: 0.02, d: 0.2, peak: 0.13 * v, freq: 1300 * p, slideTo: 600 * p, q: 0.9, buf: 'pink', pan: o.pan });
     h._noise({ t: t + 0.12, a: 0.01, d: 0.1, peak: 0.06 * v, freq: 500, type: 'lowpass', q: 0.6, buf: 'brown' });

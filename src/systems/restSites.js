@@ -457,6 +457,17 @@ export const restSitesSystem = {
       if (shopVillage && SC?.openShop) items.push(this._btn('상점', '소금', () => this._handOff(() => SC.openShop('native', { village: shopVillage }))));
       items.push(this._btn('하솔과 대화', '', () => this._hasol()));
     }
+    // 채비: 약초·재얼음·고철로 소모품을 만든다(흰 등·화덕 공통). 재료가 쌓이기만 하지 않게 하는 소비처.
+    if (g.sys.items?.recipes) {
+      const rs = g.sys.items.recipes();
+      const ready = rs.filter((r) => r.can).length;
+      items.push(this._btn('채비', ready ? `${ready}가지 가능` : '재료 부족', () => this._renderCraft()));
+    }
+    // 다음 회차: 엔딩을 본 뒤에만. 부적·사냥 기록·특성은 남고, 적은 강해지고, 더 좋은 것이 나온다.
+    if (g.sys.loot?.canNextCycle?.()) items.push(this._btn(M.confirmCycle ? '확정: 다음 회차를 시작한다' : '다음 회차', '적 ×1.4', () => {
+      if (!M.confirmCycle) { M.confirmCycle = true; M.note.textContent = '이야기와 숙성은 처음으로 돌아간다. 부적, 사냥 기록, 특성은 남는다. 적의 체력과 공격이 1.4배가 되고 희귀 이상이 더 잘 나온다.'; this._renderMain(); return; }
+      this._handOff(() => g.sys.loot.startNextCycle());
+    }, fight));
     const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length;
     items.push(this._btn('빠른 이동', ftN ? `${ftN}곳` : '', () => this._renderTravel(), !ftN || !!g.sys.bosses?.active));
     items.push(this._btn('떠나기', '', () => M.close()));
@@ -515,6 +526,23 @@ export const restSitesSystem = {
     }
     items.push(this._btn('돌아가기', '', () => this._renderMain()));
     M.list.replaceChildren(...items);
+  },
+
+  /** 채비 목록: 약초 달이기 · 숫돌 깎기 · 불씨 단지 빚기 */
+  _renderCraft() {
+    const M = this.menu, g = this.game, I = g.sys.items;
+    if (!M || !I?.recipes) return;
+    const items = [];
+    for (const r of I.recipes()) {
+      items.push(this._btn(`${r.label} — ${r.name} (${r.have}/${r.max})`, r.needText, () => {
+        const res = I.craft(r.id);
+        M.note.textContent = res.ok ? `${r.name} 하나를 만들었다. 퀵아이템 칸에서 쓴다.` : res.reason === 'full' ? '더는 들 수 없다.' : '재료가 모자라다.';
+        this._renderCraft();
+      }, !r.can));
+    }
+    items.push(this._btn('돌아가기', '', () => this._renderMain()));
+    M.list.replaceChildren(...items);
+    if (!M.note.textContent) M.note.textContent = '약초는 달이고, 재얼음은 깎는다. 만든 것은 V로 쓴다.';
   },
 
   _handOff(fn) {

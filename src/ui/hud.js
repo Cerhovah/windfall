@@ -1,5 +1,6 @@
 // 전투 HUD (GDD §23, §5.1, §5.5). 이름은 'hud' 그대로이고 전작 호환 API를 유지한다:
 //   setQuest(title, text), setMarker(id, {x, z, icon, color, label}) / setMarker(id, null), markers(Map), bottomRight2(DOM)
+// 전리품 알림: loot({tier:'common'|'rare'|'epic'|'legend', tag, text, sub, big, quiet}) — 오른쪽 가운데에 등급 색으로 쌓인다.
 // 새 API: setBoss(name, hp, max, extra?) / setBoss(null), setCracked(bool), flash(kind)
 // 좌상단: 이름·체력(마름 표시값, 진짜 값 실선 옵션)·기력·당도(보라). 좌하단: 무기·계약 Q/R·마름 G·병·퀵아이템.
 // 우하단: 등불 기름. 하단 중앙: 보스. 상단: 나침반 띠. 비네트 0.35 상시, 실제 체력 30% 미만 붉은 결.
@@ -100,9 +101,11 @@ export const hudSystem = {
     this.strip = this.compass.querySelector('.strip');
     this.reticle = h('div.hud-lock', {}, h('i'), h('i'), h('i'), h('i'));
     this.dmgLayer = h('div.hud-dmg');
+    this.lootEl = h('div.hud-loot');
+    this._loot = [];
     for (let i = 0; i < 12; i++) { const el = h('div.dn'); this.dmgLayer.appendChild(el); this._dmg.push({ el, t: 99, pos: new THREE.Vector3(), v: 0 }); }
 
-    root.append(this.vignette, this.hurtEdge, this.flashEl, this.compass, h('div.hud-tr', {}, this.questEl, this.quotaEl), this.tl, this.bl, this.oilEl, this.bottomRight2, this.bossEl, this.reticle, this.dmgLayer);
+    root.append(this.vignette, this.hurtEdge, this.flashEl, this.compass, h('div.hud-tr', {}, this.questEl, this.quotaEl), this.tl, this.bl, this.oilEl, this.bottomRight2, this.bossEl, this.reticle, this.dmgLayer, this.lootEl);
     game.ui.hudLayer.appendChild(root);
 
     const dirs = [['북', 0], ['북동', 45], ['동', 90], ['남동', 135], ['남', 180], ['남서', 225], ['서', 270], ['북서', 315]];
@@ -115,8 +118,8 @@ export const hudSystem = {
     game.events.on('player:flaskEmpty', () => this.flash('empty'));
     game.events.on('boss:dead', () => setTimeout(() => this.setBoss(null), 2400));
   },
-  onNewGame() { this.setBoss(null); this.setCracked(false); },
-  onLoad() { this.setBoss(null); this.setCracked(false); },
+  onNewGame() { this.setBoss(null); this.setCracked(false); this._clearLoot(); },
+  onLoad() { this.setBoss(null); this.setCracked(false); this._clearLoot(); },
 
   // ------------------------------------------------------------------ compat API
   setQuest(title, text) {
@@ -191,6 +194,27 @@ export const hudSystem = {
   setCracked(on) { this._cracked = !!on; this.root.classList.toggle('cracked', this._cracked); },
   flash(kind = 'hit') { const el = this.flashEl; el.className = 'hud-flash ' + kind; void el.offsetWidth; el.classList.add('on'); },
 
+  // ------------------------------------------------------------------ 전리품 알림(등급 색 한 줄, 최대 6줄)
+  /** e: {tier, tag(등급 이름이나 '첫 처치 보상' 같은 꼬리표), text, sub, big(영웅 이상 강조), quiet(작게)} */
+  loot(e) {
+    if (!e || !this.lootEl) return;
+    const tier = ['common', 'rare', 'epic', 'legend'].includes(e.tier) ? e.tier : 'common';
+    const el = h('div.ll.t-' + tier + (e.big ? '.big' : '') + (e.quiet ? '.quiet' : ''), {},
+      h('span.tg', {}, e.tag || ''), h('span.tx', {}, e.text || ''), e.sub ? h('span.sb', {}, e.sub) : null);
+    this.lootEl.appendChild(el);
+    this._loot.push({ el, t: e.quiet ? 2.6 : tier === 'legend' ? 8 : tier === 'epic' ? 6.5 : e.sub ? 5 : 3.6 });
+    while (this._loot.length > 6) this._loot.shift().el.remove();
+  },
+  _clearLoot() { for (const l of this._loot || []) l.el.remove(); if (this._loot) this._loot.length = 0; },
+  _tickLoot(dt) {
+    const L = this._loot;
+    for (let i = L.length - 1; i >= 0; i--) {
+      const l = L[i];
+      l.t -= dt;
+      if (l.t <= 0) { l.el.remove(); L.splice(i, 1); } else if (l.t < 0.5 && !l.out) { l.out = true; l.el.classList.add('out'); }
+    }
+  },
+
   // ------------------------------------------------------------------ damage numbers (옵션, 기본 끔)
   _damageNumber(p) {
     if (!this.game.settings.damageNumbers || !p || !p.dmg) return;
@@ -212,6 +236,7 @@ export const hudSystem = {
     const hudOff = !!st.sys?.hudOff; // 쭉정이 '창 닫기': 몸의 신호만 남는다
     this.root.classList.toggle('hidden', !show);
     this.root.classList.toggle('closed', hudOff);
+    if (this._loot.length && show) this._tickLoot(dt);
     const p = game.player;
     // 몸의 신호(§5.5): 실제 체력 기준. 모드와 무관하게 플레이 중이면 갱신
     const realFrac = p.hpMax > 0 ? p.hp / p.hpMax : 1;

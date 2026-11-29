@@ -16,12 +16,12 @@ export function newState(name = '정다온') {
     stats: { str: 11, dex: 12, vit: 12, sen: 13, wil: 12, pts: 0 },
     ripen: 1, essence: 0, salt: 0,
     hp: { max: 100, maxPenalty: 0, cur: 100 }, sugar: 0,
-    memories: {}, memFav: null,
+    memories: {}, memFav: null, memStat: {},
     contracts: { slots: [null, null], broken: {}, curses: [], mastery: {} },
     skills: { maleum: [], native: [], mastery: {} },
     traits: { owned: [], equipped: [] },
     gear: { weapons: [{ id: 'pipe', lv: 0 }], main: 0, armor: { head: 'fall', body: 'fall', lamp: 'old' }, charms: [null, null], owned: { armor: ['fall'], charms: [] } },
-    items: { flask: 3, flaskMax: 3, flaskShards: 0, ampoule: 0, oil: 100, saltPinch: 0, emberPot: 0, scrap: 0, iceShard: 0, herb: 0, coreStone: 0, essenceLump: 0, echoShard: 0, keepsakes: [] },
+    items: { flask: 3, flaskMax: 3, flaskShards: 0, ampoule: 0, oil: 100, saltPinch: 0, emberPot: 0, scrap: 0, iceShard: 0, herb: 0, coreStone: 0, essenceLump: 0, echoShard: 0, tonic: 0, whetstone: 0, keepsakes: [] },
     rest: { last: 'first', visited: ['first'] },
     trust: { yeommak: 0, soeul: 0, iki: 0 },
     sys: { stage: 1, refusals: 0, achieve: {}, watch: 0, ripenRefusals: 0, achieveRefusals: 0 },
@@ -30,6 +30,8 @@ export function newState(name = '정다온') {
     rank: { score: 0, ghosts: [] },
     companions: [], active: 0,
     collect: { keepsakeIds: [], gatherDay: {}, dex: {}, stampIds: [] },
+    // 전리품(systems/loot.js): 빈손 보호 굴림 상태, 적별 처치 수·첫 처치, 보스 첫 처치, 주운 꾸러미, 바닥에 남은 것, 회차
+    loot: { roll: { dry: 0, charmDry: {} }, kills: {}, first: {}, bossFirst: {}, caches: [], ground: [], cycle: 0 },
     quota: { day: 0, task: null, done: false, missStreak: 0 },
     chapter: 1, ending: null, demo: false,
     inv: {},
@@ -48,7 +50,7 @@ export function migrate(s) {
   // fill missing fields from a fresh state (forward compatible)
   const fresh = newState(s.name);
   for (const k of Object.keys(fresh)) if (s[k] === undefined) s[k] = fresh[k];
-  for (const k of ['inv', 'gear', 'items', 'stats', 'sys', 'ledger', 'collect', 'trust', 'hp', 'contracts', 'skills', 'traits', 'rest', 'quota', 'origin']) if (s[k] && fresh[k]) for (const kk of Object.keys(fresh[k])) if (s[k][kk] === undefined) s[k][kk] = fresh[k][kk];
+  for (const k of ['inv', 'gear', 'items', 'stats', 'sys', 'ledger', 'collect', 'trust', 'hp', 'contracts', 'skills', 'traits', 'rest', 'quota', 'origin', 'loot']) if (s[k] && fresh[k]) for (const kk of Object.keys(fresh[k])) if (s[k][kk] === undefined) s[k][kk] = fresh[k][kk];
   return s;
 }
 

@@ -75,10 +75,19 @@ export class CameraRig {
     const lookAt = this._la || (this._la = new THREE.Vector3());
     if (t) lookAt.set((target.x * 2 + t.pos.x) / 3, (target.y * 2 + t.pos.y + (t.height || 1.6) * 0.6) / 3, (target.z * 2 + t.pos.z) / 3);
     else lookAt.set(target.x + rx * sh * 0.6, target.y, target.z + rz * sh * 0.6);
+    // directional kick (hit direction): a short push of the camera that springs back. Holds during hit-stop (dt = 0).
+    const kv = this._kick;
+    if (kv && (kv.x || kv.y || kv.z)) {
+      cam.position.add(kv);
+      kv.multiplyScalar(Math.exp(-13 * dt));
+      if (kv.lengthSq() < 1e-6) kv.set(0, 0, 0);
+    }
     if (this.shakeT > 0) {
       this.shakeT -= dt;
-      const a = this.shakeAmp;
-      cam.position.x += (Math.random() - 0.5) * a; cam.position.y += (Math.random() - 0.5) * a;
+      // fades out over its duration; sideways along the view's right axis so it reads at any yaw
+      const a = this.shakeAmp * Math.sqrt(clamp(this.shakeT / (this.shakeT0 || 0.2), 0, 1));
+      const sx = (Math.random() - 0.5) * a;
+      cam.position.x += rx * sx; cam.position.z += rz * sx; cam.position.y += (Math.random() - 0.5) * a;
     }
     cam.lookAt(lookAt);
     const tf = this.fovOverride ?? 58 + (this.punch || 0);
@@ -102,7 +111,22 @@ export class CameraRig {
     this.camera.fov = C.fovMin; this.camera.updateProjectionMatrix();
   }
 
-  shake(amp = 0.15, t = 0.4) { if (this.motionComfort) return; this.shakeAmp = amp; this.shakeT = t; }
+  shake(amp = 0.15, t = 0.4) {
+    if (this.motionComfort) return;
+    // a weaker shake never cuts a stronger one that is still playing
+    if (this.shakeT > 0 && amp < this.shakeAmp * Math.sqrt(clamp(this.shakeT / (this.shakeT0 || 0.2), 0, 1))) return;
+    this.shakeAmp = amp; this.shakeT = t; this.shakeT0 = t;
+  }
+
+  /** Directional camera kick: push the camera `amp` metres along world direction (dx, dz) (+ optional dy); it springs back. */
+  kick(dx = 0, dz = 0, amp = 0.1, dy = 0) {
+    if (this.motionComfort) return;
+    const l = Math.hypot(dx, dz) || 1;
+    const k = this._kick || (this._kick = new THREE.Vector3());
+    k.x += (dx / l) * amp; k.z += (dz / l) * amp; k.y += dy;
+    const len = k.length();
+    if (len > 0.45) k.multiplyScalar(0.45 / len);
+  }
 
   /** Cinematic shot: {from:Vector3, to:Vector3 (look), duration, onDone} or follow a function(t)->{pos,look} */
   playShot(shot) { this.cine = { ...shot, t: 0 }; this.mode = 'cinematic'; }

@@ -9,7 +9,10 @@ import {
   FIRST_SIGHT, ELITE_NIGHT_LINES, BLOOD_MOON_LINES, UI_TEXT,
   scaleStats, senseCheck, pickAttack, AttackTokens, decayPoise, isNightHour, nightIndex, isBloodMoonNight,
   pickKind, groupSize, buildSpawnSites, mulberry, hashStr, resolveKind,
+  AFFIXES, ELITE, TACTICS, rollAffixes, eliteChance, affixCount, eliteEssence, eliteName,
+  assignRoles, habitStyle, trickFamily, pickTrick, attackVariant, moraleRoll, staggerContact,
 } from '../data/enemies.js';
+import { difficultyOf } from './director.js';
 import * as ST from './steer.js';
 import { height as terrainHeight, normal as terrainNormal, regionAt } from '../world/heightfield.js';
 
@@ -37,6 +40,11 @@ const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 /** _schedule order: aggro first, then nearest (hoisted so the sort allocates no closure per frame). */
 const byWake = (a, b) => (a.aggro ? 0 : 1000) + a.dist - ((b.aggro ? 0 : 1000) + b.dist);
+const NO_AFFIX = Object.freeze([]);
+/** 접사 표식 색(가산 점 스프라이트용 RGB) */
+const AFFIX_RGB = {};
+for (const id in AFFIXES) { const c = new THREE.Color(AFFIXES[id].color); AFFIX_RGB[id] = [c.r, c.g, c.b]; }
+const _tcs = [0, 0, 0, 0];
 
 // ================================================================== geometry kit
 class Kit {
@@ -411,6 +419,13 @@ export const enemiesSystem = {
     this._awake = [];
     this._siteT = 0;
     this.frame = 0;
+    // 무리 전술 · 습관 대응(docs/FUN_AI.md)
+    this.rng = rnd; // 전술 판정용 난수(검사에서 바꿔 끼운다)
+    this.time = 0; this.aggroCount = 0; this.threat = 0; this._aggroN = 0;
+    this._aggr = 1; this._diff = 0; this._roleT = 0; this._fightT = 0; this._calmT = 99;
+    this.habit = { dodge: 0, parry: 0, block: 0, style: null };
+    this._punishCd = 0; this._trickCd = 0; this._whiff = null; this._parryFrame = -1; this._moraleAt = -99;
+    this._caller = null; this._called = false;
     this._pendingSave = null;
     this._nightAnnounced = -1;
     this._bloodAnnounced = -1;
@@ -435,6 +450,14 @@ export const enemiesSystem = {
     // 소리 단서: 큰 소음(연출 'player:noise' level 60+)은 잠든 적도 깨우고, 까마귀가 흩어지면 근처 적이 그쪽을 본다.
     ev.on('player:noise', (n) => this._onNoise(n?.pos || this.game.player?.pos, +n?.level || 0, false));
     ev.on('creature:scatter', (c) => this._onNoise(c?.pos, c?.loud ? 30 : 18, true));
+    ev.on('player:dodge', () => this._onHabit('dodge', 1));
+    ev.on('combat:justdodge', () => this._onHabit('dodge', 0.5));
+    const onParry = () => { if (this._parryFrame === this.frame) return; this._parryFrame = this.frame; this._onHabit('parry', 1); };
+    ev.on('player:parry', onParry);
+    ev.on('combat:parry', onParry);
+    ev.on('combat:perfectparry', () => this._onHabit('parry', 0.5));
+    ev.on('player:block', () => this._onHabit('block', 1));
+    ev.on('player:flask', () => this._punish('flask'));
     ev.on('game:ready', () => this._ensureSites());
     ev.on('game:play', () => this._ensureSites());
   },
@@ -511,6 +534,50 @@ export const enemiesSystem = {
     };
     this.glints = mkPoints(8, 0.85, false);
     this.glows = mkPoints(4, 1.6, true);
+    // 정예 접사 표식(머리 위 점, 드로콜 1)과 정예 이름표(인스턴스 6, 드로콜 1)
+    this.auras = mkPoints(16, 0.5, true);
+    this._buildEliteTags(game);
+  },
+
+  _buildEliteTags(game) {
+    this.eTag = null;
+    if (!HAS_DOM) return;
+    const cv = document.createElement('canvas');
+    cv.width = 256; cv.height = 256; // 8줄 × 32px
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const g = new THREE.PlaneGeometry(1.6, 0.2);
+    const attr = new THREE.InstancedBufferAttribute(new Float32Array(6), 1);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aTag', attr);
+    const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aTag;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_MAP\nvMapUv.y = (vMapUv.y + aTag) / 8.0;\n#endif');
+    };
+    m.customProgramCacheKey = () => 'enemyEliteTag1';
+    const mesh = new THREE.InstancedMesh(g, m, 6);
+    mesh.count = 0; mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 6;
+    mesh.name = 'enemy.eliteTag';
+    game.scene?.add(mesh);
+    this.eTag = { cv, ctx: cv.getContext('2d'), tex, mesh, attr, rows: new Map(), next: 0 };
+  },
+  /** 정예 이름표 줄(같은 글은 한 번만 그린다) */
+  _eliteRow(text, color) {
+    const T = this.eTag;
+    if (!T) return -1;
+    if (T.rows.has(text)) return T.rows.get(text);
+    const row = T.next++ % 8;
+    for (const [k, r] of T.rows) if (r === row) T.rows.delete(k);
+    T.rows.set(text, row);
+    const c = T.ctx, y = (7 - row) * 32;
+    c.clearRect(0, y, 256, 32);
+    c.fillStyle = 'rgba(16,14,12,0.72)'; c.fillRect(0, y + 3, 256, 26);
+    c.fillStyle = color; c.fillRect(0, y + 3, 6, 26); c.fillRect(250, y + 3, 6, 26);
+    c.fillStyle = '#e8e2d4'; c.font = 'bold 17px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(text, 128, y + 17, 232);
+    T.tex.needsUpdate = true;
+    return row;
   },
 
   _buildUI(game) {
@@ -618,11 +685,21 @@ export const enemiesSystem = {
     s.members.length = 0;
     const gy = terrainHeight(s.x, s.z);
     const region = regionAt(s.x, s.z);
+    // 정예: 무리의 첫째가 접사를 달고 나온다(지점·세대별로 한 번 굴려 고정)
+    if (!s.elite && s.eliteGen !== s.gen) {
+      s.eliteGen = s.gen; s.eliteAfx = null; s.eliteDead = false;
+      const er = mulberry(hashStr(s.id + ':elite:' + s.gen));
+      const chapter = g.state?.chapter || 1;
+      const pE = eliteChance({ chapter, region: s.region ?? region, clock: g.state?.ledger?.clock || 0, night, blood: this.bloodMoon(), bonus: g.sys?.director?.eliteBonus?.() ?? 1 });
+      if (s.kind !== 'seedbug' && er() < pE) s.eliteAfx = rollAffixes(def, affixCount({ chapter }, er), er);
+    }
+    const eliteAfx = !s.elite && !s.eliteDead && s.eliteAfx?.length ? s.eliteAfx : null;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU + rng() * 0.8, r = n > 1 ? 1.5 + rng() * (def.pack ? 2.5 : 3.5) : 0;
       const x = s.x + Math.cos(a) * r, z = s.z + Math.sin(a) * r;
       const e = this.spawn(s.kind, x, z, {
-        site: s, region: s.region ?? region, y: gy, yaw: rng() * TAU, leader: def.pack && i === 0,
+        site: s, region: s.region ?? region, y: gy, yaw: rng() * TAU, leader: (def.pack || n >= 3 || !!eliteAfx) && i === 0,
+        affixes: s.elite ? undefined : (i === 0 && eliteAfx ? eliteAfx : false),
         tagName: def.nameTag && s.kind === 'shell' ? TAG_NAMES[Math.floor(rng() * TAG_NAMES.length)] : undefined,
         silent: true,
       });
@@ -669,11 +746,18 @@ export const enemiesSystem = {
     const g = this.game;
     const clock = g.state?.ledger?.clock || 0;
     const region = opts.region ?? (g.physics?.interior ? 5 : regionAt(x, z));
-    const st = scaleStats(def, region, clock, (opts.levelMul || opts.hpMul || 1) * (opts.elite && !def.elite ? 1.3 : 1));
+    // 정예 접사: 지정(opts.affixes 배열) > 자동(밤 엘리트·opts.elite, 3화 이후). affixes:false 면 붙이지 않는다.
+    let afx = Array.isArray(opts.affixes) ? opts.affixes.filter((id) => AFFIXES[id]) : null;
+    if (!afx && opts.affixes !== false && !opts.boss && !opts.tutorial && !opts.split && (def.elite || opts.elite) && (g.state?.chapter || 1) >= ELITE.minChapter) {
+      const blood = this.bloodMoon();
+      afx = rollAffixes(def, affixCount({ chapter: g.state.chapter, blood, defElite: !!def.elite }, rnd), rnd);
+    }
+    if (afx && !afx.length) afx = null;
+    const st = scaleStats(def, region, clock, (opts.levelMul || opts.hpMul || 1) * ((opts.elite || afx) && !def.elite ? ELITE.hpMul : 1));
     e.id = 'e' + (NEXT_ID++); // 풀 재사용 시에도 새 id(전투 hitIds·기시감이 이전 개체와 섞이지 않게)
     e.inUse = true; e.def = def; e.kind = kind; e.rig = rig; e.M = rig.M;
     e.name = def.name; e.displayName = def.name;
-    e.isElite = !!(def.elite || opts.elite); e.isBoss = false; e.alive = true;
+    e.isElite = !!(def.elite || opts.elite || afx); e.isBoss = false; e.alive = true;
     // 전투(A2)가 읽는 표식: 종이 계열(마름) 파편, 금속 타격음, 세력
     e.maleum = !!def.maleum;
     e.faction = opts.faction ?? (def.maleum ? 'maleum' : null);
@@ -686,6 +770,8 @@ export const enemiesSystem = {
     e.dmgMul = st.dmgMul * (opts.tutorial ? 0.8 : 1); e.essence = opts.essence ?? st.essence; e.region = region;
     e.radius = def.radius; e.height = def.height;
     e.scale = opts.scale ?? (opts.leader ? 1.18 : 0.94 + rnd() * 0.12);
+    if (afx && opts.scale === undefined) e.scale = Math.max(1, e.scale) * ELITE.scale;
+    e.scale0 = e.scale;
     e.radius *= e.scale; e.height *= e.scale;
     let y = opts.y;
     if (y === undefined) y = terrainHeight(x, z);
@@ -703,7 +789,11 @@ export const enemiesSystem = {
     e.yaw = opts.yaw ?? rnd() * TAU;
     e.leash = opts.leash ?? def.leash;
     e.site = opts.site || null; e.packId = opts.packId ?? (opts.site ? opts.site.id : null);
-    e.leader = !!opts.leader; e.role = null; e.roleT = 0;
+    e.leader = !!opts.leader; e.role = null; e.roleT = 0; e.flankSide = 1;
+    e.caller = false; e.callT = 0; e.wantIn = false; e.skirmish = false; e.fled = false; e.split = !!opts.split;
+    e.trick = null; e.trickCd = 0; e.again = 0; e.feintWait = 0; e.feinted = false; e.rushT = 0; e.contactAt = 0;
+    e.affixes = NO_AFFIX; e.moveMul = 1; e.cdMul = 1; e.noLightStagger = false; e.leech = 0; e.volatile = false; e.splits = false;
+    e.shieldUp = false; e.command = false; e.cmdT = 0; e.eTagRow = -1;
     e.passive = !!opts.passive; e.onTouch = opts.onTouch || null; e.touchT = 0;
     e.noCorpse = !!(opts.noCorpse || def.noCorpse);
     e.persistent = !!opts.persistent;
@@ -727,6 +817,7 @@ export const enemiesSystem = {
       else { e.tagName = tagOpt || TAG_NAMES[(e.uid * 7) % TAG_NAMES.length]; e.tagRow = this.atlas.row(e.tagName, 'name'); }
       e.displayName = kind === 'shell' ? `${def.name} · ${e.tagName}` : def.name;
     } else if (def.nameTag) { e.tagName = kind === 'hunter' ? HUNTER_TAG : (tagOpt || TAG_NAMES[(e.uid * 7) % TAG_NAMES.length]); }
+    if (afx) this._applyAffixes(e, afx);
     // 파츠 관절
     const np = rig.M.parts.length;
     while (e.J.length < np) e.J.push({ rx: 0, ry: 0, rz: 0, ox: 0, oy: 0, oz: 0 });
@@ -742,10 +833,42 @@ export const enemiesSystem = {
     return e;
   },
 
+  /** 정예 접사를 붙인다. 체력·피해 배율은 스폰 때 한 번 정해지고 싸우는 동안 바뀌지 않는다. */
+  _applyAffixes(e, ids) {
+    e.affixes = ids.slice(0, 2);
+    e.isElite = true;
+    for (const id of e.affixes) {
+      const A = AFFIXES[id];
+      if (id === 'swift') { e.moveMul *= A.moveMul; e.cdMul *= A.cdMul; }
+      else if (id === 'sturdy') { e.poiseMax = Math.round(e.poiseMax * A.poiseMul); e.noLightStagger = true; }
+      else if (id === 'leech') e.leech = A.healFrac;
+      else if (id === 'volatile') e.volatile = true;
+      else if (id === 'split') e.splits = true;
+      else if (id === 'shield') e.shieldUp = true;
+      else if (id === 'command') e.command = true;
+    }
+    e.essence = eliteEssence(e.essence, e.affixes.length);
+    e.displayName = eliteName(e.def, e.affixes);
+    e.affixNames = e.displayName;
+    e.eTagRow = this._eliteRow(e.displayName, AFFIXES[e.affixes[0]].color);
+  },
+  /** 접사 목록(이름·설명). 다른 시스템·화면용. */
+  affixInfo(e) { return (e?.affixes || NO_AFFIX).map((id) => AFFIXES[id]); },
+
+  _breakShield(e) {
+    if (!e.shieldUp) return;
+    e.shieldUp = false;
+    const g = this.game;
+    g.events?.emit('enemy:shieldbreak', { enemy: e });
+    this._snd('glassCrack', e);
+    g.fx?.emit?.(_v.set(e.pos.x, e.pos.y + e.height * 0.6, e.pos.z), 16, AFFIXES.shield.color, 3, 2.4, 0.5);
+  },
+
   _free(e) {
     if (!e.inUse) return;
     if (this.grabber === e) this._releaseGrab(false);
     this.tokens.release(e); e.token = false;
+    if (this._caller === e) this._caller = null;
     e.inUse = false; e.alive = false; e.attack = null;
     if (this.game.player?.lockTarget === e) this.game.player.lockTarget = null;
     const i = this.ents.indexOf(e);
@@ -784,6 +907,7 @@ export const enemiesSystem = {
       if (s.elite) { if (s.killNight >= nIdx) continue; }
       s.dead = false; s.alive = null; s.kind = null; s.gen++;
     }
+    this._endFight();
     this._siteT = 0;
     this.game.events?.emit('enemy:respawn', {});
   },
@@ -908,6 +1032,11 @@ export const enemiesSystem = {
     const dot = !!hit.dot;
     const melee = !dot && (hit.source === undefined || hit.source === 'player') && (hit.kind === undefined || MELEE_KINDS.has(hit.kind));
     if (hit.kind === 'salt' && e.kind === 'seedbug') e.noCorpse = true;
+    // 보호막(정예 접사): 강공격·낙하·반격으로 깨기 전에는 피해가 거의 들어가지 않는다
+    if (e.shieldUp && !dot && !isExec) {
+      if (hit.kind === 'heavy' || hit.kind === 'plunge' || hit.kind === 'counter' || hit.kind === 'charge' || hit.kind === 'explosion') this._breakShield(e);
+      else { dmg *= 1 - AFFIXES.shield.absorb; pd = 0; res.blocked = true; res.shielded = true; this._snd('shieldHit', e); g.fx?.emit?.(_v.set(e.pos.x, e.pos.y + e.height * 0.6, e.pos.z), 5, AFFIXES.shield.color, 2, 1.4, 0.3); }
+    }
     // 작황표 사냥꾼: 튕겨내기(25%) — 낙과 본인의 근접 공격만
     if (melee && def.parry && !isExec && !e.broken && front > 0.3 && !e.attack && (e.state === 'strafe' || e.state === 'engage' || e.state === 'reposition' || e.state === 'chase') && rnd() < def.parry && e.stunT <= 0) {
       this._enemyParry(e);
@@ -953,7 +1082,7 @@ export const enemiesSystem = {
       const attacking = e.attack && (e.atkPhase === 'windup' || e.atkPhase === 'active');
       const armor = attacking ? Math.max(def.armor, e.attack.armor || 0) : def.armor * 0.5;
       if (e.state === 'grab' && pd < armor * 2) return res;
-      if (pd >= Math.max(AI.minStaggerPoise, armor)) {
+      if (pd >= Math.max(AI.minStaggerPoise, armor) && !(e.noLightStagger && hit.kind === 'light')) {
         this._interrupt(e);
         e.stunT = AI.staggerTime + (pd > armor * 2.5 ? 0.25 : 0);
         if (hit.dir) { e.vel.x += hit.dir.x * 1.6; e.vel.z += hit.dir.z * 1.6; }
@@ -969,6 +1098,7 @@ export const enemiesSystem = {
     if (e.isBoss || this.bosses.includes(e)) { e.onParried?.(); return; }
     if (!e.alive || !e.inUse) return;
     this._interrupt(e);
+    if (e.shieldUp) this._breakShield(e);
     if (e.def.flips) { this._break(e, true); return; }
     e.poise += AI.parryPoise;
     e.lastHitT = 0;
@@ -991,7 +1121,7 @@ export const enemiesSystem = {
     if (e.attack) { e.attack = null; e.atkPhase = null; }
     e.fx.red = 0;
     this.tokens.release(e); e.token = false;
-    e.shieldT = 0;
+    e.shieldT = 0; e.again = 0; e.feintWait = 0; e.feinted = false; e.rushT = 0;
   },
 
   _kill(e, hit) {
@@ -1009,7 +1139,8 @@ export const enemiesSystem = {
     ess = Math.round(ess);
     const S = g.sys?.stats;
     let granted = ess;
-    if (S?.addEssence) {
+    if (ess <= 0) granted = 0;
+    else if (S?.addEssence) {
       const r = S.addEssence(ess, exec ? 'execute' : e.isElite ? 'elite' : 'kill');
       if (Number.isFinite(r)) granted = r;
     } else if (g.state) {
@@ -1024,11 +1155,21 @@ export const enemiesSystem = {
     }
     // 상태를 먼저 'dying'으로: enemy:dead 구독자(계약 불길 등)가 곧바로 burnCorpse(e)를 부를 수 있게.
     this._go(e, 'dying');
-    g.events?.emit('enemy:dead', { enemy: e, kind: e.kind, essence: granted, granted: true, execute: exec, executed: exec, elite: e.isElite, pos: e.pos, source: hit?.source, by: hit?.kind });
+    if (e.site && e.affixes.length && !e.def.elite) e.site.eliteDead = true;
+    if (this._caller === e) this._caller = null;
+    g.events?.emit('enemy:dead', { enemy: e, kind: e.kind, essence: granted, granted: true, execute: exec, executed: exec, elite: e.isElite, affixes: e.affixes, pos: e.pos, source: hit?.source, by: hit?.kind });
+    // 정예 접사: 분열(작은 둘), 폭발(붉은 결 예고 뒤 터진다)
+    // 사기: 우두머리·정예가 쓰러지거나 꺾기를 보면 약한 적이 주춤하거나 달아난다
+    if (!e.def.pack && (e.leader || e.isElite)) this._morale(e, e.isElite ? 'elite' : 'leader');
+    else if (exec) this._morale(e, 'execute');
+    if (e.splits) this._split(e);
+    if (e.volatile && hit?.kind !== 'fall') { e.noCorpse = true; this._go(e, 'volatile'); this._snd('tellDrum', e, 1); }
     if (g.player?.lockTarget === e) { /* walker drops dead targets on its own */ }
     // 무리 우두머리
     if (e.def.pack && e.leader) {
-      for (const o of this.ents) if (o.alive && o.packId === e.packId && o !== e) { o.aggro = false; o.fleeT = 8; this._go(o, 'flee'); }
+      let n = 0;
+      for (const o of this.ents) if (o.alive && o.packId === e.packId && o !== e && !o.isElite) { this._interrupt(o); o.aggro = false; o.fleeT = 8; this._go(o, 'flee'); n++; }
+      if (n) g.events?.emit('enemy:morale', { cause: 'leader', n, fled: n, pos: e.pos });
     }
     const ash = e.def.maleum ? '#e9e4d8' : '#6b625a';
     g.fx?.emit?.(_v.set(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z), 14, ash, 2.2, 1.6, 0.9);
@@ -1285,11 +1426,20 @@ export const enemiesSystem = {
     // 섬광 예고(§3.1)는 '예상 접촉' FLASH_LEAD초 전에 켠다. 돌진형은 이동 거리만큼 접촉이 늦어진다.
     const contactDelay = this._contactDelay(e, a);
     e.contactDelay = contactDelay;
+    // 공격권 넘기기: 다른 적의 공격과 접촉 시각이 겹치면 이쪽 예비동작을 늘려 차례로 닿게 한다(섬광 간격은 그대로)
+    let tc = this.time + e.windup + contactDelay;
+    if (!a.feint) {
+      let n = 0;
+      const aw = this._awake;
+      for (let i = 0; i < aw.length && n < 4; i++) { const o = aw[i]; if (o !== e && o.attack && !o.attack.feint && (o.atkPhase === 'windup' || o.atkPhase === 'active') && o.contactAt > this.time - 0.1) _tcs[n++] = o.contactAt; }
+      if (n) { const t2 = staggerContact(tc, _tcs, n); if (t2 > tc) { e.windup += t2 - tc; tc = t2; } }
+    }
+    e.contactAt = tc;
     e.flashAt = Math.max(0, e.windup + contactDelay - FLASH_LEAD);
     if (a.tags.includes('aoe') && this.game.player) e.atkOrigin.copy(this.game.player.pos);
     else e.atkOrigin.copy(e.pos);
     this._go(e, 'attack');
-    this.game.events?.emit('enemy:windup', { enemy: e, attackId: a.id, duration: e.windup, attack: a, contactDelay, flashAt: e.flashAt });
+    this.game.events?.emit('enemy:windup', { enemy: e, attackId: a.id, duration: e.windup, attack: a, contactDelay, flashAt: e.flashAt, variant: a.variant || null, feint: !!a.feint, unparryable: !!a.unparryable });
     if (a.tells.redGrain) this._snd('tellDrum', e, 1);
   },
 
@@ -1307,7 +1457,7 @@ export const enemiesSystem = {
   _endAttack(e) {
     const a = e.attack;
     e.cooldowns[a.id] = a.cooldown || 0;
-    e.attack = null; e.atkPhase = null; e.fx.red = 0;
+    e.attack = null; e.atkPhase = null; e.fx.red = 0; e.again = 0; e.wantIn = false;
     this.tokens.release(e); e.token = false;
     e.atkCd = 0.7 + rnd() * 1.1;
     if (e.def.burrows && e.state === 'attack') { this._go(e, 'surface'); e.surfaceT = a.id === 'erupt' ? e.def.surfaceTime : Math.max(e.surfaceT, 0.9); return; }
@@ -1352,6 +1502,7 @@ export const enemiesSystem = {
     this._siteT -= dt;
     if (this._siteT <= 0) { this._siteT = 0.5; this._manageSites(); }
     this._schedule(p, dt);
+    if (!frozen) this._tactics(dt, p, playing, game);
     // 엔티티
     for (let i = frozen ? -1 : this.ents.length - 1; i >= 0; i--) {
       const e = this.ents[i];
@@ -1376,6 +1527,8 @@ export const enemiesSystem = {
     if (this.tagMesh) this.tagMesh.visible = false;
     this.crackMesh.visible = false; this.moundMesh.visible = false;
     this.glints.pts.visible = false; this.glows.pts.visible = false;
+    this.auras.pts.visible = false;
+    if (this.eTag) this.eTag.mesh.visible = false;
   },
 
   _schedule(p, dt) {
@@ -1455,7 +1608,10 @@ export const enemiesSystem = {
   _think(e, dt, p, playing) {
     e.stateT += dt;
     for (const k in e.cooldowns) if (e.cooldowns[k] > 0) e.cooldowns[k] -= dt;
-    if (e.atkCd > 0) e.atkCd -= dt;
+    // 공격 간격: 연출가 배율(압박) × 지휘 받는 중 × 신속. 피해·체력은 건드리지 않는다.
+    if (e.atkCd > 0) e.atkCd -= dt * this._aggr * (e.cmdT > 0 ? 1.43 : 1) / e.cdMul;
+    if (e.cmdT > 0) e.cmdT -= dt;
+    if (e.trickCd > 0) e.trickCd -= dt;
     if (e.iframe > 0) e.iframe -= dt;
     if (e.dodgeCd > 0) e.dodgeCd -= dt;
     if (e.executing > 0) e.executing -= dt;
@@ -1547,21 +1703,34 @@ export const enemiesSystem = {
         if (pd > e.strafeR + 3.5) { this._go(e, 'chase'); break; }
         if (e.pos.distanceTo(e.home) > e.leash + 8) { this._toReturn(e); break; }
         if (def.blind && e.awareT > 2.5) { this._go(e, 'search'); break; }
+        // 겁 많은 종류: 체력이 바닥나면 한 번 물러났다가 거리를 두고 돌아온다
+        if (def.coward > 0 && !e.fled && !e.isElite && e.hp < e.hpMax * def.coward && this._aggroN > 1) {
+          e.fled = true; this.tokens.release(e); e.token = false; e.fleeT = 2.4 + rnd() * 0.8;
+          this._go(e, 'regroup');
+          break;
+        }
+        if (e.caller && this._callStep(e, dt, pd)) break;
         e.strafeT -= dt;
         if (e.strafeT <= 0) { e.strafeT = 2 + rnd() * 2.5; if (rnd() < 0.55) e.strafeSign *= -1; }
         speed = def.walk * 1.15;
+        // 공격할 차례에 파고들 때는 걸음을 재촉한다(연출가 압박 배율 반영)
+        if (e.wantIn && e.atkCd <= 0.4 && pd > def.pressR + 0.3) speed = Math.min(def.speed, speed + (def.speed - def.walk) * 0.5) * clamp(this._aggr, 0.8, 1.25);
         if (def.pack) this._packMove(e, p, pd, dt);
         else if (def.sidestep) {
           // 게: 몸은 대상을 향한 채 옆으로
           const rx = -Math.cos(toP), rz = Math.sin(toP);
-          const radial = clamp((pd - e.strafeR) * 0.8, -1, 1);
+          const radial = clamp((pd - this._pressOr(e, e.strafeR)) * 0.8, -1, 1);
           _des.set(rx * e.strafeSign * speed + Math.sin(toP) * radial * speed, 0, rz * e.strafeSign * speed + Math.cos(toP) * radial * speed);
-        } else ST.circle(e, p.pos.x, p.pos.z, e.strafeR, e.strafeSign, speed, _des);
+        } else this._roleMove(e, p, speed);
         face = def.backward ? toP + Math.PI : toP;
         this._special(e, p, pd, dt);
         if (e.state !== 'strafe') break;
         e.decideT -= dt;
-        if (e.decideT <= 0) { e.decideT = 0.25; this._tryAttack(e, p, pd, toP); }
+        if (e.decideT <= 0) {
+          e.decideT = 0.25;
+          e.wantIn = !def.pack && this._roleReady(e, p, pd);
+          if (def.pack || e.wantIn) this._tryAttack(e, p, pd, toP);
+        }
         break;
       }
       case 'engage': {
@@ -1569,15 +1738,17 @@ export const enemiesSystem = {
         if (!a || e.stateT > 2.6 || pd > a.reach + 6) { this.tokens.release(e); e.token = false; e.pending = null; this._go(e, 'strafe'); break; }
         const startD = a.move.dist > 1.2 ? a.reach * 0.85 : a.range * 0.85 + PLAYER_R + e.radius * 0.3;
         face = toP;
-        if (pd <= startD && Math.abs(ST.angDiff(e.yaw, toP)) < 0.6) { e.pending = null; this._startAttack(e, a); break; }
-        if (pd > startD) { ST.seek(e, p.pos.x, p.pos.z, def.speed, _des); speed = def.speed; }
+        if (e.feintWait > 0) { e.feintWait -= dt; break; } // 속임 동작을 푼 직후의 짧은 틈
+        if (pd <= startD && Math.abs(ST.angDiff(e.yaw, toP)) < 0.6) { e.pending = null; this._beginAttack(e, a); break; }
+        if (e.rushT > 0) e.rushT -= dt;
+        if (pd > startD) { const sp = def.speed * (e.rushT > 0 ? 1.3 : 1); ST.seek(e, p.pos.x, p.pos.z, sp, _des); speed = sp; }
         turn = def.turn * 1.4;
         this._special(e, p, pd, dt);
         break;
       }
       case 'attack': { const r = this._attackStep(e, p, dt, pd, toP); face = r.face; turn = r.turn; speed = r.speed; opts = r.opts; break; }
       case 'reposition': {
-        e.repT -= dt;
+        e.repT -= dt * this._aggr;
         face = toP;
         const bx = -Math.sin(toP), bz = -Math.cos(toP), sx = -Math.cos(toP) * e.repSide, sz = Math.sin(toP) * e.repSide;
         const back = pd < e.strafeR ? 1 : 0.2;
@@ -1618,6 +1789,32 @@ export const enemiesSystem = {
         face = toP;
         ST.flee(e, p.pos.x, p.pos.z, def.walk * 0.6, _des);
         if (e.stateT >= 1.2) { e.hp = Math.min(e.hpMax, e.hp + e.hpMax * 0.4); e.flasks--; this.game.fx?.emit?.(_v.set(e.pos.x, e.pos.y + 1.2, e.pos.z), 8, '#c9c6bb', 0.8, 1.2, 0.6); this._go(e, 'strafe'); }
+        break;
+      }
+      case 'call': {
+        // 증원 호출: 서서 운다. 그 전에 쓰러뜨리거나 경직시키면 아무도 오지 않는다.
+        face = toP;
+        if (e.stateT >= TACTICS.callTime) {
+          this._called = true; e.caller = false; this._caller = null;
+          this.game.events?.emit('enemy:called', { enemy: e, pos: e.pos });
+          this._go(e, 'strafe');
+        }
+        break;
+      }
+      case 'waver': {
+        // 사기가 꺾여 주춤한다: 뒷걸음질만 하고 공격하지 않는다
+        e.fleeT -= dt;
+        face = toP;
+        _des.set(-Math.sin(toP) * def.walk * 0.8, 0, -Math.cos(toP) * def.walk * 0.8);
+        speed = def.walk;
+        if (e.fleeT <= 0) this._go(e, 'strafe');
+        break;
+      }
+      case 'regroup': {
+        e.fleeT -= dt;
+        ST.flee(e, p.pos.x, p.pos.z, def.speed * 0.9, _des); speed = def.speed;
+        face = Math.atan2(_des.x, _des.z);
+        if (e.fleeT <= 0 || pd > 11) { e.skirmish = true; e.role = 'skirmish'; e.patience = 0; this._go(e, 'strafe'); }
         break;
       }
       case 'flee': {
@@ -1684,6 +1881,17 @@ export const enemiesSystem = {
         break;
       }
       // ------------------------------------------------ death
+      case 'volatile': {
+        // 폭발 접사: 쓰러진 몸이 붉은 결로 부풀다가 터진다(튕겨내기 불가 = 붉은 결, 범위는 바닥 균열로 보인다)
+        const A = AFFIXES.volatile;
+        const k = clamp(e.stateT / A.fuse, 0, 1);
+        this._deathPose(e, easeInOut(Math.min(1, k * 2)));
+        e.fx.red = Math.min(1, 0.3 + k);
+        e.scale = e.scale0 * (1 + 0.3 * k * k);
+        e.atkK = k;
+        if (k >= 1) { e.fx.red = 0; this._explode(e); this._go(e, 'ash'); }
+        return this._finishMotion(e, dt, 0, null, 0);
+      }
       case 'dying': {
         const k = clamp(e.stateT / 0.9, 0, 1);
         this._deathPose(e, easeInOut(k));
@@ -1706,6 +1914,229 @@ export const enemiesSystem = {
     if (!e.alive || !e.inUse) return;
     // 행동 전이 직후 상태가 바뀌었으면 이번 프레임 이동은 그대로 적용
     this._finishMotion(e, dt, speed, face, turn, opts, p, pd);
+  },
+
+  // ---------------------------------------------------------------- 무리 전술 · 습관 대응 (docs/FUN_AI.md)
+  /** 프레임마다: 연출가 값 반영, 교전 시간, 습관 기억 감쇠, 역할 배정, 호출 담당, 헛친 강공격 감지 */
+  _tactics(dt, p, playing, game) {
+    this.time += dt;
+    const D = game.sys?.director;
+    this.tokens.max = D?.tokens ? D.tokens() : AI.tokens;
+    this._aggr = D?.aggression ? D.aggression() : 1;
+    const aw = this._awake;
+    let n = 0, thr = 0;
+    for (let i = 0; i < aw.length; i++) { const e = aw[i]; if (e.aggro && !e.passive) { n++; thr += e.isElite ? 2 : e.def.hp >= 100 ? 1 : 0.6; } }
+    this.aggroCount = n; this._aggroN = n; this.threat = thr;
+    if (n > 0) { this._fightT += dt; this._calmT = 0; }
+    else { this._calmT += dt; if (this._fightT > 0 && this._calmT > TACTICS.fightReset) this._endFight(); }
+    const h = this.habit, k = 1 - dt * 0.6931 / TACTICS.habitHalfLife;
+    h.dodge *= k; h.parry *= k; h.block *= k;
+    if (this._punishCd > 0) this._punishCd -= dt;
+    if (this._trickCd > 0) this._trickCd -= dt;
+    // 헛친 강공격: 후딜에 들어갔는데 아무도 안 맞았다
+    const pa = p.attack;
+    if (pa && pa !== this._whiff && pa.kind === 'heavy' && pa.phase === 'recovery') { this._whiff = pa; if (!pa.hitIds || pa.hitIds.size === 0) this._punish('whiff'); }
+    this._roleT -= dt;
+    if (this._roleT > 0 || n === 0 || !playing) return;
+    this._roleT = TACTICS.roleEvery;
+    this._diff = D?.difficulty ?? difficultyOf(game.state?.chapter || 1, game.physics?.interior ? 5 : regionAt(p.pos.x, p.pos.z), game.state?.ledger?.clock || 0);
+    h.style = habitStyle(h);
+    assignRoles(aw, aw.length, p.lockTarget);
+    // 증원 호출 담당: 무리가 3체 이상이고 연출가가 허락할 때, 가장 뒤에 있는 하나
+    if (!this._caller && !this._called && n >= TACTICS.callGroup && this._fightT > 1.5 && D?.allowCall?.()) {
+      let best = null;
+      for (let i = 0; i < aw.length; i++) { const e = aw[i]; if (e.aggro && e.def.caller && !e.isElite && !e.leader && !e.tutorial && !e.split && e.role !== 'front' && (e.state === 'strafe' || e.state === 'chase') && (!best || e.dist > best.dist)) best = e; }
+      if (best) { this._caller = best; best.caller = true; best.role = 'caller'; best.callT = lerp(TACTICS.callDelayMax, TACTICS.callDelayMin, this._diff); }
+    }
+    // 지휘 접사: 주변 적을 재촉한다(지휘자가 쓰러지면 0.8초 안에 풀린다)
+    for (let i = 0; i < aw.length; i++) {
+      const c = aw[i];
+      if (!c.command || !c.alive) continue;
+      const r2 = AFFIXES.command.radius * AFFIXES.command.radius;
+      for (let j = 0; j < aw.length; j++) { const o = aw[j]; if (o !== c && o.alive && (o.pos.x - c.pos.x) ** 2 + (o.pos.z - c.pos.z) ** 2 < r2) o.cmdT = 0.8; }
+    }
+  },
+
+  _endFight() {
+    const h = this.habit;
+    h.dodge = 0; h.parry = 0; h.block = 0; h.style = null;
+    this._fightT = 0; this._called = false;
+    if (this._caller) { this._caller.caller = false; this._caller = null; }
+    if (this.ents) for (const e of this.ents) e.trick = null;
+  },
+
+  /** 방어 습관 기록(교전 중에만). kind: 'dodge'|'parry'|'block' */
+  _onHabit(kind, w) { if (this._aggroN > 0) this.habit[kind] += w; },
+  /** 현재 습관 요약(디버그·검사용) */
+  habitInfo() { const h = this.habit; return { dodge: +h.dodge.toFixed(2), parry: +h.parry.toFixed(2), block: +h.block.toFixed(2), style: h.style }; },
+
+  /** 병을 마시거나 강공격을 헛쳤다: 가까운 공격권 보유자(없으면 가장 가까운 적)가 달려든다. 공격 자체는 예고를 그대로 거친다. */
+  _punish(why) {
+    if (!this._playing || this._punishCd > 0 || this._aggroN <= 0) return null;
+    const D = this.game.sys?.director;
+    if (D && D.phase === 'relief') return null;
+    this._punishCd = 1.5;
+    if (this.rng() > 0.35 + 0.55 * this._diff) return null;
+    const aw = this._awake;
+    let best = null, bs = Infinity;
+    for (let i = 0; i < aw.length; i++) {
+      const e = aw[i];
+      if (!e.aggro || e.passive || e.attack || e.def.burrows || e.dist > TACTICS.punishRange) continue;
+      if (e.state !== 'strafe' && e.state !== 'reposition' && e.state !== 'engage') continue;
+      const sc = e.dist - (e.token ? 3 : 0);
+      if (sc < bs) { bs = sc; best = e; }
+    }
+    if (!best) return null;
+    if (!best.token) { if (!this.tokens.request(best)) return null; best.token = true; }
+    let a = best.pending || pickAttack(best.def, { dist: best.dist, behind: false, cooldowns: best.cooldowns });
+    if (!a) { for (const x of best.def.attacks) if (!x.followOnly && x.weight > 0 && !x.tags.includes('behind') && (!a || x.reach > a.reach)) a = x; }
+    if (!a) { this.tokens.release(best); best.token = false; return null; }
+    best.pending = a; best.atkCd = 0; best.rushT = 1.5;
+    this._go(best, 'engage');
+    this._punishCd = TACTICS.punishCd / this._aggr;
+    this.game.events?.emit('enemy:punish', { enemy: best, why });
+    this._snd('growl', best, 0.7);
+    return best;
+  },
+
+  /** 역할별 측면 이동. front·support: 원 궤도, flank: 플레이어 등 뒤 호로, skirmish·caller: 바깥 궤도 */
+  _roleMove(e, p, speed) {
+    const role = e.role;
+    if (role === 'flank') {
+      const back = p.yaw + Math.PI + e.flankSide * 0.7;
+      const cur = Math.atan2(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+      const diff = ST.angDiff(cur, back);
+      if (Math.abs(diff) > 0.3 && !e.wantIn) ST.circle(e, p.pos.x, p.pos.z, e.strafeR, diff > 0 ? -1 : 1, Math.min(e.def.speed * 0.85, e.def.walk * 2.2), _des);
+      else ST.circle(e, p.pos.x, p.pos.z, this._pressOr(e, e.strafeR - 0.4), e.strafeSign, e.wantIn ? speed : speed * 0.4, _des);
+    } else if (role === 'skirmish' || role === 'caller') ST.circle(e, p.pos.x, p.pos.z, this._pressOr(e, e.strafeR + (role === 'caller' ? 3 : 2.2)), e.strafeSign, speed, _des);
+    else ST.circle(e, p.pos.x, p.pos.z, this._pressOr(e, e.strafeR + (role === 'support' ? 0.8 : 0)), e.strafeSign, speed, _des);
+  },
+  /** 공격할 차례(역할이 허락하고, 간격이 찼고, 공격권이 남았으면)에는 파고드는 거리, 아니면 r */
+  _pressOr(e, r) {
+    return e.wantIn && e.atkCd <= 0.4 && (e.token || this.tokens.count < this.tokens.max) ? Math.min(r, e.def.pressR) : r;
+  },
+
+  /** 플레이어가 다른 데 묶여 있는가(다른 적을 치는 중, 병, 경직) */
+  _playerCommitted(p, e) {
+    const st = p.state;
+    if (st === 'flask' || st === 'hitstun' || st === 'knockdown') return true;
+    const a = p.attack;
+    if (!a) return false;
+    if (p.lockTarget) return p.lockTarget !== e;
+    return Math.abs(ST.angDiff(p.yaw, Math.atan2(e.pos.x - p.pos.x, e.pos.z - p.pos.z))) > 60 * D2R;
+  },
+
+  /** 역할이 지금 공격을 걸어도 되는가(0.25초마다). front·support는 늘 가능, flank·skirmish는 빈틈이나 인내심. */
+  _roleReady(e, p, pd) {
+    const role = e.role;
+    if (!role || role === 'front' || role === 'support') return true;
+    e.patience += 0.25;
+    if (role === 'caller') return pd < 2.6;
+    const committed = this._playerCommitted(p, e);
+    if (role === 'flank') {
+      if (committed) return true;
+      const off = Math.abs(ST.angDiff(p.yaw, Math.atan2(e.pos.x - p.pos.x, e.pos.z - p.pos.z)));
+      return (off > 115 * D2R && pd < e.strafeR + 1) || e.patience > TACTICS.flankPatience / this._aggr;
+    }
+    return committed || pd < 2 || e.patience > TACTICS.skirmishPatience / this._aggr;
+  },
+
+  /** 호출 담당: 때가 되면 멈춰 서서 운다(enemy:call). 끝까지 울면 enemy:called → 연출가가 증원을 판단한다. */
+  _callStep(e, dt, pd) {
+    if (this._called || this._caller !== e) { e.caller = false; return false; }
+    e.callT -= dt;
+    if (e.callT > 0 || pd < 2.4) return false;
+    e.callT = 4; // 끊기면 4초 뒤 다시 시도
+    this.tokens.release(e); e.token = false;
+    this._go(e, 'call');
+    this.game.events?.emit('enemy:call', { enemy: e, pos: e.pos, duration: TACTICS.callTime });
+    this._snd(e.kind === 'wolf' ? 'wolfHowl' : 'enemyScreech', e);
+    return true;
+  },
+
+  /** 접근이 끝나 공격을 시작한다. 플레이어의 방어 습관에 따라 변형을 고른다(예고 규칙은 변형마다 그대로). */
+  _beginAttack(e, a) {
+    if (e.feinted) { e.feinted = false; this._startAttack(e, a); return; }
+    const t = this._chooseTrick(e, a);
+    if (t === 'again') { this._startAttack(e, a); e.again = 1; return; }
+    this._startAttack(e, t ? attackVariant(a, t) : a);
+  },
+  _chooseTrick(e, a) {
+    if (e.tutorial || e.trickCd > 0 || this._trickCd > 0) return null;
+    const t = pickTrick(e.def.tricks, this.habit.style, this._diff, this.rng, a, e.trick);
+    if (!t) return null;
+    e.trick = trickFamily(t); e.trickCd = TACTICS.trickCd; this._trickCd = TACTICS.trickGlobalCd;
+    return t;
+  },
+  /** 속임 동작을 푼다: 섬광 없이 멈칫(몸이 허옇게 번쩍, 짧은 소리) → 잠깐 뒤 진짜 공격을 정식 예고와 함께 시작 */
+  _cancelFeint(e, a) {
+    e.attack = null; e.atkPhase = null; e.fx.red = 0;
+    e.fx.hit = Math.max(e.fx.hit, 0.9);
+    e.pending = a.base; e.feinted = true; e.feintWait = TACTICS.feintWait;
+    this._go(e, 'engage');
+    this.game.events?.emit('enemy:feint', { enemy: e, attackId: a.id });
+    this._snd('comboTick', e, 0.9);
+  },
+
+  /** 사기 붕괴: src가 쓰러진 자리 주변(같은 무리·14 m)의 약한 적이 주춤하거나 달아난다. 정예는 흔들리지 않는다. */
+  _morale(src, cause) {
+    if (cause === 'execute' && this.time - this._moraleAt < 6) return 0;
+    const r2 = TACTICS.moraleRange * TACTICS.moraleRange;
+    let remaining = 0;
+    for (const o of this.ents) if (o !== src && o.alive && o.aggro && !o.isElite && ((src.packId && o.packId === src.packId) || (o.pos.x - src.pos.x) ** 2 + (o.pos.z - src.pos.z) ** 2 < r2)) remaining++;
+    if (!remaining) return 0;
+    let n = 0, fled = 0;
+    for (const o of this.ents) {
+      if (o === src || !o.alive || !o.aggro || o.isElite || o.passive || o.state === 'grab' || o.broken) continue;
+      if (!((src.packId && o.packId === src.packId) || (o.pos.x - src.pos.x) ** 2 + (o.pos.z - src.pos.z) ** 2 < r2)) continue;
+      if (o.attack && o.atkPhase === 'active') continue;
+      const r = moraleRoll(o.def, cause, remaining, o.hp / o.hpMax, this.rng);
+      if (!r) continue;
+      this._interrupt(o);
+      if (r === 'flee') { o.aggro = false; o.fleeT = 5 + rnd() * 2; this._go(o, 'flee'); fled++; }
+      else { o.fleeT = 1.5 + rnd(); this._go(o, 'waver'); }
+      n++;
+    }
+    if (n) { this._moraleAt = this.time; this.game.events?.emit('enemy:morale', { cause, n, fled, pos: src.pos }); }
+    return n;
+  },
+
+  /** 분열 접사: 작은 둘(체력·피해 절반, 진액 없음, 접사 없음) */
+  _split(e) {
+    const A = AFFIXES.split;
+    for (let i = 0; i < A.n; i++) {
+      const a = e.yaw + (i ? 1 : -1) * 1.57;
+      this.spawn(e.kind, e.pos.x + Math.sin(a) * 0.8, e.pos.z + Math.cos(a) * 0.8, {
+        y: e.pos.y, region: e.region, aggro: true, silent: true, noBurrow: true, noCorpse: true, scale: e.scale0 / ELITE.scale * A.scale,
+        levelMul: A.levelMul, essence: 0, split: true, affixes: false, packId: e.packId, yaw: e.yaw, tagName: e.tagName || undefined,
+      });
+    }
+    this.game.fx?.emit?.(_v.set(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z), 12, A.color, 2.4, 2, 0.6);
+  },
+
+  /** 폭발 접사: 반경 안의 낙과(튕겨내기 불가, 구르기 무적으로 피할 수 있다)와 다른 적을 휩쓴다 */
+  _explode(e) {
+    const g = this.game, p = g.player, A = AFFIXES.volatile;
+    const dmg = e.def.atk * A.dmgMul * e.dmgMul;
+    g.fx?.emit?.(_v.set(e.pos.x, e.pos.y + 0.6, e.pos.z), 26, '#6b625a', 6, 4, 0.8);
+    g.fx?.emit?.(_v, 14, '#1a1410', 5, 3, 0.6);
+    g.rig?.shake?.(0.16, 0.3);
+    this._snd('groundSlam', e);
+    g.events?.emit('enemy:explode', { enemy: e, pos: e.pos, radius: A.radius });
+    if (p && this._playing && p.state !== 'dead') {
+      const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, r = A.radius + PLAYER_R;
+      if (dx * dx + dz * dz <= r * r && Math.abs(p.pos.y - e.pos.y) < 2.5) {
+        const atk = { id: 'volatile', attackId: 'volatile', dmg, poiseDmg: 30, unparryable: true, knockdown: false, heavy: true, kind: 'explosion', enemyKind: e.kind };
+        const C = g.sys?.combat;
+        if (C?.hitPlayer) C.hitPlayer(e, atk);
+        else { const l = hyp(dx, dz) || 1; p.receiveHit?.({ ...atk, attacker: e, dir: _w.set(dx / l, 0, dz / l) }); }
+      }
+    }
+    const r2 = A.radius * A.radius;
+    for (let i = this.ents.length - 1; i >= 0; i--) {
+      const o = this.ents[i];
+      if (o !== e && o.alive && (o.pos.x - e.pos.x) ** 2 + (o.pos.z - e.pos.z) ** 2 < r2) this._hit(o, { dmg: dmg * 0.8, poiseDmg: 30, kind: 'explosion', source: 'enemy' });
+    }
   },
 
   _cue(e, dt, p) {
@@ -1824,6 +2255,7 @@ export const enemiesSystem = {
         _des.set(e.atkOrigin.x - e.pos.x, 0, e.atkOrigin.z - e.pos.z).multiplyScalar(4);
         out.opts = MOVE_UNDER; out.speed = 1;
       } else _des.set(0, 0, 0);
+      if (a.feint && e.atkT >= wu * TACTICS.feintAt) { this._cancelFeint(e, a); return out; }
       if (a.tells.redGrain) e.fx.red = Math.min(1, e.atkK * 1.6);
       if (a.tells.flash && !e.flashDone && e.atkT >= (e.flashAt ?? wu - FLASH_LEAD)) { e.flashDone = true; e.fx.flash = 1; this._snd('tellFlash', e, 0.8); }
       if (e.atkT >= wu) {
@@ -1861,6 +2293,7 @@ export const enemiesSystem = {
     if (e.atkT >= a.recovery) {
       const next = a.next && def.attackById[a.next];
       if (next && !e.noChain && pd < next.reach + 1.2 && rnd() < (a.nextChance ?? 1) && this._playing) this._startAttack(e, next);
+      else if (e.again > 0 && !e.noChain && pd < a.reach + 1.5 && this._playing) { e.again = 0; this._startAttack(e, attackVariant(a.base || a, 'again')); } // 구르기 잡기: 한 번 더(예고 포함)
       else this._endAttack(e);
     }
     return out;
@@ -1925,6 +2358,11 @@ export const enemiesSystem = {
       else if (rr === 'block') g.rig?.shake?.(0.06, 0.1);
     }
     const r = typeof res === 'string' ? res : res?.result;
+    if (e.leech > 0 && e.alive && (r === 'hit' || r === 'knockdown')) {
+      e.hp = Math.min(e.hpMax, e.hp + e.hpMax * e.leech);
+      g.fx?.emit?.(_v.set(e.pos.x, e.pos.y + e.height * 0.7, e.pos.z), 8, AFFIXES.leech.color, 1.2, 1.6, 0.6);
+      g.events?.emit('enemy:leech', { enemy: e });
+    }
     if (a.grab && (r === 'hit' || r === 'knockdown') && p.state !== 'dead' && !this.grabber) this._startGrab(e, a, p);
   },
 
@@ -2029,8 +2467,13 @@ export const enemiesSystem = {
       _des.x += _sep.x; _des.z += _sep.z;
     }
     const st = e.state;
-    const pinned = st === 'broken' || st === 'stunned' || st === 'grab' || st === 'emerge' || st === 'dig' || st === 'dying' || st === 'surface';
+    const pinned = st === 'broken' || st === 'stunned' || st === 'grab' || st === 'emerge' || st === 'dig' || st === 'dying' || st === 'surface' || st === 'call' || st === 'volatile';
     if (pinned) _des.set(0, 0, 0);
+    else if (st !== 'attack' && st !== 'dodge') {
+      // 신속 · 지휘: 이동만 빨라진다(공격 동작의 이동 거리·예고 간격은 그대로)
+      const mm = e.moveMul * (e.cmdT > 0 ? AFFIXES.command.moveMul : 1);
+      if (mm !== 1) { _des.x *= mm; _des.z *= mm; }
+    }
     const mo = opts || MOVE_DEFAULT;
     if (mo.avoid !== false && (_des.x !== 0 || _des.z !== 0)) ST.avoid(e, this.game.physics, _des, mo);
     const res = ST.move(e, _des, dt, this.game.physics, mo);
@@ -2073,8 +2516,9 @@ export const enemiesSystem = {
   _render() {
     const rigs = this.rigs;
     for (const k in rigs) rigs[k].n = 0;
-    let tagN = 0, glintN = 0, glowN = 0, crackN = 0, moundN = 0;
-    const gl = this.glints, gw = this.glows;
+    let tagN = 0, glintN = 0, glowN = 0, crackN = 0, moundN = 0, auraN = 0, eTagN = 0;
+    const gl = this.glints, gw = this.glows, au = this.auras, eT = this.eTag;
+    const camQ = eT ? this.game.camera?.quaternion : null;
     for (const e of this.ents) {
       if (!e.active) continue;
       // 흙 무더기(땅속)
@@ -2094,6 +2538,14 @@ export const enemiesSystem = {
         this.crackFx.setXYZW(crackN, Math.min(1, e.atkK * 1.4), 0, 0, 0);
         crackN++;
       }
+      // 폭발 접사 범위 예고(바닥 균열, 반경만큼 벌어진다)
+      if (e.state === 'volatile' && crackN < 4) {
+        const s = AFFIXES.volatile.radius / 0.85 * (0.5 + 0.5 * e.atkK);
+        _m.compose(_p.set(e.pos.x, e.pos.y + 0.04, e.pos.z), _q.setFromEuler(_eu.set(0, e.uid, 0)), _s.set(s, 1, s));
+        this.crackMesh.setMatrixAt(crackN, _m);
+        this.crackFx.setXYZW(crackN, 1, 0, 0, 0);
+        crackN++;
+      }
       if (e.hidden) continue;
       const rig = e.rig, M = rig.M, i = rig.n;
       if (i >= rig.pool) continue;
@@ -2107,6 +2559,8 @@ export const enemiesSystem = {
       ROOT_M.compose(_p, _q, _s);
       const parts = M.parts;
       const dis = e.fx.dis > 0 ? (e.fx.burn ? 2 + e.fx.dis : e.fx.dis) : 0;
+      // 보호막이 살아 있는 동안 몸이 허옇게 맥동한다
+      const wash = e.shieldUp ? Math.max(e.fx.hit, 0.55 + Math.sin(U_TIME.value * 5 + e.uid) * 0.2) : e.fx.hit;
       for (let j = 0; j < parts.length; j++) {
         const pt = parts[j], J = e.J[j];
         _p.set(pt.pivot[0] + J.ox, pt.pivot[1] + J.oy, pt.pivot[2] + J.oz);
@@ -2114,7 +2568,7 @@ export const enemiesSystem = {
         _ml.compose(_p, _q, _s.set(1, 1, 1));
         W[j].multiplyMatrices(pt.parentIdx < 0 ? ROOT_M : W[pt.parentIdx], _ml);
         rig.meshes[j].setMatrixAt(i, W[j]);
-        rig.fxAttrs[j].setXYZW(i, e.fx.red, j === M.tip.part ? e.fx.flash : 0, dis, e.fx.hit);
+        rig.fxAttrs[j].setXYZW(i, e.fx.red, j === M.tip.part ? e.fx.flash : 0, dis, wash);
       }
       // 무기 끝
       const t = M.tip;
@@ -2130,6 +2584,32 @@ export const enemiesSystem = {
         const fl = 0.55 + Math.sin(U_TIME.value * 9 + e.uid) * 0.08 + (e.attack?.tags.includes('blind') && e.atkPhase !== 'recovery' ? e.atkK * 0.6 : 0);
         gw.col[glowN * 3] = 0.85 * fl; gw.col[glowN * 3 + 1] = 0.82 * fl; gw.col[glowN * 3 + 2] = 0.66 * fl;
         glowN++;
+      }
+      // 정예 접사 표식(머리 위 색 점) · 지휘 받는 적 · 증원 호출 중
+      if (e.alive && auraN < au.max) {
+        const hy = e.pos.y + e.yOff + e.height + 0.32;
+        if (e.affixes.length) {
+          for (let k = 0; k < e.affixes.length && auraN < au.max; k++) {
+            const id = e.affixes[k];
+            if (id === 'shield' && !e.shieldUp) continue;
+            const c = AFFIX_RGB[id], b = 0.8 + Math.sin(U_TIME.value * 4 + e.uid + k) * 0.2;
+            au.pos[auraN * 3] = e.pos.x; au.pos[auraN * 3 + 1] = hy + k * 0.3; au.pos[auraN * 3 + 2] = e.pos.z;
+            au.col[auraN * 3] = c[0] * b; au.col[auraN * 3 + 1] = c[1] * b; au.col[auraN * 3 + 2] = c[2] * b;
+            auraN++;
+          }
+        } else if (e.state === 'call' || e.cmdT > 0) {
+          const c = AFFIX_RGB.command, b = e.state === 'call' ? 0.7 + Math.sin(U_TIME.value * 18) * 0.3 : 0.3;
+          au.pos[auraN * 3] = e.pos.x; au.pos[auraN * 3 + 1] = hy; au.pos[auraN * 3 + 2] = e.pos.z;
+          au.col[auraN * 3] = c[0] * b; au.col[auraN * 3 + 1] = c[1] * b; au.col[auraN * 3 + 2] = c[2] * b;
+          auraN++;
+        }
+      }
+      // 정예 이름표(카메라를 향하는 판)
+      if (eT && camQ && e.alive && e.eTagRow >= 0 && eTagN < 6 && e.dist < 26) {
+        _m.compose(_p.set(e.pos.x, e.pos.y + e.yOff + e.height + 0.62 + (e.affixes.length > 1 ? 0.3 : 0), e.pos.z), camQ, _s.set(1, 1, 1));
+        eT.mesh.setMatrixAt(eTagN, _m);
+        eT.attr.setX(eTagN, e.eTagRow);
+        eTagN++;
       }
       // 이름표
       if (this.tagMesh && M.tag && e.tagRow >= 0 && tagN < 16 && e.dist < 30 && e.fx.dis < 0.5) {
@@ -2152,8 +2632,9 @@ export const enemiesSystem = {
     if (this.tagMesh) { this.tagMesh.count = tagN; this.tagMesh.visible = tagN > 0; if (tagN) { this.tagMesh.instanceMatrix.needsUpdate = true; this.tagAttr.needsUpdate = true; } }
     this.crackMesh.count = crackN; this.crackMesh.visible = crackN > 0; if (crackN) { this.crackMesh.instanceMatrix.needsUpdate = true; this.crackFx.needsUpdate = true; }
     this.moundMesh.count = moundN; this.moundMesh.visible = moundN > 0; if (moundN) { this.moundMesh.instanceMatrix.needsUpdate = true; this.moundFx.needsUpdate = true; }
-    for (let k = 0; k < 2; k++) {
-      const P2 = k ? gw : gl, n = k ? glowN : glintN;
+    if (eT) { eT.mesh.count = eTagN; eT.mesh.visible = eTagN > 0; if (eTagN) { eT.mesh.instanceMatrix.needsUpdate = true; eT.attr.needsUpdate = true; } }
+    for (let k = 0; k < 3; k++) {
+      const P2 = k === 2 ? au : k ? gw : gl, n = k === 2 ? auraN : k ? glowN : glintN;
       P2.g.setDrawRange(0, n); P2.pts.visible = n > 0;
       if (n) { P2.g.attributes.position.needsUpdate = true; P2.g.attributes.color.needsUpdate = true; }
     }
@@ -2191,8 +2672,9 @@ export const enemiesSystem = {
   // ---------------------------------------------------------------- save
   onNewGame(state) {
     this.despawnAll();
-    for (const s of this.sites) { s.dead = false; s.alive = null; s.kind = null; s.gen = 0; s.killNight = -99; }
+    for (const s of this.sites) { s.dead = false; s.alive = null; s.kind = null; s.gen = 0; s.killNight = -99; s.eliteGen = undefined; }
     this.seen = {};
+    this._endFight();
     state.enemies = { dead: [], partial: {}, elite: {}, seen: {}, gen: 0 };
   },
   onLoad(state) {
@@ -2273,6 +2755,8 @@ const ANIM = {
     if (M.cloak) { torso.rz = Math.sin(e.walkPh * 0.5) * 0.04; lL.rx *= 0.6; lR.rx *= 0.6; }
     if (e.kind === 'hunter' && e.state === 'drink') { aL.rx = -2.3; aL.rz = -0.4; head.rx = -0.4; }
     if (e.state === 'dodge') { hips.oy = -0.35; torso.rx = 0.9; lL.rx = -1.2; lR.rx = -0.6; }
+    if (e.state === 'call') { aL.rx = aR.rx = -2.7; aL.rz = 0.35; aR.rz = -0.35; torso.rx = -0.3; head.rx = -0.55; }
+    if (e.state === 'waver') { torso.rx = -0.18; aL.rx = aR.rx = -0.5; }
     const a = atkCurve(e), u = (a + 1) / 2, pose = e.attack?.pose;
     if (pose) {
       if (pose === 'sweep') {
@@ -2329,6 +2813,8 @@ const ANIM = {
     lL.rx = 0.35 * lean - s * 0.55 * mk; lR.rx = 0.35 * lean + s * 0.55 * mk;
     // 긁는 손짓(대기)
     if (!e.aggro && mk < 0.1) { aR.rx += Math.max(0, Math.sin(t * 3 + e.uid)) * 0.35; }
+    if (e.state === 'call') { torso.rx = 0.1; head.rx = -0.9; aL.rx = aR.rx = -2.9 + Math.sin(t * 16) * 0.12; }
+    if (e.state === 'waver') { torso.rx = lean * 0.5; head.rx = -0.2; }
     if (e.state === 'emerge') {
       const k = clamp(e.stateT / 1.2, 0, 1);
       torso.rx = lerp(1.4, lean, k); aL.rx = -2.6 + k * 1.2 + Math.sin(t * 9) * 0.25; aR.rx = -2.5 + k * 1.1 - Math.sin(t * 9) * 0.25;

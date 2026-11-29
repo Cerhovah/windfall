@@ -2,7 +2,7 @@
 // GDD 3.1 (hit particle colors), 3.5 (VFX language), 8.6 (weapon hitbox), 11.1 (weapons).
 //
 // API (game.sys.weaponFx):
-//   burst(pos, kind, n, dir?)  kind: 'sap' | 'ash' | 'paper' | 'amber' | 'spark'
+//   burst(pos, kind, n, dir?)  kind: 'sap' | 'ash' | 'paper' | 'amber' | 'spark' | 'shock' (low dust ring: ground slams)
 //   emit(pos, n, color, spread, up, life)   legacy game.fx compatible emitter (same pool)
 //   meshFor(weaponId) -> Object3D | null,  tipWorld(out) -> Vector3 (current weapon tip, world)
 // The particle pool is one THREE.Points (<= 1024 particles, one draw call) shared with playerFx via getFxPool(game).
@@ -17,6 +17,7 @@ const KIND = {
   ash:   { cols: [['#6b625a', 0.6], ['#8a8178', 0.4]], sp: [0.4, 1.4], up: 0.6, g: -0.25, drag: 1.6, life: [1.0, 1.8], size: [0.1, 0.22], a: 0.5, shape: 0, cone: 1.6 },
   paper: { cols: [['#e9e4d8', 0.8], ['#cfc9bb', 0.2]], sp: [1.8, 3.8], up: 1.8, g: 2.4, drag: 3.2, life: [1.0, 1.6], size: [0.08, 0.13], a: 0.95, shape: 1, cone: 1.0, flutter: 1 },
   amber: { cols: [['#c98a2e', 0.7], ['#8f5f1e', 0.3]], sp: [3.6, 6.0], up: 1.2, g: 9, drag: 1.8, life: [0.55, 0.9], size: [0.08, 0.15], a: 0.95, shape: 0, ring: 1 },
+  shock: { cols: [['#6b625a', 0.55], ['#8a8178', 0.45]], sp: [5.5, 8.5], up: 0.5, g: 2.5, drag: 3.6, life: [0.35, 0.65], size: [0.16, 0.3], a: 0.6, shape: 0, ring: 1 },
   spark: { cols: [['#e8eef8', 0.85], ['#ffffff', 0.15]], sp: [5, 9], up: 1.0, g: 6, drag: 3.0, life: [0.14, 0.3], size: [0.04, 0.07], a: 1.0, shape: 2, cone: 0.9 },
 };
 const _c = new THREE.Color(), _d = new THREE.Vector3(), _t1 = new THREE.Vector3(), _t2 = new THREE.Vector3();
@@ -264,6 +265,7 @@ const BUILDERS = { pipe: buildPipe, sickle: buildSickle, harpoon: buildHarpoon, 
 // ------------------------------------------------------------------ trail ribbon (16 verts = 8 samples x 2 edges)
 const TRAIL_N = 8, TRAIL_FADE = 0.12, TRAIL_ALPHA = 0.6, TRAIL_DT = 1 / 60;
 const TRAIL_COL = new THREE.Color('#d9d4cc');
+const TRAIL_COUNTER = new THREE.Color('#d9a45a'); // counter swings (after a parry / just dodge): ember tint
 
 export const weaponFxSystem = {
   name: 'weaponFx',
@@ -326,7 +328,8 @@ export const weaponFxSystem = {
     if (active) {
       if (!this._wasActive) {
         // new swing: collapse the ribbon onto the first sample so it never links two swings
-        this._heavy = p.attack.kind === 'heavy';
+        this._heavy = p.attack.kind === 'heavy' || p.attack.kind === 'skill' || !!p.attack.finisher;
+        this._counter = !!p.attack.counter;
         this._sample(seg, -9, true);
         this._sampleT = 0;
       }
@@ -362,7 +365,8 @@ export const weaponFxSystem = {
     // trail ribbon
     let any = false;
     const P = this.tPos, Cc = this.tCol;
-    const heavyMul = this._heavy ? 1.15 : 1;
+    const heavyMul = this._heavy ? 1.3 : 1;
+    const TC = this._counter ? TRAIL_COUNTER : TRAIL_COL;
     for (let k = 0; k < TRAIL_N; k++) {
       const i = (this.head - k + TRAIL_N) % TRAIL_N;
       const age = this.clock - this.sT[i];
@@ -371,8 +375,8 @@ export const weaponFxSystem = {
       const vi = k * 2;
       P[vi * 3] = this.sIn[i].x; P[vi * 3 + 1] = this.sIn[i].y; P[vi * 3 + 2] = this.sIn[i].z;
       P[(vi + 1) * 3] = this.sOut[i].x; P[(vi + 1) * 3 + 1] = this.sOut[i].y; P[(vi + 1) * 3 + 2] = this.sOut[i].z;
-      Cc[vi * 4] = TRAIL_COL.r; Cc[vi * 4 + 1] = TRAIL_COL.g; Cc[vi * 4 + 2] = TRAIL_COL.b; Cc[vi * 4 + 3] = a * 0.35;
-      Cc[(vi + 1) * 4] = TRAIL_COL.r; Cc[(vi + 1) * 4 + 1] = TRAIL_COL.g; Cc[(vi + 1) * 4 + 2] = TRAIL_COL.b; Cc[(vi + 1) * 4 + 3] = a;
+      Cc[vi * 4] = TC.r; Cc[vi * 4 + 1] = TC.g; Cc[vi * 4 + 2] = TC.b; Cc[vi * 4 + 3] = a * 0.35;
+      Cc[(vi + 1) * 4] = TC.r; Cc[(vi + 1) * 4 + 1] = TC.g; Cc[(vi + 1) * 4 + 2] = TC.b; Cc[(vi + 1) * 4 + 3] = a;
     }
     this.trail.visible = any && game.mode !== 'title';
     if (any) { this.trail.geometry.attributes.position.needsUpdate = true; this.trail.geometry.attributes.color.needsUpdate = true; }

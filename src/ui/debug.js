@@ -81,6 +81,13 @@ export const debugSystem = {
       else { game.state.chapter = i + 1; game.ui.toast('quests.debugJumpChapter 없음 — chapter 값만 바꿈'); }
     }]), 5);
   },
+  /** 전투 연출가 한 줄(F3 통계): 단계·긴장도·공격권·압박 배율·실력 추정·증원 집계·방어 습관 */
+  _directorLine(game) {
+    const d = game.sys.director?.debug?.();
+    if (!d) return 'director -';
+    const hb = game.sys.enemies?.habitInfo?.();
+    return `director ${d.phase} ${d.phaseT.toFixed(0)}s  I ${d.intensity.toFixed(2)}  tok ${d.tokens}  aggr ${d.aggression.toFixed(2)}  skill ${d.skill.toFixed(2)}${d.strong ? ' strong' : d.struggling ? ' struggling' : ''}  diff ${d.difficulty.toFixed(2)}  aggro ${d.aggro}  heat d${d.heat.dmg} p${d.heat.press} x${d.heat.death}  budget ${d.budget.cycle}/${d.budget.rest}  sent r${d.reinforce} a${d.ambush} c${d.calls}  habit ${hb ? (hb.style || '-') : '-'}`;
+  },
   update(dt, game) {
     this.frames++; this.fpsT += dt;
     if (this.fpsT > 0.5) { this.fps = Math.round(this.frames / this.fpsT); this.frames = 0; this.fpsT = 0; }
@@ -91,6 +98,7 @@ export const debugSystem = {
 state ${p.state}  hp ${p.hp?.toFixed?.(0)}/${p.hpMax?.toFixed?.(0)}  st ${p.stamina?.toFixed?.(0)}  iframe ${(p.iframe || 0).toFixed(2)}  parry ${(p.parryT || 0).toFixed(2)}
 attack ${a ? `${a.kind}${a.step} ${a.phase} ${a.t.toFixed(2)}` : '-'}  lock ${p.lockTarget ? p.lockTarget.kind || 'boss' : '-'}  noise ${(p.noise || 0).toFixed(0)}
 pos ${p.pos.x.toFixed(0)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(0)}  time ${game.sky.hours.toFixed(2)} d${game.sky.day}  region ${game.regionAtPlayer()}
-sugar ${st.sugar}  clock ${st.ledger?.clock}  essence ${st.essence}  ripen ${st.ripen}  stage s${st.sys?.stage}  ch ${st.chapter}  enemies ${game.sys.enemies?.hittables?.()?.length ?? '-'}`;
+sugar ${st.sugar}  clock ${st.ledger?.clock}  essence ${st.essence}  ripen ${st.ripen}  stage s${st.sys?.stage}  ch ${st.chapter}  enemies ${game.sys.enemies?.hittables?.()?.length ?? '-'}
+${this._directorLine(game)}`;
   },
 };

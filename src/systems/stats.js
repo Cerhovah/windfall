@@ -4,7 +4,7 @@
 // memories, displayName, addTrait, penalizeMaxHp. 이벤트 essence, stats:ripen, memory:burn, memory:regain, trait, sugar.
 import {
   ORIGINS, ORIGIN_ORDER, MEMORY_KIND, buildMemoryList, ripenNeed, RIPEN_MAX, RIPEN_HP_COST, RIPEN_HP_CAP,
-  RIPEN_REFUSE_HUSK, SKILL_OFFER_LEVELS, MASTERY_STEPS, masteryLevelOf, MASTERY_POWER, MASTERY_RECOVERY, DEFAULT_REG_NO, NAME_PREFIX,
+  RIPEN_REFUSE_HUSK, SKILL_OFFER_LEVELS, MASTERY_STEPS, masteryLevelOf, MASTERY_POWER, MASTERY_RECOVERY, DEFAULT_REG_NO, NAME_PREFIX, RIPEN_MEMORY_SUGAR, NAME_LETTER_STAT,
 } from '../data/memories.js';
 import { TRAITS, TRAIT_ORDER, TRAIT_SLOTS } from '../data/traits.js';
 import { skillDamage as skillDamageCalc } from '../data/items.js';
@@ -176,7 +176,7 @@ export const statsSystem = {
   _list: [],          // 잔향첩 정의(출신·이름에 따라 다시 만든다)
   _byId: new Map(),
   _memDirty: true,
-  _mem: { hp: 0, sta: 0, sen: 0, all: 0, origin: 0, names: 0, namesBurned: 0 },
+  _mem: { hp: 0, sta: 0, sen: 0, all: 0, origin: 0, names: 0, namesBurned: 0, str: 0, dex: 0, vit: 0, wil: 0 },
   _checkT: 0,
   _sig: '',
   _modal: null,
@@ -326,6 +326,7 @@ export const statsSystem = {
     for (const k of ['max', 'maxPenalty', 'ripenPenalty', 'shopPenalty']) if (typeof st.hp[k] !== 'number') st.hp[k] = k === 'max' ? 100 : 0;
     st.memories = st.memories || {};
     if (!Array.isArray(st.memBurnLog)) st.memBurnLog = [];
+    if (!st.memStat || typeof st.memStat !== 'object') st.memStat = {}; // 이름 글자 id → 올린 스탯
     st.traits = st.traits || {};
     if (!Array.isArray(st.traits.owned)) st.traits.owned = [];
     if (!Array.isArray(st.traits.equipped)) st.traits.equipped = [];
@@ -346,6 +347,8 @@ export const statsSystem = {
       if (!st.memories[m.id]) st.memories[m.id] = 'kept';
     }
     for (const i of st.origin.burnedLetters) if (st.memories[NAME_PREFIX + i] === 'kept') st.memories[NAME_PREFIX + i] = 'burned';
+    // 옛 세이브: 태운 이름 글자에 스탯 기록이 없으면 주 스탯으로 채운다(모든 스탯 +1 → 한 스탯 +2)
+    for (const m of this._list) if (m.kind === 'name' && st.memories[m.id] === 'burned' && !st.memStat[m.id]) st.memStat[m.id] = this.primaryStat();
     this._sig = st.origin.job + '|' + st.origin.nameLetters.join('');
     this._memDirty = true;
   },
@@ -388,10 +391,10 @@ export const statsSystem = {
   // ---------------------------------------------------------------- derived
   _memBonuses() {
     const st = this.game.state, M = this._mem;
-    M.hp = M.sta = M.sen = M.all = M.origin = M.names = M.namesBurned = 0;
+    M.hp = M.sta = M.sen = M.all = M.origin = M.names = M.namesBurned = M.str = M.dex = M.vit = M.wil = 0;
     for (const m of this._list) {
       const s = st.memories[m.id];
-      const paid = s === 'burned' || s === 'regained';
+      const paid = s === 'burned'; // 되찾은 기억은 보너스를 잃는다(다시 태우면 다시 붙는다)
       if (m.kind === 'name') { M.names++; if (s === 'burned') M.namesBurned++; }
       if (!paid) continue;
       const K = MEMORY_KIND[m.kind];
@@ -399,6 +402,7 @@ export const statsSystem = {
       if (K.staminaMax) M.sta += K.staminaMax;
       if (K.sen) M.sen += K.sen;
       if (K.all) M.all += K.all;
+      if (K.one) { const k = st.memStat?.[m.id]; if (k === 'sen') M.sen += K.one; else if (k && k in M) M[k] += K.one; }
       if (m.kind === 'origin') M.origin++;
     }
     this._memDirty = false;
@@ -424,11 +428,11 @@ export const statsSystem = {
     const base = st.stats;
     const add = M.all + tAll;
     const tb = this._titleBonus(game);      // 칭호 보너스(collect.titleBonus)
-    d.str = base.str + add + f(fx, 'str') + f(tb, 'str');
-    d.dex = base.dex + add + f(fx, 'dex') + f(tb, 'dex');
-    d.vit = base.vit + add + f(fx, 'vit') + f(tb, 'vit');
+    d.str = base.str + add + M.str + f(fx, 'str') + f(tb, 'str');
+    d.dex = base.dex + add + M.dex + f(fx, 'dex') + f(tb, 'dex');
+    d.vit = base.vit + add + M.vit + f(fx, 'vit') + f(tb, 'vit');
     d.sen = base.sen + add + M.sen + f(fx, 'sen') + f(tb, 'sen');
-    d.wil = base.wil + add + f(fx, 'wil') + f(tb, 'wil');
+    d.wil = base.wil + add + M.wil + f(fx, 'wil') + f(tb, 'wil');
     // origin perk (출신 기억 1개당 ×0.5 가산: ×1.5, ×2.0, ×2.5)
     const O = ORIGINS[st.origin.job] || ORIGINS.conv;
     const perkKey = O.perk.key, perkVal = O.perk.value * (1 + 0.5 * M.origin);
@@ -440,7 +444,7 @@ export const statsSystem = {
     d.staminaMax = Math.max(30, Math.min(160, Math.round(staBase * (1 + f(cf, 'staminaMaxMul')))));
     const p = game.player;
     const low = p && p.hp > 0 && p.hp < d.hpMax * 0.3;
-    d.staminaRegenMul = ((35 + 0.5 * (d.dex - 10)) / 35) * (low ? 1 + tLowRegen : 1);
+    d.staminaRegenMul = Math.max(0.3, ((35 + 0.5 * (d.dex - 10)) / 35) * (low ? 1 + tLowRegen : 1) + f(fx, 'staminaRegenAdd'));
     // weight
     d.weight = I?.gearWeight?.() ?? 9;
     d.capacity = 40 + 2 * (d.str - 10);
@@ -454,8 +458,8 @@ export const statsSystem = {
     d.reqMet = I?.reqMet?.() ?? true;
     d.dodgeCostAdd = (perkKey === 'dodgeCostAdd' ? perkVal : 0) + f(fx, 'dodgeCostAdd');
     d.attackStaminaMul = d.reqMet ? 1 : 1.25;
-    d.blockStaminaMul = Math.max(0.3, 1 - 0.01 * (d.str - 10) + (perkKey === 'blockStaminaMul' ? perkVal : 0));
-    d.flaskMul = Math.max(0.2, 1 + (perkKey === 'flaskMul' ? perkVal : 0) + f(cf, 'flaskMul'));
+    d.blockStaminaMul = Math.max(0.3, 1 - 0.01 * (d.str - 10) + (perkKey === 'blockStaminaMul' ? perkVal : 0) + f(fx, 'blockStaminaAdd'));
+    d.flaskMul = Math.max(0.2, 1 + (perkKey === 'flaskMul' ? perkVal : 0) + f(cf, 'flaskMul') + f(fx, 'flaskMul'));
     d.fallDmgMul = C?.plunging ? 0 : Math.max(0, (1 + f(fx, 'fallDmgMul')) * (1 + f(cf, 'fallDmgMul')));
     d.nightVision = (perkKey === 'nightVision' ? perkVal : 0) + tNight;
     const husk = !!st.flags['husk.job'];
@@ -472,7 +476,7 @@ export const statsSystem = {
     d.dejaLead = 0.3 + 0.3 * Math.min(1, Math.max(0, (d.sen - 10) / 30)) + tDeja;
     d.restHealAdd = tRest + f(fx, 'restHealAdd');
     d.enemyDmgMul = 1 + tEnemy;
-    d.detectMul = 1 + tDetect;
+    d.detectMul = 1 + tDetect + f(fx, 'detectAdd');
     d.reaperDetectMul = d.detectMul; // enemies가 읽는 이름(맛있는 냄새: 거둠이 탐지 +30%)
     d.executeMul = 1 + f(fx, 'executeMul');
     d.thrustMul = 1 + f(fx, 'thrustMul');
@@ -593,7 +597,7 @@ export const statsSystem = {
       return {
         id: m.id, kind: m.kind, kindLabel: MEMORY_KIND[m.kind].label, label: m.label, flavor: m.flavor, effect: m.effect || null,
         status: s, state: s, burned: s === 'burned', name: letter ?? m.label, type: m.kind === 'name' ? 'letter' : m.kind,
-        paid: s === 'burned' || s === 'regained', bonus: MEMORY_KIND[m.kind].bonus, fav: st.memFav === m.id,
+        paid: s === 'burned', bonus: MEMORY_KIND[m.kind].bonus, fav: st.memFav === m.id, stat: st.memStat?.[m.id] || null,
         letter,
       };
     });
@@ -603,7 +607,14 @@ export const statsSystem = {
   burnedCount() { let n = 0; for (const m of this._list) if (this.game.state.memories[m.id] === 'burned') n++; return n; },
   setFavorite(id) { if (this._byId.has(id)) { this.game.state.memFav = id; this.game.events.emit('memory:fav', { id }); } },
 
-  /** 기억 1칸 지불. 이미 태운 칸이면 거절하고 false. */
+  /** 주 스탯: 지금 가장 높은 기본 스탯(같으면 근력 → 의지 순). 이름 글자 보너스의 기본 대상. */
+  primaryStat() {
+    const b = this.game.state.stats || {};
+    let best = 'str';
+    for (const k of STAT_KEYS) if ((b[k] || 0) > (b[best] || 0)) best = k;
+    return best;
+  },
+  /** 기억 1칸 지불. 이미 태운 칸이면 거절하고 false. opts.stat: 이름 글자가 올릴 스탯(없으면 주 스탯). */
   burnMemory(id, opts = {}) {
     if (typeof opts === 'string') opts = { reason: opts }; // regression: burnMemory(id, 'bill')
     opts = opts || {};
@@ -613,6 +624,7 @@ export const statsSystem = {
     st.memories[id] = 'burned';
     st.memBurnLog.push(id);
     this.game.setFlag('mem.' + id, true);
+    if (m.kind === 'name') st.memStat[id] = STAT_KEYS.includes(opts.stat) ? opts.stat : this.primaryStat();
     if (m.kind === 'name' && !st.origin.burnedLetters.includes(m.letterIndex)) {
       st.origin.burnedLetters.push(m.letterIndex);
       const name = this.displayName();
@@ -644,6 +656,7 @@ export const statsSystem = {
     st.memories[pick] = 'regained';
     this.game.setFlag('mem.' + pick, false);
     this._memDirty = true;
+    this._recompute(this.game); // 되찾은 기억의 보너스는 바로 빠진다
     sysLine(this.game, 'regain', { m: this._byId.get(pick).label });
     this.game.events.emit('memory:regain', { id: pick, kind: this._byId.get(pick).kind });
     return pick;
@@ -751,7 +764,12 @@ export const statsSystem = {
     const first = st.ripen === 1;
     let nameLetter = false;
     if (cost.type === 'hp') { this.penalizeMaxHp(RIPEN_HP_COST, 'ripen'); sysLine(g, 'ripen.hp', { n: RIPEN_HP_COST }); }
-    else { nameLetter = this._byId.get(cost.id).kind === 'name'; this.burnMemory(cost.id); }
+    else {
+      nameLetter = this._byId.get(cost.id).kind === 'name';
+      this.burnMemory(cost.id, { stat: cost.stat });
+      // 기억을 태워 익으면 그만큼 달아진다(수확에 가까워진다)
+      this.addSugar(RIPEN_MEMORY_SUGAR, 'ripen');
+    }
     st.ripen++;
     st.stats.pts++;
     this._recompute(g);
@@ -771,7 +789,7 @@ export const statsSystem = {
     if (typeof document === 'undefined' || !g.ui?.openModal) return;
     if (this._modal) return;
     ensureStyle();
-    const ui = { cost: 'memory', sel: null, all: false, done: false, lastLevel: st.ripen };
+    const ui = { cost: 'memory', sel: null, all: false, done: false, lastLevel: st.ripen, stat: null };
     const root = h('div.wf-sys.wf-ripen');
     const render = () => {
       root.innerHTML = '';
@@ -787,7 +805,7 @@ export const statsSystem = {
       root.appendChild(h('div.wf-rule'));
       if (!ui.done) {
         root.appendChild(h('div.wf-line', {}, can ? '[안내] 숙성이 가능합니다.' : st.ripen >= RIPEN_MAX ? '[안내] 숙성 상한입니다.' : '[안내] 진액이 부족합니다.'));
-        root.appendChild(h('div.wf-line.wf-dim', {}, '[안내] 정산 비용: 대가 1건. 보상: 스탯 포인트 1.'));
+        root.appendChild(h('div.wf-line.wf-dim', {}, `[안내] 정산 비용: 대가 1건. 보상: 스탯 포인트 1. 기억으로 내면 당도 +${RIPEN_MEMORY_SUGAR}.`));
         // cost toggle
         const bMem = h('button.wf-btn', { class: ui.cost === 'memory' ? 'wf-btn on' : 'wf-btn', onclick: () => { ui.cost = 'memory'; render(); } }, '기억 1조각');
         const bHp = h('button.wf-btn', { class: ui.cost === 'hp' ? 'wf-btn on' : 'wf-btn', disabled: !hpOk, onclick: () => { ui.cost = 'hp'; ui.sel = null; render(); } }, `최대 체력 −${RIPEN_HP_COST}`);
@@ -814,7 +832,14 @@ export const statsSystem = {
           root.appendChild(grid);
           const selM = ui.sel ? list.find((x) => x.id === ui.sel) : null;
           root.appendChild(h('div.wf-line.wf-dim', { style: { minHeight: '22px', marginTop: '8px' } },
-            selM ? `선택: ${selM.kind === 'name' ? `이름 글자 '${selM.letter}'` : selM.label} · ${selM.bonus}${selM.status === 'regained' ? ' (보너스는 이미 지급됨)' : ''}` : '[안내] 선택하십시오.'));
+            selM ? `선택: ${selM.kind === 'name' ? `이름 글자 '${selM.letter}'` : selM.label} · ${selM.bonus}${selM.status === 'regained' ? ' (되찾은 기억: 다시 내면 보너스가 다시 붙는다)' : ''}` : '[안내] 선택하십시오.'));
+          // 이름 글자: 올릴 스탯 하나를 고른다(기본은 주 스탯)
+          if (selM && selM.kind === 'name') {
+            const cur = ui.stat || this.primaryStat();
+            const row = h('div.wf-row', {}, h('span.wf-dim', {}, `올릴 스탯 +${NAME_LETTER_STAT}`));
+            for (const k of STAT_KEYS) row.appendChild(h('button', { class: cur === k ? 'wf-btn on' : 'wf-btn', onclick: () => { ui.stat = k; render(); } }, STAT_NAMES[k]));
+            root.appendChild(row);
+          }
         } else {
           root.appendChild(h('div.wf-line.wf-dim', { style: { margin: '10px 0' } }, `최대 체력 ${this.derived.hpMax} → ${this.derived.hpMax - RIPEN_HP_COST}. 영구 적용.`));
         }
@@ -836,7 +861,7 @@ export const statsSystem = {
         const ready = can && (ui.cost === 'hp' ? hpOk : !!ui.sel);
         root.appendChild(h('div.wf-row', {},
           h('button.wf-btn.main', { disabled: !ready, onclick: () => {
-            if (!this.confirmRipen(ui.cost === 'hp' ? { type: 'hp' } : { type: 'memory', id: ui.sel })) { render(); return; }
+            if (!this.confirmRipen(ui.cost === 'hp' ? { type: 'hp' } : { type: 'memory', id: ui.sel, stat: ui.stat || undefined })) { render(); return; }
             ui.sel = null; ui.done = true; render();
           } }, '정산'),
           h('button.wf-btn', { disabled: !can, onclick: () => { this.refuseRipen(); close(); } }, '보류'),
