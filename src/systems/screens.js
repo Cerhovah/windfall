@@ -138,7 +138,7 @@ export const BEACONS = [[1, -760, 380], [2, 930, 880], [3, 800, -420], [4, -760,
 const ACTIONS = [
   ['forward', '앞으로'], ['back', '뒤로'], ['left', '왼쪽'], ['right', '오른쪽'], ['sprint', '달리기'], ['dodge', '구르기'], ['jump', '점프 / 펼치기'],
   ['attackL', '약공격'], ['attackH', '강공격(길게: 차지)'], ['guard', '막기 / 튕겨내기'], ['lock', '락온'], ['skill1', '계약 스킬 1'], ['skill2', '계약 스킬 2'],
-  ['skillM', '마름 스킬'], ['flask', '소금물 병'], ['useItem', '퀵아이템'], ['lantern', '등불'], ['swap', '무기 교체'], ['interact', '상호작용 · 꺾기'],
+  ['skillM', '마름 스킬'], ['flask', '소금물 병'], ['useItem', '퀵아이템'], ['lantern', '등불'], ['swap', '무기 교체'], ['weaponSkill', '무기 기술'], ['interact', '상호작용 · 꺾기'],
   ['inventory', '상태창(탭 책)'], ['map', '지도'], ['journal', '의뢰서'], ['photo', '사진 모드'],
 ];
 export const SETTINGS_DEFAULTS = {
@@ -1113,7 +1113,7 @@ export const screensSystem = {
       this._rowRange('연출 강도', '수액 파티클, 화면 흔들림, 스캔라인', 'fxIntensity', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
       this._rowToggle('화면 흔들림 줄이기', '카메라 흔들림과 펀치 줌을 줄인다', 'comfort'),
       this._rowToggle('히트스톱', '타격 순간 짧은 정지', 'hitstop'),
-      this._rowToggle('피해 숫자', '기본 끔', 'damageNumbers'),
+      this._rowToggle('피해 숫자', '기본 켬', 'damageNumbers'),
       this._rowRange('글자 크기', '', 'fontScale', 0.8, 1.4, 0.05, (v) => `${Math.round(v * 100)}%`));
   },
   _setSound(body) {
