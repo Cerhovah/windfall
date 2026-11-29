@@ -392,7 +392,7 @@ export const screensSystem = {
     try { bossN = game.sys.progress?.bossesDown?.() | 0; } catch (_) { bossN = 0; }
     const el = h('div.panel.tw.tw-pause', {},
       h('div.tw-pause-top', {},
-        h('div.tw-pause-ch', {}, open ? `자유 탐험 · 레벨 ${st.ripen || 1} · 보스 ${bossN}/4` : `제${ch}화 ${chapterTitle(ch)}`),
+        h('div.tw-pause-ch', {}, open ? `레벨 ${st.ripen || 1} · 보스 ${bossN}/4` : `제${ch}화 ${chapterTitle(ch)}`),
         h('div.tw-pause-meta', {}, [region, `${st.day || 1}일째`, fmtPlayTime(st.playTime), open ? '' : `작황 시계(죽을수록 오른다) ${st.ledger?.clock ?? 0}/10`].filter(Boolean).join(' · '))),
       h('div.tw-pause-menu', {},
         h('button.btn', { onclick: go(() => ref.close()) }, '계속'),

@@ -771,7 +771,9 @@ export const enemiesSystem = {
     const rig = this.rigs[kind];
     let used = 0;
     for (const e of this.ents) if (e.kind === kind) used++;
-    if (used >= rig.pool) {
+    // def.reserve: 풀의 끝자리 몇 개는 opts.reserved 스폰(탐험 장소의 숨은 우두머리)만 쓴다.
+    const cap = rig.pool - (opts.reserved ? 0 : Math.min(rig.pool - 1, def.reserve | 0));
+    if (used >= cap) {
       // 가장 오래된 시체를 먼저 비우고, 그래도 없으면 실패
       // (opts.keep: 지금 쓰러지는 중인 부모 — 분열체가 부모 자리를 가로채지 않게 남겨 둔다. 폭발을 기다리는 몸도 건드리지 않는다.)
       let old = null;

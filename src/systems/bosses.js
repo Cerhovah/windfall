@@ -586,7 +586,8 @@ class BossBase {
   get stage() { return this.game.state?.sys?.stage || 1; }
   get player() { return this.game.player; }
   get A() { return this.sys.arenaOf(this.bossId); }
-  get dead() { return !!this.game.flag?.(`boss.${this.bossId}.dead`); }
+  /** 쓰러뜨린 보스인가. 재도전 중(rematching)에는 싸울 수 있게 false를 준다. 저장되는 플래그 boss.<id>.dead는 재도전 중에도 그대로다. */
+  get dead() { return !this.rematching && !!this.game.flag?.(`boss.${this.bossId}.dead`); }
   get fighting() { return this.state === 'intro' || this.state === 'fight' || this.state === 'transition'; }
   atk(id) { return this.def.attacks[id]; }
 
@@ -646,6 +647,7 @@ class BossBase {
   }
   /** Back to dormant (retry after death or abort). */
   reset() {
+    this.rematching = false;
     this.unregister();
     this.alive = false;
     this.resetStats();
@@ -2904,7 +2906,8 @@ export const bossesSystem = {
     if (this.active && this.active !== b) return false;
     if (b.dead && !opts.force) return false;
     if (b.fighting) return true;
-    if (b.dead && opts.force) this.game.setFlag(`boss.${id}.dead`, false);
+    // 재도전: 저장되는 처치 플래그는 건드리지 않는다(지면 보스가 되살아난 것으로 남던 문제). 싸우는 동안만 메모리에서 살아 있는 것으로 친다.
+    if (b.dead && opts.force) b.rematching = true;
     const seen = !!this.game.flag(`boss.${id}.seen`);
     const short = opts.short ?? seen;
     this.active = b;
@@ -2921,9 +2924,12 @@ export const bossesSystem = {
   abort(reason = 'abort') {
     const b = this.active;
     if (!b) return;
+    const wasRematch = !!b.rematching;
     this.clearHostile(b);
     b.reset();
     this.active = null;
+    // 재도전에 실패했다: 보스는 쓰러뜨린 채로 남고, 다시 도전할 수 있다
+    if (wasRematch && isOpen(this.game)) this.game.setFlag(`boss.${b.bossId}.rematch`, true);
     this.wall(b.bossId).open(this.isOpen(b.bossId) ? 0.12 : 0);
     this._clearPlayerEffects();
     this._setBar(null);
@@ -3248,6 +3254,7 @@ export const bossesSystem = {
   },
   onBossDefeated(b, outcome) {
     const g = this.game, id = b.bossId;
+    b.rematching = false;
     g.setFlag(`boss.${id}.dead`, true);
     g.setFlag(`boss.${id}.outcome`, outcome);
     this.wall(id).open(0);

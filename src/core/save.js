@@ -102,7 +102,7 @@ export function slotSummaries() {
   const out = [];
   for (let s = 1; s <= 3; s++) {
     const st = readSlot(s);
-    out.push(st ? { slot: s, name: st.name || '낙과', mode: st.mode || 'story', bosses: ['scale', 'neulbom', 'minkyu', 'root'].filter((b) => st.flags?.['boss.' + b + '.dead']).length, chapter: st.chapter || 1, ripen: st.ripen || 1, deaths: st.ledger?.deaths || 0, playTime: st.playTime, saved: st.saved || 0 } : { slot: s, empty: true });
+    out.push(st ? { slot: s, name: st.name || '낙과', mode: st.mode || 'story', bosses: ['scale', 'neulbom', 'minkyu', 'root'].filter((b) => (st.progress?.bosses?.[b] | 0) > 0 || st.flags?.['boss.' + b + '.dead']).length, chapter: st.chapter || 1, ripen: st.ripen || 1, deaths: st.ledger?.deaths || 0, playTime: st.playTime, saved: st.saved || 0 } : { slot: s, empty: true });
   }
   return out;
 }

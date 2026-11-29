@@ -122,7 +122,12 @@ export class CameraRig {
   }
 
   /** Cinematic shot: {from:Vector3, to:Vector3 (look), duration, onDone} or follow a function(t)->{pos,look} */
-  playShot(shot) { this.cine = { ...shot, t: 0 }; this.mode = 'cinematic'; }
+  playShot(shot) {
+    this.cine = { ...shot, t: 0 }; this.mode = 'cinematic';
+    // 카메라가 몸 안에 들어가 숨겨 둔 아바타를 연출 컷에서는 다시 보인다(follow 모드에서만 숨김을 갱신하기 때문)
+    const tilt = this._hidTilt; if (tilt && !tilt.visible) tilt.visible = true;
+    this._hidTilt = null;
+  }
   stopShot() { this.cine = null; this.mode = 'follow'; }
 
   update(dt, player, look) {
@@ -208,7 +213,7 @@ export class CameraRig {
   _freeFrac(target, px, py, pz, player, step, pad) {
     const dx = px - target.x, dy = py - target.y, dz = pz - target.z;
     const len = Math.hypot(dx, dy, dz);
-    if (len < 1e-3) return 1;
+    if (!(len >= 1e-3) || !Number.isFinite(len)) return 1; // NaN·무한대 좌표로 끝나지 않는 행진을 막는다
     const outdoor = this._outdoor;
     for (let s = Math.min(step, len); ; s += step) {
       const d = Math.min(s, len), k = d / len;
@@ -262,7 +267,7 @@ export class CameraRig {
     // the avatar would fill the frame (and its inside is black) when the camera sits in its head
     const d = Math.hypot(x - target.x, y - target.y, z - target.z);
     const av = player.game?.avatar;
-    if (av?.tilt && this.mode === 'follow') { const vis = d > 0.5; if (av.tilt.visible !== vis) av.tilt.visible = vis; }
+    if (av?.tilt && this.mode === 'follow') { const vis = d > 0.5; if (av.tilt.visible !== vis) av.tilt.visible = vis; this._hidTilt = vis ? null : av.tilt; }
     this.camDist = d;
   }
 

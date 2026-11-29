@@ -26,12 +26,13 @@ export const bountiesSystem = {
   init(game) {
     this.game = game;
     const ev = game.events;
-    ev.on('enemy:dead', (p) => this._onKill(p));
-    ev.on('poi:clear', (p) => this._onPoi(p, 'clear'));
-    ev.on('poi:discover', (p) => this._onPoi(p, 'discover'));
-    ev.on('rest', () => this._rotate());
+    // 게시판 의뢰는 자유 탐험에서만 돈다(이야기 모드에서는 게시판이 열리지 않고 진행도 세지 않는다)
+    ev.on('enemy:dead', (p) => { if (this.enabled()) this._onKill(p); });
+    ev.on('poi:clear', (p) => { if (this.enabled()) this._onPoi(p, 'clear'); });
+    ev.on('poi:discover', (p) => { if (this.enabled()) this._onPoi(p, 'discover'); });
+    ev.on('rest', () => { if (this.enabled()) this._rotate(); });
     if (game.addInteractable) {
-      const free = () => game.mode === 'play' && !game.physics?.interior && !game.ui?.modalOpen;
+      const free = () => game.mode === 'play' && !game.physics?.interior && !game.ui?.modalOpen && this.enabled();
       for (const B of BOARDS) {
         game.addInteractable({
           pos: () => this.boardPos(B.village), radius: 3, priority: 0.3,
@@ -43,6 +44,7 @@ export const bountiesSystem = {
     }
   },
 
+  enabled() { return this.game?.state?.mode === 'open'; },
   /** 마을 알림판 자리(villages 시스템이 세운 것). 아직 없으면 마을 한가운데. */
   boardPos(village) {
     const c = this._bp || (this._bp = {});
@@ -72,13 +74,24 @@ export const bountiesSystem = {
       armed: (id) => (P?.armed && POI_BY_ID[id] ? P.armed(POI_BY_ID[id]) : true), taken,
     };
   },
+  /**
+   * 끝낼 수 없게 된 의뢰: 야영지 소탕인데 그 야영지가 이미 비어 있고 아직 적이 다시 모이지 않았다(받기 전에 소탕해 버린 경우).
+   * 이런 의뢰는 게시판을 볼 때·받을 때·쉴 때 새 의뢰로 바꾼다.
+   */
+  _stale(b, state = this.game.state) {
+    if (!b || b.kind !== 'camp' || b.state === 'done' || !b.poi || state !== this.game.state) return false;
+    const P = this.game.sys.pois, D = POI_BY_ID[b.poi];
+    if (!P?.armed || !D) return false;
+    return !P.armed(D) && !P.live?.has?.(D.id);
+  },
   _fill(state = this.game.state) {
     const S = this._st(state);
     for (const B of BOARDS) {
       const list = Array.isArray(S.list[B.village]) ? S.list[B.village] : (S.list[B.village] = []);
       for (let slot = 0; slot < SLOTS; slot++) {
         const b = list[slot];
-        if (b && b.kind && b.reward && (!b.poi || POI_BY_ID[b.poi])) continue;
+        if (b && b.kind && b.reward && (!b.poi || POI_BY_ID[b.poi]) && !this._stale(b, state)) continue;
+        if (b && S.track === b.id) S.track = null;
         S.seq[B.village] = (S.seq[B.village] | 0) + 1;
         list[slot] = makeBounty(B, slot, S.seq[B.village], this._ctx());
       }
@@ -92,7 +105,7 @@ export const bountiesSystem = {
 
   /** 쉬면: 끝낸 의뢰 자리에 새 의뢰가 붙는다. */
   _rotate() {
-    const S = this._st();
+    const S = this._fill(); // 끝낼 수 없게 된 의뢰도 여기서 바뀐다
     for (const B of BOARDS) {
       const list = S.list[B.village] || [];
       for (let slot = 0; slot < SLOTS; slot++) {
@@ -136,7 +149,8 @@ export const bountiesSystem = {
 
   // ---------------------------------------------------------------- 받기·진행·완료
   take(village, slot) {
-    const b = this.board(village)[slot];
+    if (!this.enabled()) return false;
+    const b = this.board(village)[slot]; // board()가 끝낼 수 없게 된 의뢰를 새것으로 바꿔 준다(_fill → _stale)
     if (!b || b.state !== 'open') return false;
     b.state = 'taken'; b.have = 0;
     this._st().track = b.id;
@@ -145,7 +159,8 @@ export const bountiesSystem = {
     // 이미 이뤄진 조건(받기 전에 찾아 둔 전망 지점 등)은 곧바로 끝난다
     if (b.poi) {
       const s = this.game.sys.pois?.state?.(b.poi) || {};
-      if ((b.kind === 'vista' && (s.d || s.c)) || (b.kind === 'boss' && s.c)) this._complete(b);
+      // 전망 지점은 직접 올라가 둘러본 것(c)만 친다. 다른 전망 지점에서 지도에 드러난 것(d)은 가 본 것이 아니다.
+      if ((b.kind === 'vista' && s.c) || (b.kind === 'boss' && s.c)) this._complete(b);
     }
     this._hudT = 0;
     return true;
@@ -166,7 +181,8 @@ export const bountiesSystem = {
     if (!p?.id) return;
     for (const b of this.active()) {
       if (b.poi !== p.id) continue;
-      if (b.kind === 'vista' || how === 'clear') this._step(b);
+      // 전망 지점 찾기: 직접 찾아간 것만 센다. 다른 전망 지점에서 드러난 발견(p.how === 'vista')은 세지 않는다.
+      if (how === 'clear' || (b.kind === 'vista' && p.how !== 'vista')) this._step(b);
     }
   },
   _step(b) {
@@ -202,7 +218,7 @@ export const bountiesSystem = {
   // ---------------------------------------------------------------- 화면
   open(village) {
     const game = this.game, B = BOARD_BY_VILLAGE[village];
-    if (!B || typeof document === 'undefined') return null;
+    if (!B || typeof document === 'undefined' || !this.enabled()) return null;
     const ref = {};
     const body = h('div.tw-body');
     const render = () => {
@@ -236,6 +252,8 @@ export const bountiesSystem = {
   },
   update(dt, game) {
     if (game.mode !== 'play') return;
+    if (!this.enabled()) { if (!this._off) { this._off = true; this._hudText = null; this._marker(null); } return; }
+    this._off = false;
     this._hudT -= dt;
     if (this._hudT > 0) return;
     this._hudT = 0.5;

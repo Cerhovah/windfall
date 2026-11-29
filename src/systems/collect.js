@@ -750,7 +750,12 @@ export const collectSystem = {
       const C = this._ensure();
       const first = !C.visited.includes(id);
       if (first) C.visited.push(id);
-      game.ui.showBanner(REGIONS[id]?.name || '', REGION_SUB[id] || '', first ? 4 : 2.6);
+      // 지역 띠는 여기서만 띄운다: 처음이면 '발견: ○○'과 소리, 아니면 이름만. 자유 탐험은 아랫줄에 권장 레벨을 쓴다.
+      const name = REGIONS[id]?.name || '';
+      let sub = REGION_SUB[id] || '';
+      if (game.state?.mode === 'open') { try { const lv = game.sys.progress?.regionLevelRange?.(id); if (lv) sub = `권장 레벨 ${lv[0]}~${lv[1]}`; } catch (_) { /* progress 없음 */ } }
+      game.ui.showBanner(first ? `발견: ${name}` : name, sub, first ? 4 : 2.6);
+      if (first) { try { game.audio?.sfx?.('discover', { volume: 0.35 }); } catch (_) { /* optional sound */ } }
     }
   },
   currentRegion() { return this._region; },

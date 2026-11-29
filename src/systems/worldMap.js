@@ -141,7 +141,8 @@ export class WorldMap {
   }
 
   _site(id) { try { return (this.game.sys.restSites?.mapPoints?.() || []).find((s) => s.id === id) || null; } catch (_) { return null; } }
-  _poiList() { try { const l = this.game.sys.pois?.list?.(); return Array.isArray(l) ? l : []; } catch (_) { return []; } }
+  /** 탐험 장소는 자유 탐험에서만 지도에 나온다(이야기 모드에서는 장소 층이 꺼져 있다). */
+  _poiList() { try { if (this.game.state?.mode !== 'open') return []; const l = this.game.sys.pois?.list?.(); return Array.isArray(l) ? l : []; } catch (_) { return []; } }
   _onPoi(p, cleared) {
     if (!p) return;
     const P = this._poiList().find((x) => x.id === p.id);
@@ -218,7 +219,7 @@ export class WorldMap {
       let lv = null, sum = null;
       try { lv = g.sys.progress?.regionLevelRange?.(Rg.id) || null; } catch (_) { lv = null; }
       try { if (!lv) { const one = g.sys.progress?.regionLevel?.(Rg.id); if (Number.isFinite(one)) lv = [one, one + 4]; } } catch (_) { /* optional */ }
-      try { sum = g.sys.pois?.regionSummary?.(Rg.id) || null; } catch (_) { sum = null; }
+      try { sum = g.state?.mode === 'open' ? g.sys.pois?.regionSummary?.(Rg.id) || null : null; } catch (_) { sum = null; }
       if (!lv && sum?.level) lv = sum.level;
       return { id: Rg.id, name: Rg.name, color: Rg.palette.high, center: Rg.center, level: lv, sum, seen: land[Rg.id] ? seen[Rg.id] / land[Rg.id] : 0, known: seen[Rg.id] > 0 };
     });

@@ -372,6 +372,92 @@ section('옛 세이브와 이야기 모드');
   ok(game.loadSlot(1) === true && st().mode === 'open' && questsSystem.active().length === 0, 'back to the open save: story engine off again');
 }
 
+// ================================================================ 8b. review follow-ups (ending from state, rematch flag, shrine replays) + integration items
+section('검토 후속: 끝 카드 · 보스 재도전 · 도전 제단');
+{
+  // --- rematch must not un-kill the boss (bosses.js): the saved dead flag stays set while the rematch runs, and after an abort
+  game.player.hp = game.player.hpMax;
+  place(-280, 349);
+  await restSitesSystem.rest('first', { instant: true });
+  const A = B.arenaOf('scale'), bs = B.bosses.scale;
+  place(A.x + 2, A.z + 2);
+  ok(B.canRematch('scale') === true, 'rematch armed again by a rest');
+  ok(B.rematch('scale') === true && B.active === bs && bs.fighting, 'rematch running');
+  ok(st().flags['boss.scale.dead'] === true && B.isDead('scale') === true && bs.dead === false, 'during a rematch the saved dead flag stays set (boss object fights as alive)');
+  game.save();
+  ok(slotSummaries().find((s) => s.slot === 1)?.bosses === 4 && progressSystem.bossesDown() === 4, 'slot summary / boss count keep the boss while a rematch runs');
+  B.abort('test');
+  ok(!B.active && bs.state === 'dead' && bs.dead === true && B.isDead('scale') === true, 'failed rematch: boss stays defeated (state ' + bs.state + ')');
+  ok(B.canRematch('scale') === true, 'failed rematch can be tried again');
+  place(A.x + 3, A.z + 2); await tick(0.8);
+  ok(!B.active, 'failed rematch: walking in does not start the fight as if the boss were alive');
+  ok(progressSystem.bossesDown() === 4 && progressSystem.bossKills('scale') === 2, 'failed rematch does not change the records');
+  // progress.onLoad re-asserts the flag from progress.bosses; slot summaries count progress.bosses too
+  st().flags['boss.scale.dead'] = false;
+  { const raw = JSON.parse(JSON.stringify(st())); writeSlot(2, raw); ok(slotSummaries().find((s) => s.slot === 2)?.bosses === 4, 'slotSummaries counts progress.bosses when a dead flag is missing'); }
+  progressSystem.onLoad(st(), game);
+  ok(st().flags['boss.scale.dead'] === true, 'onLoad restores boss.<id>.dead from progress.bosses');
+
+  // --- ending derives from state (progress.js): the timer is re-armed after a reload inside the 5 s window
+  st().progress.ended = false; st().ending = null;
+  progressSystem.onLoad(st(), game); // what a reload does: the in-memory timer is gone
+  ok(progressSystem._endT === 0, 'reload clears the in-memory ending timer');
+  { const n0 = log.length; await tick(7); ok(st().progress.ended === true && st().ending === 'open' && log.slice(n0).includes('progress:ending'), 'ending re-armed from state after a reload (root down, not ended)'); }
+  ok(lootSystem.canNextCycle() === true, 'next cycle unlocked after the re-armed ending');
+  // reloaded while the card was up: ended is saved, the player stands in the root arena → moved to a surface site, next cycle stays open
+  abyssSystem.enterFloor(3, { teleport: false });
+  { const R = B.arenaOf('root'); place(R.x + 3, R.z + 2, R.y + 0.05); }
+  ok(!!game.interior && progressSystem._inRootArena() === true, 'set-up: standing in the root arena');
+  st().ending = null;
+  progressSystem.onLoad(st(), game);
+  ok(st().ending === 'open' && lootSystem.canNextCycle() === true, 'ended save: next cycle unlocked on load');
+  await tick(0.3);
+  ok(!game.interior && !physics.interior && game.player.pos.y > -100, 'ended save loaded in the root arena: moved to a surface rest site (y ' + game.player.pos.y.toFixed(0) + ')');
+  if (game.interior) abyssSystem.leave?.();
+  place(-280, 349);
+
+  // --- shrine trials: a passed shrine needs rests before it can be replayed (pois.js)
+  const { poisSystem } = await import('../src/systems/pois.js');
+  const { POIS, POI_RULES } = await import('../src/data/pois.js');
+  const ps = Object.create(poisSystem);
+  Object.assign(ps, { game, trial: null, live: new Map(), _owner: new Map(), _refreshBeams() {}, _refreshChests() {}, _discover() { return true; } });
+  const SH = POIS.find((p) => p.type === 'shrine');
+  st().pois = st().pois || {};
+  delete st().pois[SH.id];
+  ok(ps.armed(SH) === true && ps.trialRestsLeft(SH) === 0, 'fresh shrine can be started');
+  st().pois[SH.id] = { d: 1, c: 1, o: 1, r: 0 };
+  ok(ps.armed(SH) === false && ps.trialRestsLeft(SH) === POI_RULES.shrineRearmRests, 'passed shrine: locked for ' + POI_RULES.shrineRearmRests + ' rests');
+  ok(ps._startTrial(SH) === false && ps.trial === null, 'passed shrine cannot be replayed at once');
+  for (let i = 0; i < POI_RULES.shrineRearmRests - 1; i++) ps._onRest();
+  ok(ps.armed(SH) === false && ps.trialRestsLeft(SH) === 1, 'one rest short: still locked');
+  ps._onRest();
+  ok(ps.armed(SH) === true && ps.trialRestsLeft(SH) === 0, 'after enough rests the shrine opens again');
+  ps._startTrial(SH);
+  ok(ps.trial && ps.trial.P === SH, 're-armed shrine starts');
+  ps.trial = null;
+  // POI layer and bounty boards are open-mode only
+  const { bountiesSystem } = await import('../src/systems/bounties.js');
+  const bs2 = Object.create(bountiesSystem); bs2.game = game;
+  ok(ps.enabled() === true && bs2.enabled() === true, 'POIs and bounty boards run in open mode');
+  st().mode = 'story';
+  ok(ps.enabled() === false && bs2.enabled() === false && bs2.take('yeommak', 0) === false, 'POIs and bounty boards are off in story mode');
+  st().mode = 'open';
+
+  // --- integration items: reaper slot reserved for the rim hidden boss, slope bands, plain words
+  const { ENEMIES } = await import('../src/data/enemies.js');
+  ok(ENEMIES.reaper.reserve === 1 && ENEMIES.reaper.pool - ENEMIES.reaper.reserve === 2, 'reaper pool keeps one slot for the hidden boss (night reapers still use 2)');
+  ok(POIS.some((p) => p.boss?.kind === 'reaper'), 'a hidden boss uses the reaper rig');
+  const { TUNING } = await import('../src/player/tuning.js');
+  const sm = (deg) => Walker.slopeMul(Math.cos(deg * Math.PI / 180));
+  ok(sm(30) === 1 && sm(40) > 0.999, 'slopes up to 40° keep full speed');
+  ok(sm(45) > 0.7 && sm(49.9) >= TUNING.walk.climbMul - 0.01 && TUNING.walk.climbMul >= 0.55, '40–50° is a steady climb at ≥55% speed: 45° ' + sm(45).toFixed(2) + ', 50° ' + sm(49.9).toFixed(2));
+  ok(sm(53) > 0 && sm(53) < TUNING.walk.climbMul && sm(57) === 0 && sm(70) === 0, 'steeper than ~55° is blocked: 53° ' + sm(53).toFixed(2) + ', 57° ' + sm(57));
+  const { openText, plain } = await import('../src/data/strings.js');
+  ok(openText('진액 +12') === '경험치 +12' && openText('소금 +30') === '은화 +30' && openText('진액이 모자라다.') === '경험치가 모자라다.' && openText('진액 덩이') === '경험치 덩이', 'plain words: essence / salt → 경험치 / 은화');
+  ok(openText('소금물 병') === '소금물 병' && openText('소금무덤 해안') === '소금무덤 해안' && openText('소금국') === '소금국', 'plain words leave item and place names alone');
+  ok(plain({ state: { mode: 'story' } }, '진액 +12') === '진액 +12' && plain(game, '진액 +12') === '경험치 +12', 'plain() only rewrites in open mode');
+}
+
 // ================================================================ 9. XP pace
 section('경험치 곡선');
 {

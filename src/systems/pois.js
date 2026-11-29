@@ -245,8 +245,9 @@ export const poisSystem = {
     ev.on('rest', () => this._onRest());
     ev.on('player:hurt', (p) => { if (this.trial && this.trial.mode === 'nohit' && p && p.dmg > 0) this._failTrial('맞았다'); });
     ev.on('player:death', () => { if (this.trial) this._failTrial('쓰러졌다', true); });
-    ev.on('interior', (p) => { if (p?.on) { if (this.trial) this._failTrial('자리를 떠났다', true); this._setVisible(false); } else this._setVisible(true); });
+    ev.on('interior', (p) => { if (p?.on) { if (this.trial) this._failTrial('자리를 떠났다', true); this._setVisible(false); } else this._setVisible(this.enabled()); });
     this._interactables(game);
+    this._syncMode();
   },
 
   // ---------------------------------------------------------------- 상태
@@ -261,10 +262,33 @@ export const poisSystem = {
     if (!s.c) return true;
     if (P.type === 'camp') return (s.r | 0) >= R.campRearmRests;
     if (P.type === 'boss') return (s.r | 0) >= R.bossRearmRests;
+    if (P.type === 'shrine') return (s.r | 0) >= (R.shrineRearmRests ?? R.campRearmRests);
     return false;
   },
-  onNewGame(state) { this._all(state); this._resetLive(); },
-  onLoad(state) { this._all(state); this._resetLive(); },
+  /** 통과한 도전 제단을 다시 열기까지 남은 휴식 횟수(0이면 지금 도전할 수 있다). */
+  trialRestsLeft(P) {
+    const s = this.state(P.id);
+    return s.c ? Math.max(0, (R.shrineRearmRests ?? R.campRearmRests) - (s.r | 0)) : 0;
+  },
+  onNewGame(state) { this._all(state); this._syncMode(); this._resetLive(); },
+  onLoad(state) { this._all(state); this._syncMode(); this._resetLive(); },
+  /**
+   * 탐험 장소 층은 자유 탐험(state.mode 'open')에서만 돈다. 이야기 모드에서는 구조물·빛기둥·상자·이정표를 숨기고,
+   * 막는 덩어리(콜라이더)를 빼고, 상호작용·나침반 표식·지키는 적을 모두 끈다(이야기 기록에 덤 경험치·무기가 생기지 않게).
+   */
+  enabled() { return this.game?.state?.mode === 'open'; },
+  _syncMode() {
+    const on = this.enabled(), ph = this.game?.physics;
+    if (on && !this._cols) {
+      this._cols = [];
+      for (const c of this._solidSpecs || []) { const col = ph?.addCollider?.({ ...c }); if (col) this._cols.push(col); }
+    } else if (!on && this._cols) {
+      for (const c of this._cols) ph?.removeCollider?.(c);
+      this._cols = null;
+    }
+    this._setVisible(on && !ph?.interior);
+    if (!on) { if (this.trial) this._failTrial('자리를 떠났다', true); if (this.live) for (const G of [...this.live.values()]) this._dropGroup(G, true); }
+  },
   onSave(state) { this._all(state); },
   _resetLive() {
     this.live.clear(); this._owner.clear(); this.trial = null; this._bossGroup = null;
@@ -311,7 +335,8 @@ export const poisSystem = {
         im.setMatrixAt(i, _m.compose(_p.set(P.x, P.y, P.z), _q, _s.set(1, 1, 1)));
         // 막는 덩어리
         const cs = Math.cos(this._yaw[P.id]), sn = Math.sin(this._yaw[P.id]);
-        for (const [lx, lz, r, hh] of SOLIDS[type] || []) game.physics?.addCollider?.({ type: 'cyl', x: P.x + lx * cs + lz * sn, z: P.z - lx * sn + lz * cs, r, y0: P.y - 1, y1: P.y + hh, surface: 'rock', walkable: hh < 1.2 });
+        // (자리만 적어 둔다. 실제 콜라이더는 자유 탐험일 때만 _syncMode가 넣는다)
+        for (const [lx, lz, r, hh] of SOLIDS[type] || []) (this._solidSpecs || (this._solidSpecs = [])).push({ type: 'cyl', x: P.x + lx * cs + lz * sn, z: P.z - lx * sn + lz * cs, r, y0: P.y - 1, y1: P.y + hh, surface: 'rock', walkable: hh < 1.2 });
       });
       im.instanceMatrix.needsUpdate = true;
       this.meshes[type] = im;
@@ -402,7 +427,7 @@ export const poisSystem = {
   // ---------------------------------------------------------------- 상호작용
   _interactables(game) {
     if (!game.addInteractable) return;
-    const free = () => game.mode === 'play' && !game.physics?.interior && !game.ui?.modalOpen;
+    const free = () => game.mode === 'play' && !game.physics?.interior && !game.ui?.modalOpen && this.enabled();
     for (const P of POIS) {
       if (CHEST_AT[P.type]) {
         game.addInteractable({
@@ -423,8 +448,8 @@ export const poisSystem = {
         game.addInteractable({
           pos: new THREE.Vector3(P.x - 2.0 * Math.sin(yaw), P.y + 1, P.z - 2.0 * Math.cos(yaw)), radius: 3.2, priority: 0.3,
           enabled: () => free() && !this.trial,
-          label: () => `시험을 시작한다 · ${this._trialLine(P)}`,
-          onInteract: () => this._startTrial(P),
+          label: () => { const n = this.trialRestsLeft(P); return n > 0 ? `이미 통과함 · 쉼터에서 ${n}번 더 쉬면 다시 도전할 수 있다` : `시험을 시작한다 · ${this._trialLine(P)}`; },
+          onInteract: () => { if (this.trialRestsLeft(P) > 0) { sfx(game, 'uiDeny', { volume: 0.4 }); return; } this._startTrial(P); },
         });
       }
     }
@@ -480,7 +505,7 @@ export const poisSystem = {
     if (P.elite) put(P.elite[0], 0, 1, 1.5, 2.5, { affixes: P.elite[1], levelMul: 1.25, leader: true });
     if (P.boss) {
       const B = P.boss;
-      const e = put(B.kind, 0, 1, 0, 0.5, { affixes: B.affixes, levelMul: B.mul, scale: B.scale, leader: true, noBurrow: true });
+      const e = put(B.kind, 0, 1, 0, 0.5, { affixes: B.affixes, levelMul: B.mul, scale: B.scale, leader: true, noBurrow: true, reserved: true });
       if (e) {
         // 체력만 따로 더 키운다(levelMul 은 피해도 함께 올리므로 낮게 두고, 버티는 힘은 hp 배율로 준다)
         if (B.hp > 1) { e.hpMax = Math.round(e.hpMax * B.hp); e.hp = e.hpMax; e.poiseMax = Math.round(e.poiseMax * 1.25); }
@@ -488,6 +513,10 @@ export const poisSystem = {
         e.poiBoss = P.id;
         try { const row = E._eliteRow?.(e.affixNames, POI_TYPES.boss.color); if (row !== undefined) e.eTagRow = row; } catch (_) { /* 이름표는 선택 */ }
         G.boss = e;
+      } else {
+        // 우두머리가 자리를 얻지 못했다(풀이 가득): 곁의 적만 세워 두지 않고 거둔 뒤 다음 틱에 다시 시도한다
+        this._dropGroup(G, true);
+        return null;
       }
     }
     if (!G.ents.length) return null;
@@ -615,7 +644,8 @@ export const poisSystem = {
 
   // ---------------------------------------------------------------- 도전 제단
   _startTrial(P) {
-    if (this.trial) return;
+    if (this.trial) return false;
+    if (!this.armed(P)) return false; // 이미 통과했고 아직 충분히 쉬지 않았다(곧바로 되풀이해 보상을 받지 못하게)
     const g = this.game, T = P.trial;
     this._discover(P, 'near');
     this.trial = { P, mode: T.mode, wave: -1, ents: [], t: T.time || 0, total: T.time || 0, gap: 0.8, done: false, kills: 0, need: T.waves.reduce((a, w) => a + w.reduce((b, k) => b + k[1], 0), 0) };
@@ -683,7 +713,7 @@ export const poisSystem = {
   _onRest() {
     const A = this._all();
     for (const P of POIS) {
-      if (P.type !== 'camp' && P.type !== 'boss') continue;
+      if (P.type !== 'camp' && P.type !== 'boss' && P.type !== 'shrine') continue;
       const s = A[P.id];
       if (s && s.c) s.r = (s.r | 0) + 1;
     }
@@ -697,7 +727,7 @@ export const poisSystem = {
     const pl = this.game.player;
     const best = this._best || (this._best = [null, null, null]), bd = this._bestD || (this._bestD = [0, 0, 0]);
     best[0] = best[1] = best[2] = null; bd[0] = bd[1] = bd[2] = Infinity;
-    if (!clear && pl && !this.game.physics?.interior) {
+    if (!clear && pl && !this.game.physics?.interior && this.enabled()) {
       for (const P of POIS) {
         const s = this.state(P.id);
         if (!s.d) continue;
@@ -719,6 +749,7 @@ export const poisSystem = {
   // ---------------------------------------------------------------- 매 프레임
   update(dt, game) {
     if (game.mode !== 'play' || !game.player) return;
+    if (!this.enabled()) return; // 이야기 모드: 장소 층 전체가 꺼져 있다
     if (this.trial) this._tickTrial(dt);
     this._scanT -= dt;
     if (this._scanT <= 0) { this._scanT = 0.25; this._scan(game); }

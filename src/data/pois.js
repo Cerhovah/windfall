@@ -25,6 +25,7 @@ export const POI_RULES = {
   spawnR: 75,           // 이 안에 들어오면 지키는 적이 나온다
   despawnR: 140,        // 싸우지 않는 채로 이만큼 멀어지면 거둔다
   campRearmRests: 3,    // 야영지: 소탕한 뒤 쉼터에서 이만큼 쉬면 적이 다시 모인다(상자 보상은 한 번뿐)
+  shrineRearmRests: 3,  // 도전 제단: 통과한 뒤 쉼터에서 이만큼 쉬어야 다시 도전할 수 있다(보상은 repeatMul)
   bossRearmRests: 6,    // 숨은 우두머리: 다시 나오지만 고유 보상은 한 번뿐
   vistaRevealR: 380,    // 전망 지점이 밝히는 반지름
   beamShowR: 460,       // 빛기둥이 보이는 거리

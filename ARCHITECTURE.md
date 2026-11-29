@@ -82,6 +82,7 @@ init 순서: playerFx, villages, nature, dialog, npcs, **stats, items, contracts
 - `state.mode`: `'open'`(새 게임 기본, 이야기 없음) | `'story'`(10화 이야기, 옛 세이브). 판별은 `import { isOpen, chapterEq } from './progress.js'`.
 - `isOpenWorld()`, `tier()` 1~6, `chapterEq()`, `regionLevel(id)`, `bossesDown()`, `discoverRegion(id)`, `abyssOpen()`, `objectives()`, `ui()`, `xpDrop()`.
 - 시스템은 `state.chapter`·`q.Mxx`를 직접 읽지 않고 이 서비스에 묻는다. 이야기 엔진의 스위치는 `quests.storyOn()` 하나다.
+- 화면 낱말: `src/data/strings.js`의 `plain(game, text)`(자유 탐험에서 진액 → 경험치, 소금 → 은화, 숙성 → 레벨). `ui.toast`와 `hud.loot`는 이미 거친다. 그 밖의 화면 글은 직접 불러 쓴다.
 - 자유 탐험의 성장: `stats.canLevelUp()`, `stats.levelUp(statId)`, `stats.openLevelUp()`. 죽음: `regression`의 짧은 갈래(`death:respawn`).
 
 ## 6. 파일 소유 (자기 파일만 수정. 공용 파일은 "통합 요청"으로 보고)

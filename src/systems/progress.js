@@ -29,6 +29,7 @@ export const OPEN_START_SITE = 'first';
 export const OPEN_START_HOUR = 9;
 export const OPEN_PLAYER_NAME = '여행자';
 const TIER_CHAPTER = [3, 4, 6, 7, 9, 10];
+const END_DELAY = 5; // 최종 보스를 쓰러뜨린 뒤 끝 카드가 뜨기까지(초)
 const HAS_DOM = typeof document !== 'undefined' && typeof document.createElement === 'function';
 
 /** 자유 탐험 모드인가. state.mode가 없으면(옛 세이브·테스트용 state) 이야기 모드다. */
@@ -147,7 +148,7 @@ export const progressSystem = {
     P.regions.push(id);
     const R = REGIONS[id], lv = this.regionLevelRange(id);
     this.game.events.emit('region:discover', { id, name: R?.name || '', level: lv[0] });
-    if (!silent && this.isOpenWorld()) this.game.ui?.showBanner?.(R?.name || '', `권장 레벨 ${lv[0]}~${lv[1]}`, 3.2);
+    // 지역 이름 띠는 collect가 한 번만 띄운다(처음이면 '발견: ○○' + 권장 레벨). 여기서 또 띄우면 띠가 두 번 바뀐다.
     this._checkTier();
     return true;
   },
@@ -163,7 +164,7 @@ export const progressSystem = {
     if (P.bosses[id] === 1 && b === ABYSS_BOSSES_NEEDED && id !== 'root') {
       this.game.sys.hud?.loot?.({ tier: 'epic', tag: '최종 던전', text: '깊은목이 열렸다', sub: '섬 한가운데 구덩이로 내려간다', big: true });
     }
-    if (id === 'root' && !P.ended) this._endT = 5;
+    if (id === 'root' && !P.ended) this._endT = END_DELAY;
   },
   _checkTier() {
     const t = this.tier();
@@ -212,7 +213,7 @@ export const progressSystem = {
   },
   onNewGame(state, game) {
     this._P(state);
-    this._endT = 0; this._questKey = null; this._wKey = ''; this._lastTier = tierOfState(state);
+    this._endT = 0; this._loadedEnded = false; this._questKey = null; this._wKey = ''; this._lastTier = tierOfState(state);
     this._hideHint();
     this._syncHudMode();
   },
@@ -226,8 +227,41 @@ export const progressSystem = {
       if (game.player?.abilities) game.player.abilities.cloak = true;
       for (const id of MAIN_BOSSES) if (state.flags['boss.' + id + '.dead'] && !(P.bosses[id] > 0)) P.bosses[id] = 1;
       for (const id of state.rest?.visited || []) P.sites[id] = true;
+      // 쓰러뜨린 보스의 플래그를 다시 세운다(재도전 중에 저장된 기록이 보스를 되살리지 않게)
+      for (const id of MAIN_BOSSES) if (P.bosses[id] > 0 && !state.flags['boss.' + id + '.dead']) state.flags['boss.' + id + '.dead'] = true;
+      // 끝을 본 기록: '다음 회차'가 열려 있어야 한다. 카드가 떠 있을 때 닫은 기록이면 최종 던전 바닥에서 시작하지 않게 지상으로 올린다(update에서).
+      if (P.ended && !state.ending) state.ending = 'open';
+      this._loadedEnded = !!P.ended;
     }
     this._syncHudMode();
+  },
+  /** 끝 카드의 조건을 기록에서 다시 읽는다: 뿌리를 쓰러뜨렸는데 아직 끝을 보지 않았으면 타이머를 건다(불러오기·일시정지로 타이머가 사라져도 다시 걸린다). */
+  _armEnding() {
+    if (this._endT > 0 || !this.isOpenWorld()) return false;
+    const P = this._P();
+    if (P.ended || !this.bossDown('root')) return false;
+    this._endT = END_DELAY;
+    return true;
+  },
+  /** 최종 던전(뿌리의 자리) 안에 서 있는가 */
+  _inRootArena() {
+    const g = this.game, p = g.player;
+    if (!p || !(g.interior || g.physics?.interior)) return false;
+    let A = null;
+    try { A = g.sys.abyss?.arena?.(4) || null; } catch (_) { A = null; }
+    if (!A) return !!g.interior?.abyss;
+    return Math.hypot(p.pos.x - A.x, p.pos.z - A.z) < (A.r || 30) + 12 && Math.abs(p.pos.y - A.y) < 40;
+  },
+  /** 마지막으로 쉰 지상 쉼터(없으면 끝불 오두막)로 돌려보낸다. 최종 던전 바닥에 갇히지 않게. */
+  _toSurface() {
+    const g = this.game;
+    try {
+      const RS = g.sys.restSites, last = RS?.lastSite?.();
+      const target = last && last.interior == null ? last.id : 'endfire';
+      RS?.discover?.(target);
+      if (g.interior || g.physics?.interior) RS?.placePlayer?.(target);
+      return target;
+    } catch (e) { console.error('[progress ending]', e); return null; }
   },
 
   // ------------------------------------------------------------------ 끝(자유 탐험): 최종 보스를 쓰러뜨린 뒤의 카드
@@ -260,12 +294,7 @@ export const progressSystem = {
     const leave = () => {
       close();
       // 최종 던전 바닥에 갇히지 않게 마지막으로 쉰 지상 쉼터로 돌려보낸다
-      try {
-        const RS = g.sys.restSites, last = RS?.lastSite?.();
-        const target = last && last.interior == null ? last.id : 'endfire';
-        RS?.discover?.(target);
-        if (g.interior) RS?.placePlayer?.(target);
-      } catch (e) { console.error('[progress ending]', e); }
+      this._toSurface();
       g.save?.();
     };
     btns.append(mk('계속 탐험', leave));
@@ -362,10 +391,16 @@ export const progressSystem = {
     if (!isOpen(game)) return;
     if (this.hintEl && this._hintT > 0 && game.mode === 'play') { this._hintT -= dt; if (this._hintT <= 0) this.hintEl.classList.remove('on'); }
     if (game.mode !== 'play') return;
+    if (this._loadedEnded) {
+      // 끝을 본 기록을 최종 던전 바닥에서 불러왔다(끝 카드가 떠 있을 때 닫았다): 지상 쉼터로 올린다
+      this._loadedEnded = false;
+      if (this._inRootArena() && !game.sys.bosses?.active) { this._toSurface(); game.save?.(); }
+    }
     if (this._endT > 0 && !game.ui?.modalOpen && !game.sys.bosses?.active && game.player?.state !== 'dead') { this._endT -= dt; if (this._endT <= 0) this._showEnding(); }
     this._t -= dt;
     if (this._t > 0) return;
     this._t = 0.5;
+    this._armEnding();
     const p = game.player;
     if (p && !game.interior && !game.physics?.interior) {
       let r = -1;

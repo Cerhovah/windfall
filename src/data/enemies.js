@@ -184,7 +184,7 @@ export const ENEMIES = {
     id: 'reaper', name: '거둠이', grade: '회수 담당', model: 'reaper', regions: [0, 1, 2, 3, 4, 5],
     hp: 420, atk: 34, poiseMax: 140, armor: 30, speed: 5.5, walk: 3.0, essence: 220,
     sense: { sight: 20, sound: 1.2, smell: true }, radius: 0.6, height: 2.8, group: [1, 1], leash: 80, turn: 3.4,
-    elite: true, night: true, maleum: true, pool: 2,
+    elite: true, night: true, maleum: true, pool: 3, reserve: 1, // reserve: 숨은 우두머리(탐험 장소)만 쓰는 자리. 밤 거둠이 둘이 살아 있어도 우두머리는 반드시 나온다
     desc: '밤마다 등불을 들고 단내를 맡으러 나온다. 마름이 부리는 회수 담당.',
     attacks: [
       { id: 'scythe1', windup: 0.8, active: 0.16, recovery: 0.3, dmg: 34, poiseDmg: 26, armor: 40, range: 3.2, arc: 150, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.16 }, tags: ['weapon'], pose: 'sweep', next: 'scythe2', weight: 3 },

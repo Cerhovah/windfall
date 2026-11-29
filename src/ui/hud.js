@@ -141,31 +141,7 @@ export const hudSystem = {
     game.events.on('enemy:call', (p) => this.cue('지원을 부른다', { pos: p?.pos || p?.enemy?.pos, key: 'call', tone: 'warn' }));
     game.events.on('director:ambush', (p) => this.cue('적이 더 온다', { pos: p?.pos, key: 'more', tone: 'warn' }));
     game.events.on('director:reinforce', (p) => this.cue('적이 더 온다', { pos: p?.pos, key: 'more', tone: 'warn' }));
-    // 지역 이름 띠: 나침반 아래에 작게 2.5초. 처음 들어선 지역은 '발견'을 붙이고 소리를 낸다.
-    const onRegion = (e) => this._regionBanner(e);
-    game.events.on('region:enter', onRegion);
-    game.events.on('region:discover', onRegion);
-  },
-  _regionBanner(e) {
-    const game = this.game, ui = game.ui, id = e?.id;
-    if (!ui?.banner || !Number.isFinite(id)) return;
-    let first = false;
-    try { first = (game.sys.screens?.map?.regionSeen?.(id) ?? 9) < 2; } catch (_) { first = false; }
-    if (first) this._regionFirst = id;
-    clearTimeout(this._regionT);
-    // 다른 시스템이 같은 틱에 띠를 띄운 뒤에 손본다
-    this._regionT = setTimeout(() => {
-      const el = ui.banner, title = el.querySelector('.b-title');
-      if (!el.classList.contains('show') || !title) return;
-      const name = e.name || title.textContent;
-      if (this._regionFirst === id) {
-        this._regionFirst = null;
-        title.textContent = `발견: ${name}`;
-        try { game.audio?.sfx?.('discover', { volume: 0.35 }); } catch (_) { /* optional sound */ }
-      }
-      clearTimeout(ui._bannerTimer);
-      ui._bannerTimer = setTimeout(() => el.classList.remove('show'), 2500);
-    }, 0);
+    // 지역 이름 띠의 주인은 collect 하나다(처음이면 '발견: ○○', 아니면 이름만). 여기서는 다른 띠를 고쳐 쓰지 않는다.
   },
   /** 지도 쪽 표식 목록이 바뀌면 나침반의 DOM을 맞춘다(0.5초에 한 번쯤). */
   _syncNav(list) {
