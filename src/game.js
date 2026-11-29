@@ -165,6 +165,9 @@ export class Game {
     this.ui.setScreen(null);
     this.hudVisible = true;
     this.events.emit('game:play', {});
+    // Pooled effects (elite name tags and markers, drop pillars, weapon-skill sparks...) sit invisible in the scene until first used;
+    // without this each first use links its shader program on that frame (a one-off 10-50 ms hitch in the middle of a fight).
+    try { this.renderer.compile(this.scene, this.camera); } catch (_) { /* no GL context (tests) */ }
     this.requestLock();
   }
 
