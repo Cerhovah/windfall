@@ -357,6 +357,8 @@ export const restSitesSystem = {
     try {
       await g.ui?.fade?.(true, true);
       this.placePlayer(S.id);
+      // 자유 탐험: 던전 안 쉼터에서 지상으로 나오면 되살아나는 곳도 지상으로 옮긴다
+      if (isOpen(g) && S.interior == null && this.lastSite()?.interior != null && g.state.rest) g.state.rest.last = S.id;
       g.events.emit('fasttravel', { site: S.id });
       await this.timeline.wait(0.4);
       g.ui?.fade?.(false, true);

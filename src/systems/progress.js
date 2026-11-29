@@ -266,6 +266,7 @@ export const progressSystem = {
       const RS = g.sys.restSites, last = RS?.lastSite?.();
       const target = last && last.interior == null ? last.id : 'endfire';
       RS?.discover?.(target);
+      if (g.state.rest && (!last || last.interior != null)) g.state.rest.last = target;
       if (g.interior || g.physics?.interior) RS?.placePlayer?.(target);
       return target;
     } catch (e) { console.error('[progress ending]', e); return null; }
