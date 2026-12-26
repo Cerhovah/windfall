@@ -287,7 +287,7 @@ export const SPAWN_ZONES = [
   { id: 'f0a', region: 0, x: -370, z: 410, r: 55, n: 3, table: [['chaff', 3, 4], ['unripe', 1, 1.5]],
     open: [['chaff', 2, 2.6], ['unripe', 1.5, 2.2]] },
   { id: 'f0b', region: 0, x: -440, z: 530, r: 70, n: 4, table: [['chaff', 3, 4], ['shell', 1, 0.8], ['unripe', 1, 1.5]],
-    open: [['chaff', 1.2, 1.6], ['shell', 1.5, 1.4], ['unripe', 1.5, 2]] },
+    open: [['chaff', 1.1, 1.5], ['shell', 1.6, 1.6], ['unripe', 1.5, 1.8]] },
   { id: 'f0c', region: 0, x: -630, z: 420, r: 80, n: 4, table: [['chaff', 2, 3], ['shell', 2, 1.5]],
     open: [['chaff', 1, 1.4], ['shell', 2, 1.8], ['unripe', 1, 1.4]] },
   { id: 'f0d', region: 0, x: -470, z: 770, r: 70, n: 3, table: [['unripe', 2, 2.5], ['chaff', 2, 3]],
@@ -296,7 +296,7 @@ export const SPAWN_ZONES = [
   { id: 'f0f', region: 0, x: -250, z: 530, r: 80, n: 3, table: [['chaff', 2, 3], ['unripe', 1, 1.5]],
     open: [['chaff', 1.5, 2], ['unripe', 1.2, 1.7]] },
   { id: 'f0g', region: 0, x: -520, z: 330, r: 70, n: 3, table: [['chaff', 2, 3], ['shell', 1, 0.8]],
-    open: [['chaff', 1.2, 1.6], ['shell', 1.3, 1.2], ['unripe', 1, 1.4]] },
+    open: [['chaff', 1.2, 1.6], ['shell', 1.4, 1.4], ['unripe', 1, 1.3]] },
   // 1 소금무덤 해안
   { id: 'c1a', region: 1, x: 500, z: 540, r: 70, n: 4, table: [['crab', 3, 2.5], ['unripe', 1, 1.5], ['chaff', 0.6, 1.2]] },
   { id: 'c1b', region: 1, x: 660, z: 330, r: 60, n: 3, table: [['crab', 2, 2], ['shell', 1, 0.8]] },

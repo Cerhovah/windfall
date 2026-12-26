@@ -6,7 +6,7 @@ import {
   ENEMIES, ENEMY_IDS, REGION_MUL, AI, SPAWN_ZONES, SPAWN_EXCLUDE, REST_FALLBACK, VILLAGE_FALLBACK,
   scaleStats, senseCheck, pickAttack, AttackTokens, decayPoise, isNightHour, nightIndex, isBloodMoonNight, buildSpawnSites, clockHpMul,
   AFFIXES, AFFIX_IDS, AFFIX_ROLL, TACTICS, rollAffixes, affixAllowed, eliteChance, eliteEssence, assignRoles, habitStyle, pickTrick, attackVariant, moraleRoll, staggerContact, mulberry,
-  cycleMul, CYCLE_MUL, tableRole,
+  cycleMul, CYCLE_MUL, tableRole, zoneTable, openGroupCap, hashStr, pickKind, groupSize, OPEN_MAX_KINDS,
 } from '../src/data/enemies.js';
 import { enemiesSystem as E, FLASH_LEAD } from '../src/systems/enemies.js';
 import { dejaSystem } from '../src/systems/deja.js';
@@ -561,13 +561,19 @@ section('무리 전술(FSM)');
   const stub = game.sys.director;
   // 측면: 등 뒤 호로 돌아 들어간다
   E._endFight(); p.pos.set(0, 0, 0); p.yaw = 0; p.hp = p.hpMax; p.attack = null;
-  const sh = E.spawn('shell', 0, 4, { aggro: true, tagName: '박정우' });
-  const f1 = E.spawn('chaff', 1.5, 5, { aggro: true, noBurrow: true }), f2 = E.spawn('chaff', -1.5, 5, { aggro: true, noBurrow: true });
-  let behind = 0, roles = new Set();
-  stepH(9, () => { for (const f of [sh, f1, f2]) { roles.add(f.role); if (f.alive && f.role === 'flank' && Math.abs(ST.angDiff(p.yaw, Math.atan2(f.pos.x - p.pos.x, f.pos.z - p.pos.z))) > 100 * Math.PI / 180) behind++; } });
-  ok(sh.role === 'front' || f1.role === 'front' || f2.role === 'front', '정면 1');
-  ok(roles.has('flank'), '쭉정이가 측면 역할을 맡는다');
-  ok(behind > 30, '측면이 플레이어 등 뒤로 돈다: ' + behind + '프레임');
+  // 한 판만 보면 난수에 따라 30번에 한 번쯤 등 뒤에 못 간다(고치기 전 코드도 시드 1에서 실패했다). 여섯 판을 함께 본다.
+  const behinds = [];
+  for (let round = 0; round < 6; round++) {
+    E.despawnAll(); E._endFight(); p.pos.set(0, 0, 0); p.yaw = 0; p.hp = p.hpMax; p.attack = null;
+    const sh = E.spawn('shell', 0, 4, { aggro: true, tagName: '박정우' });
+    const f1 = E.spawn('chaff', 1.5, 5, { aggro: true, noBurrow: true }), f2 = E.spawn('chaff', -1.5, 5, { aggro: true, noBurrow: true });
+    let behind = 0; const roles = new Set();
+    stepH(9, () => { for (const f of [sh, f1, f2]) { roles.add(f.role); if (f.alive && f.role === 'flank' && Math.abs(ST.angDiff(p.yaw, Math.atan2(f.pos.x - p.pos.x, f.pos.z - p.pos.z))) > 100 * Math.PI / 180) behind++; } });
+    if (round === 0) { ok(sh.role === 'front' || f1.role === 'front' || f2.role === 'front', '정면 1'); ok(roles.has('flank'), '쭉정이가 측면 역할을 맡는다'); }
+    behinds.push(behind);
+  }
+  const bMean = behinds.reduce((a, b) => a + b, 0) / behinds.length;
+  ok(bMean > 150 && behinds.filter((b) => b > 30).length >= 4, '측면이 플레이어 등 뒤로 돈다: ' + behinds.join(', ') + '프레임');
   // 접촉 시각: 두 공격이 같은 순간에 닿지 않는다
   E.despawnAll(); E._endFight(); p.pos.set(0, 0, 0); p.hp = p.hpMax;
   stub._tok = 3;
@@ -1337,6 +1343,178 @@ section('연출가 장소 검사 (지형 bake)');
     E.spawning = true; game.sys.director = undefined;
   }
   E.despawnAll();
+}
+
+// ------------------------------------------------------------ 비탈 조향
+section('비탈 조향 (지형 bake)');
+{
+  const D = 180 / Math.PI, slope = (x, z) => Math.acos(Math.min(1, normal(x, z, 1.5).y)) * D;
+  // 표본: 기울기를 따라 25 m 올라가는 길. 가장 가파른 곳이 33~40°이고 그런 구간이 10 m 넘게 이어진다.
+  const cases = [];
+  for (let x = -900; x <= 900; x += 9) for (let z = -900; z <= 900; z += 9) {
+    if (!(height(x, z) > 2)) continue;
+    const n = normal(x, z, 1.5), l = Math.hypot(n.x, n.z); if (l < 1e-4) continue;
+    const ux = -n.x / l, uz = -n.z / l, tx = x + ux * 25, tz = z + uz * 25;
+    if (!(height(tx, tz) > 2)) continue;
+    let hi = 0, m = 0;
+    for (let i = 0; i <= 25; i++) { const s = slope(x + ux * i, z + uz * i); hi = Math.max(hi, s); if (s >= 33 && s <= 40) m++; }
+    if (hi >= 33 && hi <= 40 && m >= 10) cases.push([x, z, tx, tz]);
+  }
+  ok(cases.length >= 100, '33~40° 비탈 표본 ' + cases.length);
+  const des = new THREE.Vector3();
+  const climb = (speed) => {
+    let n = 0, steep = 0;
+    for (const [x, z, tx, tz] of cases) {
+      const a = { pos: new THREE.Vector3(x, height(x, z), z), vel: new THREE.Vector3(), yaw: 0, radius: 0.45, height: 1.6 };
+      for (let t = 0; t < 25; t += 1 / 60) {
+        ST.seek(a, tx, tz, speed, des); ST.steerMove(a, des, 1 / 60, null, { accel: 9 });
+        if (slope(a.pos.x, a.pos.z) > 45) steep++;
+        if (Math.hypot(a.pos.x - tx, a.pos.z - tz) < 2) { n++; break; }
+      }
+    }
+    return { n, steep };
+  };
+  const s3 = climb(3), s8 = climb(8);
+  console.log(`  25 m 오르막 도달: 속도 3 → ${s3.n}/${cases.length}, 속도 8 → ${s8.n}/${cases.length} (고치기 전 속도 8은 3할 아래)`);
+  ok(s3.n >= cases.length * 0.9 && s8.n >= cases.length * 0.9, '33~40° 비탈: 속도 3·8 모두 9할 넘게 닿는다');
+  ok(s3.steep === 0 && s8.steep === 0, '오르는 동안 45°를 넘는 곳에 서지 않는다');
+  // 막는 것은 그대로 막는다
+  let up = 0, upOld = 0, over = 0, overN = 0, drop = 0, dropN = 0;
+  for (let x = -900; x <= 900; x += 17) for (let z = -900; z <= 900; z += 17) {
+    const y = height(x, z); if (!(y > 2)) continue;
+    const n = normal(x, z, 1.5), l = Math.hypot(n.x, n.z); if (l < 1e-4) continue;
+    const ux = -n.x / l, uz = -n.z / l;
+    for (const run of [2.45, 4.2]) {
+      const qx = x + ux * run, qz = z + uz * run, qy = height(qx, qz);
+      if (qy - y > 0.05 && slope(qx, qz) > 42.5) { overN++; if (ST.blockedAt(null, qx, qz, y, 0.4, 1.6, {}, run) === 2) over++; }
+      else if (qy - y > 1.2 && qy - y < run * 0.8 && slope(qx, qz) < 41) { if (ST.blockedAt(null, qx, qz, y, 0.4, 1.6, {}, run) === 0) up++; if (ST.blockedAt(null, qx, qz, y, 0.4, 1.6, {}) === 2) upOld++; }
+      const dx = x - ux * run, dz = z - uz * run, dy = height(dx, dz);
+      if (y - dy > 4 && dy > 1) { dropN++; if (ST.blockedAt(null, dx, dz, y, 0.4, 1.6, { noDrop: 4 }, run) === 2) drop++; }
+    }
+  }
+  ok(overN > 50 && over === overN, `42°를 넘는 비탈은 막힌다: ${over}/${overN}`);
+  ok(dropN > 5 && drop === dropN, `4 m 넘는 낙차는 막힌다: ${drop}/${dropN}`);
+  ok(up > 50 && upOld === up, `run을 주면 걸을 수 있는 오르막 ${up}곳이 열리고, 안 주면 예전처럼 막힌다(${upOld})`);
+  // 벽: 비탈 위의 벽도, 평지의 벽도 막는다
+  const [wx, wz, tx, tz] = cases[0], dl = Math.hypot(tx - wx, tz - wz), px = wx + (tx - wx) / dl * 3, pz = wz + (tz - wz) / dl * 3;
+  const wall = physics.addCollider({ type: 'cyl', x: px, z: pz, r: 1.2, y0: height(px, pz) - 1, y1: height(px, pz) + 1.4, walkable: false });
+  ok(ST.blockedAt(physics, px, pz, height(wx, wz), 0.4, 1.6, {}, 3) === 1, '비탈 위쪽 벽: 막힘');
+  physics.removeCollider(wall);
+}
+
+// ------------------------------------------------------------ 섬광 간격
+section('파고드는 공격의 섬광 간격');
+{
+  const HX = -440, HZ = 530, DT = 1 / 60;
+  game.sys.director = undefined; game.sky.hours = 12;
+  const oldCombat = game.sys.combat; let hitAt = -1, now = 0;
+  game.sys.combat = { hitPlayer() { if (hitAt < 0) hitAt = now; return { result: 'hit' }; } };
+  E.spawning = false;
+  const trial = (kind, id, d0, sp, wait) => {
+    E.despawnAll(); E.tokens.clear(); p.setState('idle'); p.hp = p.hpMax; p.iframe = 0;
+    p.pos.set(HX, physics.groundAt(HX, HZ, 9999).y, HZ); p.vel.set(0, 0, 0);
+    const e = E.spawn(kind, HX, HZ + d0, { aggro: true, noBurrow: true, affixes: false, yaw: Math.PI, scale: 1 });
+    const a = e.def.attackById[id], wu0 = a.windup; let flash = -1, sync = true, kBack = false, k = 0;
+    e.token = true; E._startAttack(e, a); hitAt = -1; let fa = e.flashAt, later = false;
+    for (let t = DT; t < 5 && hitAt < 0 && e.attack === a && e.atkPhase !== 'recovery'; t += DT) {
+      now = t;
+      const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d = Math.hypot(dx, dz) || 1, s = t < wu0 * wait || (sp > 0 && d < 1) ? 0 : sp;
+      p.vel.set(dx / d * s, 0, dz / d * s); p.pos.x += p.vel.x * DT; p.pos.z += p.vel.z * DT; p.pos.y = physics.groundAt(p.pos.x, p.pos.z, p.pos.y + 2).y;
+      E.update(DT, game);
+      if (e.attack !== a) break;
+      if (!e.flashDone && e.flashAt > fa + 1e-6) later = true;
+      if (!e.flashDone) {
+        fa = Math.min(fa, e.flashAt);
+        // 남은 시간으로 본 접촉은 섬광 + 0.40초보다 이르지 않고, 일정하게 다가오는 동안에는 꼭 맞는다(돌진이 시작되면 가속하는 만큼 접촉이 조금 늦다)
+        const at = (e.atkPhase === 'active' ? e.windup : 0) + e.atkT, slack = e.contactAt - E.time - (e.flashAt + FLASH_LEAD - at);
+        if (slack < -0.02 || (e.atkPhase === 'windup' && wait === 0 && sp >= 0 && d > 1.5 && e.flashAt > 0.02 && slack > 0.02)) sync = false;
+      }
+      if (e.atkPhase === 'windup') { if (e.atkK < k - 1e-9) kBack = true; k = e.atkK; }
+      if (e.flashDone && flash < 0) flash = t;
+    }
+    return { hit: hitAt >= 0, lead: hitAt < 0 ? null : flash < 0 ? 0 : hitAt - flash, later, sync, kBack };
+  };
+  const MOVES = [['chaff', 'pounce', [2.8, 3.6, 4.4]], ['wolf', 'leap', [3.2, 4.4, 5.6]], ['pilgrim', 'rush', [2.7, 3.8, 5]], ['hunter', 'h_run', [3.4, 4.4, 5.6]], ['deer', 'charge', [5, 9, 14]]];
+  for (const [kind, id, ds] of MOVES) {
+    let min = 9, hitsN = 0, later = 0, sync = 0, back = 0, n = 0; const by = {};
+    for (const sp of [0, 2.2, 4.2, 6.8, -2.2, -4.2, -6.8]) for (const d0 of ds) for (const wait of [0, 0.3, 0.7]) {
+      const r = trial(kind, id, d0, sp, wait); n++;
+      if (r.later) later++; if (!r.sync) sync++; if (r.kBack) back++;
+      if (r.hit) { hitsN++; min = Math.min(min, r.lead); by[sp] = Math.min(by[sp] ?? 9, r.lead); }
+    }
+    console.log(`  ${kind}.${id}: 닿은 ${hitsN}/${n}회, 가장 짧은 간격 ` + Object.entries(by).sort((a, b) => a[0] - b[0]).map(([s, v]) => `${s}m/s ${v.toFixed(2)}`).join(' · '));
+    ok(hitsN >= 30 && min >= 0.38, `${kind}.${id}: 다가오든 물러나든(0~6.8 m/s) 섬광이 접촉보다 0.38초 이상 앞선다 (${min.toFixed(2)})`);
+    ok(later === 0, `${kind}.${id}: 섬광은 늦춰지지 않는다`);
+    ok(sync === 0, `${kind}.${id}: contactAt과 flashAt이 함께 바뀐다`);
+    ok(back === 0, `${kind}.${id}: 예비동작 자세가 되감기지 않는다`);
+  }
+  game.sys.combat = oldCombat; E.spawning = true; p.vel.set(0, 0, 0);
+  E.despawnAll();
+}
+
+// ------------------------------------------------------------ 자유 탐험 구역 표
+section('자유 탐험 구역 표');
+{
+  // 이야기 모드의 지점(위치·구역·표)은 고치기 전(79f175d)과 한 글자도 다르지 않다
+  const story = sites.filter((s) => !s.openOnly);
+  const h = hashStr(story.map((s) => `${s.id}|${s.zone}|${s.region}|${s.x.toFixed(4)}|${s.z.toFixed(4)}|${+s.elite}${+s.bloodOnly}|${JSON.stringify(s.table)}`).join('\n'));
+  ok(story.length === 87 && h === 1060126466, `이야기 지점 해시 ${h} (${story.length}곳)`);
+  // 구성: 낮 가중치 × 무리 크기 × 지점 수
+  const mean = (def, night, region, open) => { const [a, b] = def.group; let s = 0; for (let i = a; i <= b; i++) { let v = groupSize({ ...def, group: [i, i] }, night, () => 0); v = Math.min(night && def.swarm ? b + 1 : b, v); s += open ? openGroupCap(def.id, region, v) : v; } return s / (b - a + 1); };
+  const mix = (region, open, night) => {
+    const body = {}; let xp = 0, n = 0;
+    for (const z of SPAWN_ZONES) {
+      if (z.region !== region || z.elite) continue;
+      const t = zoneTable(z, open), w = t.reduce((a, q) => a + q[night ? 2 : 1], 0);
+      for (const q of t) { const d = ENEMIES[q[0]], m = q[night ? 2 : 1] / w * z.n * mean(d, night, region, open); body[q[0]] = (body[q[0]] || 0) + m; n += m; xp += m * d.essence; }
+    }
+    return { share: (body.chaff || 0) / n, xp, n };
+  };
+  for (let r = 0; r < 6; r++) {
+    const a = mix(r, false, false), b = mix(r, true, false), an = mix(r, false, true), bn = mix(r, true, true);
+    console.log(`  지역 ${r}: 쭉정이 ${(a.share * 100).toFixed(0)}% → ${(b.share * 100).toFixed(0)}% (밤 ${(an.share * 100).toFixed(0)}% → ${(bn.share * 100).toFixed(0)}%) · 지역 경험치 ${((b.xp / a.xp - 1) * 100).toFixed(1)}% (밤 ${((bn.xp / an.xp - 1) * 100).toFixed(1)}%)`);
+    ok(b.share <= (r === 0 ? 0.65 : 0.5) + 1e-9, `지역 ${r} 쭉정이 비율 ${(b.share * 100).toFixed(1)}%`);
+    ok(Math.abs(b.xp / a.xp - 1) <= 0.15 && Math.abs(bn.xp / an.xp - 1) <= 0.15, `지역 ${r} 경험치 총량은 지금과 15% 안`);
+  }
+  for (const z of SPAWN_ZONES) {
+    if (z.open) ok(z.open.every((t) => t[1] > 0 && t[2] > 0 && (ENEMIES[t[0]].regions.includes(z.region) || ENEMIES[t[0]].openRegions?.includes(z.region))), `${z.id} 자유 탐험 표의 종류는 그 지역에 산다`);
+    ok(z.table.every((t) => t[0] !== 'backwalker'), `${z.id} 이야기 표에는 거꾸로 걷는 것이 없다`);
+  }
+  ok(ENEMIES.backwalker.regions.length === 0 && ENEMIES.backwalker.openRegions.join() === '3,5', '거꾸로 걷는 것: regions [], openRegions [3, 5]');
+  for (let n = 1; n <= 7; n++) { ok(openGroupCap('chaff', 1, n) === n && openGroupCap('chaff', 2, n) === Math.min(4, n) && openGroupCap('wolf', 4, n) === n, '무리 상한 ' + n); }
+  ok(SPAWN_ZONES[SPAWN_ZONES.length - 1].id === 'e5' && ENEMIES.reaper.reserve === 1 && ENEMIES.reaper.pool - ENEMIES.reaper.reserve === 2, 'e5는 맨 뒤, 거둠이 풀은 그대로');
+
+  // 모드에 따라 실체화가 달라진다. 지점은 한 번만 만들어 두고 모드를 바꾼다.
+  const mode0 = game.state.mode, day0 = game.sky.day, hr0 = game.sky.hours;
+  const walk = (mode, list, hours, day) => {
+    game.state.mode = mode; game.sky.hours = hours; game.sky.day = day; E.onNewGame({});
+    const kinds = {}; let big = 0, maxKinds = 0, reap = 0;
+    for (const s of list) {
+      E.despawnAll(); p.teleport(s.x + 12, undefined, s.z); p.hp = p.hpMax; E._siteT = 0; E.update(1 / 60, game);
+      for (const q of E.sites) if (q.realized) { if (q.kind === 'reaper') reap++; else if (q === s) { kinds[q.kind] = (kinds[q.kind] || 0) + 1; if (q.kind === 'chaff') big = Math.max(big, q.members.length); } }
+      maxKinds = Math.max(maxKinds, new Set(E.ents.map((e) => e.kind)).size);
+    }
+    E.despawnAll();
+    return { kinds, big, maxKinds, reap };
+  };
+  p.teleport(0, undefined, 0);
+  const inR = (rs) => E.sites.filter((s) => !s.elite && rs.includes(s.region));
+  const o35 = walk('open', inR([3, 5]), 12, 2), s35 = walk('story', inR([3, 5]), 12, 2), o2 = walk('open', inR([2, 3, 4, 5]), 23, 4), oAll = walk('open', inR([0, 1, 2, 3, 4, 5]), 12, 2);
+  console.log(`  지역 3·5 무리: 이야기 ${JSON.stringify(s35.kinds)} · 자유 탐험 ${JSON.stringify(o35.kinds)}`);
+  ok((o35.kinds.backwalker || 0) > 0 && !s35.kinds.backwalker, '거꾸로 걷는 것: 자유 탐험 들판에만 나온다');
+  ok(o2.big <= 4, '지역 2부터 쭉정이 무리는 넷까지(밤 포함): ' + o2.big);
+  ok(oAll.maxKinds <= OPEN_MAX_KINDS && o2.maxKinds <= OPEN_MAX_KINDS, `함께 나온 종류 수: 낮 ${oAll.maxKinds}, 밤 ${o2.maxKinds}`);
+  const e5 = E.sites.filter((s) => s.zone === 'e5');
+  ok(e5.length === 1 && e5[0].openOnly && e5[0].region === 5, '깊은목 테두리 거둠이 지점 하나');
+  const on = walk('open', e5, 23, 4), os = walk('story', e5, 23, 4), od = walk('open', e5, 12, 4);
+  ok(on.reap === 1, '자유 탐험의 밤: 깊은목 테두리에 거둠이 하나'); ok(os.reap === 0, '이야기 모드에는 나오지 않는다'); ok(od.reap === 0, '낮에는 나오지 않는다');
+  // 상한이 차면 새 종류 대신 이미 나온 종류를 고르고, 고를 것이 없으면 기다린다
+  game.state.mode = 'open'; game.sky.hours = 12; E.onNewGame({});
+  const sA = E.sites.find((s) => s.zone === 's3a'); p.teleport(sA.x + 60, undefined, sA.z);
+  ['chaff', 'unripe', 'shell', 'crab', 'mole'].forEach((k, i) => E.spawn(k, p.pos.x + 30 + i * 2, p.pos.z, { noBurrow: true }));
+  E._realize(sA, false); ok(!sA.realized && !sA.kind, '종류 다섯이 차 있으면 새 종류 무리는 기다린다');
+  E.despawn(E.ents.find((e) => e.kind === 'crab')); E._realize(sA, false); ok(sA.realized && (sA.kind === 'pilgrim' || sA.kind === 'backwalker'), '자리가 나면 나온다: ' + sA.kind);
+  game.state.mode = mode0; game.sky.day = day0; game.sky.hours = hr0; E.onNewGame({}); E.despawnAll();
 }
 
 console.log(`\n${passes} passed, ${fails} failed`);
