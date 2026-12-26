@@ -5,6 +5,7 @@
 //  - the slices keep up: LOD0 ground under the glider and no missing ground-cover cell inside the visible ring,
 //  - teleports still fill everything at once, and a job whose chunk left the ring is dropped.
 // Usage: node --import ./tools/_nocss.mjs tools/stream.sim.mjs
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 
 const ctx = new Proxy({}, {
@@ -27,12 +28,15 @@ let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('  FAIL', m); } };
 const same = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 const LIMIT = 5; // ms
-/**
- * Run f and return its cost in ms: the wall clock, unless other processes took the core away in between. The thread's CPU
- * time is only counted in 4 ms ticks, so "CPU + 4" is the upper bound that never flatters a step.
- */
-const cpu = process.threadCpuUsage ? () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; } : () => Infinity;
-const cost = (f) => { const c = cpu(), t = performance.now(); f(); const wall = performance.now() - t, used = cpu() - c; return used >= 0 ? Math.min(wall, used + 4) : wall; };
+/** This thread's own CPU time in ms (Linux; a tiny sleep brings the kernel's counter up to date), else null. */
+const cell = new Int32Array(new SharedArrayBuffer(4));
+const cpu = () => { try { Atomics.wait(cell, 0, 0, 0.01); return Number(readFileSync('/proc/thread-self/schedstat', 'latin1').split(' ')[0]) / 1e6; } catch { return null; } };
+/** Run f and return its cost in ms: the wall clock, or (own) the CPU time, which other processes on the machine cannot stretch. */
+const cost = (f, own = false) => {
+  const c = own ? cpu() : null, t = performance.now();
+  f();
+  return c === null ? performance.now() - t : cpu() - c;
+};
 
 // ---------------------------------------------------------------- terrain: identical geometry
 /** Reference chunk (the plain one-pass builder the sliced one replaced). */
@@ -115,7 +119,7 @@ const coverComplete = (x, z) => {
   return true;
 };
 
-function glide(T, sliced) {
+function glide(T, sliced, own = () => false) {
   T.sliceMs = sliced ? 1.5 : 0;
   C.rowsPerFrame = sliced ? 8 : 64;
   C.cells.clear(); C._job = null; C.dirty = true;
@@ -128,8 +132,8 @@ function glide(T, sliced) {
   for (let f = 0; f < FRAMES; f++) {
     const [x, z] = at(f / 60 * SPEED);
     camera.position.set(x, Math.max(0, height(x, z)) + 25, z);
-    tn[f] = cost(() => N.update(1 / 60, game));
-    tt[f] = cost(() => T.update(x, z));
+    tn[f] = cost(() => N.update(1 / 60, game), own(f));
+    tt[f] = cost(() => T.update(x, z), own(f));
     regs.add(regionAt(x, z));
     if (f % 4) continue; // the two ring checks below cost more than the updates
     if (!coverComplete(x, z)) gap++;
@@ -150,11 +154,11 @@ ok(before.regs.size >= 3, 'the glide crosses three regions');
 console.log(' before (whole chunks, whole cells):');
 line('terrain.update', before.tt); line('nature.update', before.tn);
 // The step cost is what repeats: garbage collection and other processes hit random frames, so a frame counts as slow only
-// when it was slow in every run of the same path.
+// when it was slow in every run of the same path. Frames that were slow so far are measured in CPU time from the second run on.
 const min = { tt: null, tn: null };
 let runs = 0, last;
 for (; runs < 6; runs++) {
-  last = glide(T, true);
+  last = glide(T, true, (f) => !!min.tt && (min.tt[f] > LIMIT || min.tn[f] > LIMIT));
   for (const k of ['tt', 'tn']) min[k] = min[k] ? min[k].map((v, i) => Math.min(v, last[k][i])) : last[k];
   ok(last.gap === 0, `ground cover complete inside ${VISIBLE} m on every frame (${last.gap} frames with a gap)`);
   ok(last.coarse === 0, `terrain within 150 m always at the finest LOD (${last.coarse} coarse frames)`);
