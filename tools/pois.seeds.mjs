@@ -82,7 +82,7 @@ export const SEEDS = [
   { type: 'chest', name: '눈 처마 상자', at: [120, -592], region: 4, glide: true, reward: { items: [['iceShard', 4], ['flaskShard', 1]] } },
   { type: 'ruin', name: '눈에 묻힌 초소', at: [-184, -712], region: 4, guard: [['wolf', 2]], reward: { charm: 'lamp_wick', items: [['iceShard', 4], ['oilCan', 2]] } },
   { type: 'boss', name: '흰눈썹의 굴', at: [-24, -824], region: 4, boss: { kind: 'wolf', name: '흰눈썹', affixes: ['command', 'plate'], mul: 1.5, hp: 3.0, scale: 1.5, adds: [['wolf', 3]] }, reward: { armor: 'wolfpelt', items: [['coreStone', 2]] } },
-  { type: 'shrine', name: '재눈 도전 제단', at: [40, -600], region: 4, trial: { mode: 'waves', goal: 'rings', time: 100, leaveR: 260, vent: 'vent10', rings: [[14, 318, -642], [80, 319, -688], [146, 311, -670], [170, 302, -612], [138, 294, -556], [86, 286, -580]], waves: [[['wolf', 3]], [['shell', 2], ['wolf', 2]], [['hunter', 1], ['deer', 1], ['wolf', 2]]] }, reward: { items: [['coreStone', 2], ['iceShard', 4]] } },
+  { type: 'shrine', name: '재눈 도전 제단', at: [40, -600], region: 4, trial: { mode: 'waves', goal: 'rings', time: 120, leaveR: 260, vent: 'vent10', rings: [[14, 318, -642], [80, 319, -688], [146, 311, -670], [170, 302, -612], [138, 294, -556], [86, 286, -580]], waves: [[['wolf', 3]], [['shell', 2], ['wolf', 2]], [['hunter', 1], ['deer', 1], ['wolf', 2]]] }, reward: { items: [['coreStone', 2], ['iceShard', 4]] } },
   { type: 'camp', name: '고원 동쪽 야영지', at: [104, -760], region: 4, foes: [['wolf', 2], ['deer', 1], ['shell', 2]], elite: ['hunter', ['shield']], reward: { items: [['whetstone', 2], ['iceShard', 4]] } },
   { type: 'chest', name: '얼음 틈 상자', at: [-300, -620], region: 4, guard: [['wolf', 3]], reward: { items: [['iceShard', 5], ['tonic', 2]] } },
   { type: 'vista', name: '북쪽 끝 벼랑', at: [-60, -900], region: 4 },
@@ -98,19 +98,20 @@ export const SEEDS = [
 /**
  * 솟는 바람(자유 탐험): 지역마다 둘. 쉼터에서 달려서 30초 안에 닿는 자리에 두고, 꼭대기에서 활공하면 주변 장소로 이어진다.
  * at = 가운데 [x, z] (옮기지 않는다. 규칙에 어긋나면 생성기가 실패로 알린다), h = 기둥 높이, r = 반지름, s = 가운데에서 떠오르는 속도(m/s).
+ * r 은 10으로 둔다: 활공 중에는 기둥이 가운데로 끌어당기는데(가장자리에서 1.2 × r m/s) 12부터는 나가려 해도 붙잡힌다(실측: 10이면 어느 쪽으로든 6초 안).
  * 규칙: 아레나·마을·길 밖, 쉼터 중심에서 25 m + r 밖, 장소에서 34 m 밖, 꼭대기 420 m 아래, 기둥 안에 솟은 땅이 없다.
  */
 export const VENT_SEEDS = [
-  { at: [-328, 440], region: 0, h: 110, r: 12, s: 12 }, // 첫 흰 등·선별장 문
-  { at: [-540, 492], region: 0, h: 100, r: 13, s: 12 }, // 빈울 북쪽
-  { at: [544, 700], region: 1, h: 120, r: 14, s: 12 },  // 염막과 소금 갯벌 사이
-  { at: [760, 740], region: 1, h: 130, r: 10, s: 13, pier: true }, // 부두 끝(불지기 등대에서 건너오는 길목)
+  { at: [-328, 440], region: 0, h: 110, r: 10, s: 12 }, // 첫 흰 등·선별장 문
+  { at: [-540, 492], region: 0, h: 100, r: 10, s: 12 }, // 빈울 북쪽
+  { at: [544, 700], region: 1, h: 120, r: 10, s: 12 },  // 염막과 소금 갯벌 사이
+  { at: [760, 740], region: 1, h: 130, r: 10, s: 12 }, // 부두 끝(불지기 등대에서 건너오는 길목)
   { at: [612, -224], region: 2, h: 200, r: 10, s: 13 }, // 쇠울음 광산촌 동쪽 벼랑 밑(골짜기를 벗어나는 길)
-  { at: [700, -360], region: 2, h: 100, r: 12, s: 12 }, // 장부의 문 서쪽
-  { at: [-616, -208], region: 3, h: 110, r: 12, s: 12 }, // 이끼사원 서쪽
-  { at: [-444, -292], region: 3, h: 110, r: 12, s: 12 }, // 순례자 길
-  { at: [-144, -720], region: 4, h: 90, r: 13, s: 12 }, // 빙막 북쪽
-  { at: [14, -642], region: 4, h: 88, r: 11, s: 12 },   // 재눈 도전 제단 곁(고리 시험의 출발점)
-  { at: [44, 174], region: 5, h: 84, r: 12, s: 12 },    // 끝불 오두막 위 테두리
-  { at: [60, -170], region: 5, h: 84, r: 12, s: 12 },   // 테두리길 끝
+  { at: [700, -360], region: 2, h: 100, r: 10, s: 12 }, // 장부의 문 서쪽
+  { at: [-616, -208], region: 3, h: 110, r: 10, s: 12 }, // 이끼사원 서쪽
+  { at: [-444, -292], region: 3, h: 110, r: 10, s: 12 }, // 순례자 길
+  { at: [-144, -720], region: 4, h: 90, r: 10, s: 12 }, // 빙막 북쪽
+  { at: [14, -642], region: 4, h: 88, r: 10, s: 12 },   // 재눈 도전 제단 곁(고리 시험의 출발점)
+  { at: [44, 174], region: 5, h: 84, r: 10, s: 12 },    // 끝불 오두막 위 테두리
+  { at: [60, -170], region: 5, h: 84, r: 10, s: 12 },   // 테두리길 끝
 ];
