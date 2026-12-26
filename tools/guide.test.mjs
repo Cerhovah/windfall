@@ -459,6 +459,7 @@ section('도움말');
   reset(); events.emit('weapon:get', { id: 'mace', idx: 1 }); wait(1); ok(tipCues()[0]?.key === 'tip:equip' && /\(X\)/.test(tipCues()[0].text), 'first weapon: ' + tipCues()[0]?.text);
   reset(); game.sky.hours = 17; wait(2); ok(tipCues().length === 0, 'afternoon: nothing');
   game.sky.hours = 19; wait(1); ok(tipCues()[0]?.key === 'tip:lantern' && /\(L\)/.test(tipCues()[0].text), 'first dusk: ' + tipCues()[0]?.text);
+  reset(); hud.cue('다른 신호', { sec: 8 }); game.sky.hours = 3.9; wait(2); game.sky.hours = 6; wait(8); ok(tipCues().length === 0 && TP.queue.length === 0, 'a lantern tip that waited past the night is dropped');
   reset(); p.lantern = true; game.sky.hours = 19; wait(2); ok(tipCues().length === 0, 'the lantern is already lit: nothing'); p.lantern = false;
   // a drop of 15 m or more in front of the player
   reset();

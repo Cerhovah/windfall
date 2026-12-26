@@ -3,6 +3,7 @@
 //
 // 규칙: 기록마다 한 번씩(state.progress.hints['tip.<id>']), 20초에 하나까지. 보스전·창·장면·죽음 중에는 띄우지 않고 기다리며,
 //       기다리는 도움말은 30초가 지나면 버린다(다음에 같은 일이 생기면 다시 줄을 선다).
+//       자리·때에 매인 것(벼랑, 밤, 적 위)은 그 자리·때를 벗어나면 4초 만에 버린다.
 // 키 이름은 game.keyLabel(action)이 준다. 없으면 지금 바인딩에서 읽는다(keyOf).
 // progress가 데리고 있다: progress.init → init, 매 틱 → update, 새 게임·불러오기 → onNewGame / onLoad. 조회는 game.sys.tips.
 //
@@ -17,7 +18,7 @@ export const TIP_RULES = {
   kills: 5,         // 이만큼 쓰러뜨리면 강공격·무기 기술을 알려 준다
   drop: 15,         // 이만큼(m) 아래로 꺼진 자리 앞에 서면 활공을 알려 준다
   dropAt: [4, 7, 10], // 바라보는 쪽으로 이만큼(m) 앞의 땅 높이를 본다
-  dusk: 18.5,       // 첫 해 질 녘(시)
+  dusk: 18.5,       // 첫 해 질 녘(시). 새벽 4시까지를 밤으로 본다
   seeR: 16,         // 이 안에서 벌어진 적의 예비동작만(m)
   retry: 2,         // 뜬 지 이만큼(초) 안에 다른 신호가 덮으면 한 번 더 보여 준다
 };
@@ -54,7 +55,7 @@ export const TIPS = {
   execute: { text: (k) => `균형이 무너진 적은 바로 앞에서 마무리 일격${k('interact')}을 넣을 수 있다` },
   heavy: { text: (k) => `강공격${k('attackH')}은 누르고 있으면 모아 친다. 무기 기술${k('weaponSkill')}도 함께 써 본다` },
   glide: { text: (k) => `벼랑 끝이다. 점프${k('jump')}하고 공중에서 한 번 더 누르면 활공한다`, ttl: 4 },
-  lantern: { text: (k) => `해가 진다. 등불${k('lantern')}을 켜면 어두운 곳이 보인다` },
+  lantern: { text: (k) => `날이 어둡다. 등불${k('lantern')}을 켜면 둘레가 보인다`, ttl: 4 },
   equip: { text: (k) => `새 무기를 얻었다. 무기 교체${k('swap')}로 꺼내 들고, 가방${k('inventory')}에서 장비를 바꾼다` },
   plunge: { text: (k) => `적의 머리 위다. 활공하다가 약공격${k('attackL')}을 누르면 내리찍는다`, ttl: 4, ready: hasPlunge },
 };
@@ -144,7 +145,7 @@ export const tipsSystem = {
   _look(game) {
     if (game.interior || game.physics?.interior) return;
     if (!this.seen('glide') && this._atDrop(game)) this.push('glide');
-    if (!this.seen('lantern')) { const h = game.sky?.hours ?? 12; if ((h >= TIP_RULES.dusk || h < 4) && !game.player?.lantern) this.push('lantern'); }
+    if (!this.seen('lantern')) { const h = game.sky?.hours ?? 12; if ((h >= TIP_RULES.dusk || h < 4) && !(game.sys.lantern?.on ?? game.player?.lantern)) this.push('lantern'); }
     if (!this.seen('plunge') && hasPlunge(game) && this._overEnemy(game)) this.push('plunge');
   },
 
