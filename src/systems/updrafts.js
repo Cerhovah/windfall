@@ -20,12 +20,12 @@ const VERT = /* glsl */`
   attribute float aRing;
   attribute vec2 aSize;   // x: 반지름, y: 높이
   uniform float uTime;
-  varying vec2 vUv; varying float vRing; varying float vDist; varying float vSeed; varying vec2 vSize;
+  varying vec2 vUv; varying float vRing; varying float vDist; flat varying float vSeed; varying vec2 vSize;
   void main() {
     vec3 p = position;
-    vSeed = fract(instanceMatrix[3].x * 0.137 + instanceMatrix[3].z * 0.071);
+    vSeed = floor(fract(instanceMatrix[3].x * 0.137 + instanceMatrix[3].z * 0.071) * 97.0);   // 정수 + flat: 보간 오차가 해시를 거치면 점무늬가 된다
     // 위로 갈수록 조금 벌어지고 천천히 일렁인다
-    float flare = aRing > 0.5 ? 1.0 : 0.82 + 0.26 * p.y + 0.05 * sin(p.y * 9.0 - uTime * 1.6 + vSeed * 20.0);
+    float flare = aRing > 0.5 ? 1.0 : 0.82 + 0.26 * p.y + 0.05 * sin(p.y * 9.0 - uTime * 1.6 + vSeed);
     p.x *= flare; p.z *= flare;
     vUv = uv; vRing = aRing; vSize = aSize;
     vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
@@ -34,7 +34,7 @@ const VERT = /* glsl */`
   }`;
 const FRAG = /* glsl */`
   uniform float uTime; uniform float uNight; uniform vec3 uColor;
-  varying vec2 vUv; varying float vRing; varying float vDist; varying float vSeed; varying vec2 vSize;
+  varying vec2 vUv; varying float vRing; varying float vDist; flat varying float vSeed; varying vec2 vSize;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   /** 위로 오르는 긴 먼지 가닥. n: 둘레를 나눈 수, len: 가닥 길이(m) */
   float streak(float n, float len, float speed, float s) {
@@ -51,7 +51,7 @@ const FRAG = /* glsl */`
     if (vRing > 0.5) {
       // 바닥: 안쪽으로 빨려드는 먼지 고리
       float r = vUv.y;
-      float swirl = 0.5 + 0.5 * sin(vUv.x * 6.28318 * 5.0 + r * 9.0 + uTime * 2.2 + vSeed * 9.0);
+      float swirl = 0.5 + 0.5 * sin(vUv.x * 6.28318 * 5.0 + r * 9.0 + uTime * 2.2 + vSeed);
       a = smoothstep(0.0, 0.35, r) * smoothstep(1.0, 0.75, r) * (0.18 + 0.4 * swirl);
     } else {
       float fade = smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.62, vUv.y);

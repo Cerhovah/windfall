@@ -345,6 +345,14 @@ section('솟는 바람: 땅에서 꼭대기까지, 그리고 내려앉기까지'
   }
   // 활공하지 않고 떨어져도 다치지 않는다
   { const V = VENTS[0], p = mkWalker(V.x, V.z), hp = p.hp; let hi = 0; fly(p, () => 0, (w) => { hi = Math.max(hi, w.pos.y - height(V.x, V.z)); return false; }, 4, null, 99); ok(hi > 2 && hi < 4 && p.hp === hp && p.state !== 'hitstun', `기둥 안의 뜀은 ${hi.toFixed(1)} m, 내려앉아도 다치지 않는다`); }
+  // 활공하던 중에 저장된 기록을 불러와도 떨어져 죽지 않는다
+  { const V = VENTS[0], p = game.player, safe = [V.x + 30, height(V.x + 30, V.z), V.z], from = (x, y, z, mode = 'open') => { game.state.mode = mode; p.teleport(x, y, z); p.safe.set(...safe); S.onLoad(game.state); };
+    from(V.x, V.y + 90, V.z); ok(Math.abs(p.pos.y - height(V.x, V.z)) < 1 && p.safe.x === safe[0], '공중에서 저장된 기록: 아래 땅에서 깨어난다');
+    let wx = V.x, wz = V.z; for (let r = 40; r < 900 && height(wx, wz) > -3; r += 20) for (let k = 0; k < 16 && height(wx, wz) > -3; k++) { wx = V.x + Math.sin(k / 16 * 6.283) * r; wz = V.z + Math.cos(k / 16 * 6.283) * r; }
+    ok(height(wx, wz) < -3, '물 위 자리를 찾는다');
+    from(wx, 80, wz); ok(Math.hypot(p.pos.x - safe[0], p.pos.z - safe[2]) < 1, '물 위에서 저장된 기록: 마지막으로 딛은 자리에서 깨어난다');
+    from(V.x, V.y + 0.02, V.z); ok(p.pos.x === V.x && Math.abs(p.pos.y - V.y) < 1, '땅에서 저장된 기록은 그 자리');
+    from(V.x, V.y + 90, V.z, 'story'); ok(p.pos.y > V.y + 80, '이야기 모드는 저장된 자리 그대로'); game.state.mode = 'open'; S.onLoad(game.state); }
   // 나가고 싶을 때 나갈 수 있다: 꼭대기에서 어느 쪽으로든 방향을 잡으면 곧 기둥을 벗어난다(넓은 기둥은 가운데로 끌어당겨 붙잡는다)
   let worst = 0;
   for (const V of [VENTS[0], VENTS.reduce((a, b) => (b.r * 100 + b.s > a.r * 100 + a.s ? b : a))]) for (let i = 0; i < 8; i++) for (const nose of [0, 1]) {

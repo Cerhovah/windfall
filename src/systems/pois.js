@@ -298,7 +298,17 @@ export const poisSystem = {
     return s.c ? Math.max(0, (R.shrineRearmRests ?? R.campRearmRests) - (s.r | 0)) : 0;
   },
   onNewGame(state) { this._all(state); this._syncMode(); this._resetLive(); },
-  onLoad(state) { this._all(state); this._syncMode(); this._resetLive(); },
+  onLoad(state) { this._all(state); this._syncMode(); this._resetLive(); this._landLoaded(); },
+  /** 활공하던 중에 저장된 기록: 그 높이에서 깨어나면 떨어져 죽으니 바로 아래 땅에 내려놓는다. 아래가 물이면 마지막으로 딛은 자리로. */
+  _landLoaded() {
+    const g = this.game, p = g?.player, ph = g?.physics;
+    if (!this.enabled() || g.interior || !p?.teleport || !ph?.groundAt) return;
+    const { x, y, z } = p.pos, at = ph.groundAt(x, z, y + 1), safe = p.safe?.clone?.();
+    if (!(y - Math.max(at.y, 0) > 5)) return;
+    if (at.platform || at.y > 0) p.teleport(x, at.y + 0.02, z);
+    else if (safe) p.teleport(safe.x, safe.y + 0.02, safe.z);
+    if (safe) p.safe.copy(safe);
+  },
   /**
    * 탐험 장소 층은 자유 탐험(state.mode 'open')에서만 돈다. 이야기 모드에서는 구조물·빛기둥·상자·이정표를 숨기고,
    * 막는 덩어리(콜라이더)를 빼고, 상호작용·나침반 표식·지키는 적을 모두 끈다(이야기 기록에 덤 경험치·무기가 생기지 않게).
