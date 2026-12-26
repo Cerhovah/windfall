@@ -268,7 +268,7 @@ vec3 rsApply(vec3 c, vec3 harvestC, vec3 m, float strength) {
 // A second, separate step after rsApply: a little more saturation, a small tint of the region around the player and a
 // lift for near-black albedos. The sky writes the uniforms every frame from data/regions.js `openLook`. Every value is an
 // offset, so all zeros = exactly the ungraded colour: that is the story mode, the title screen and the interiors.
-// Harvested ground (mask R) is already bright and saturated and gets no extra saturation. Map renderers read
+// Harvested ground (mask R) is already bright and saturated: no extra saturation, no tint. Map renderers read
 // terrainColor() directly and stay ungraded. Materials outside patchRestore are not graded.
 //   uGrade     = (tint r, g, b) - 1, saturation - 1
 //   uGradeLift = extra gain of a black albedo; fades out towards linear luminance 0.2
@@ -277,9 +277,9 @@ export const GRADE_GLSL = `
 uniform vec4 uGrade;
 uniform float uGradeLift;
 vec3 rsGrade(vec3 c, float harvest, float strength) {
-  float l = dot(c, vec3(0.299, 0.587, 0.114));
-  vec3 g = max(c + (c - vec3(l)) * (uGrade.a * strength * (1.0 - harvest)), vec3(0.0));
-  return g * (vec3(1.0) + uGrade.rgb * strength) * (1.0 + uGradeLift * strength * (1.0 - smoothstep(0.0, 0.2, l)));
+  float l = dot(c, vec3(0.299, 0.587, 0.114)), k = strength * (1.0 - harvest);
+  vec3 g = max(c + (c - vec3(l)) * (uGrade.a * k), vec3(0.0));
+  return g * (vec3(1.0) + uGrade.rgb * k) * (1.0 + uGradeLift * strength * (1.0 - smoothstep(0.0, 0.2, l)));
 }`;
 
 /**
@@ -296,7 +296,7 @@ export function gradedAlbedo(c, harvestC, m, grade = openGrade) {
   const g = grade.uGrade.value, t = [g.x, g.y, g.z], k = grade.uGradeLift.value;
   l = lum(o);
   const u = Math.min(1, l / 0.2), dark = 1 - u * u * (3 - 2 * u);
-  return o.map((v, i) => Math.max(0, v + (v - l) * g.w * (1 - m[0])) * (1 + t[i]) * (1 + k * dark));
+  return o.map((v, i) => Math.max(0, v + (v - l) * g.w * (1 - m[0])) * (1 + t[i] * (1 - m[0])) * (1 + k * dark));
 }
 
 /**

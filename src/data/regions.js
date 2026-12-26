@@ -10,7 +10,7 @@ export const REGIONS = [
     id: 0, key: 'dandelion', name: '낙과 들판', oldName: '민들레 언덕', center: [-480, 480], radius: 380,
     palette: { low: '#5d5a4c', high: '#8f8856', accent: '#e0d8b8', rock: '#59534a', sand: '#9c9478' }, // low는 검사 고정값: 들판의 황록은 terrain.js TINT가 더한다
     harvestPalette: { low: '#6cc24a', high: '#a6e06a', accent: '#ffe066', rock: '#a89f8c', sand: '#efe0a8' },
-    openLook: { tint: [0.98, 1.04, 0.98], sat: 0.18, lift: 0.35, hemi: 0.06, land: 0.08 },
+    openLook: { tint: [0.98, 1.04, 0.98], sat: 0.18, lift: 0.45, hemi: 0, land: 0.08 },
     fog: '#a5a08c', harvestFog: '#cfe8f5', fogMul: 1.0, weather: { type: 'ashRain', chance: 0.3 }, levelMul: 1.0,
     music: 'C', bellKey: 'bell.1',
   },

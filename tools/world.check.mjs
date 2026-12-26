@@ -202,6 +202,13 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   const c0 = arr(new THREE.Color('#33503a')), h0 = arr(new THREE.Color('#4f8a5a'));
   ok([[0, 0, 0], [0.3, 0.6, 0.2]].every((mk) => gradedAlbedo(c0, h0, mk, zero).every((v, i) => v === gradedAlbedo(c0, h0, mk, null)[i])), 'grade identity');
 
+  // harvested (pastel) ground is already bright: the open grade leaves it alone, in every region
+  for (const [x, z] of [[-540, 580], [640, 700], [530, -215], [-520, -200], [-120, -640], [0, 200]]) {
+    at({ mode: 'open', h: 12, x, z });
+    const past = arr(new THREE.Color('#8fd18a')), a = gradedAlbedo(c0, past, [1, 0, 0], null), b = gradedAlbedo(c0, past, [1, 0, 0]);
+    ok(a.every((v, i) => near(v, b[i], 1e-9)), `harvested ground is not pushed further at ${x},${z}`);
+  }
+
   // shader wiring: own uniforms next to RESTORE_GLSL (shared with the sea), new cache keys, order rsApply -> rsGrade
   ok(!/uGrade/.test(RESTORE_GLSL), 'RESTORE_GLSL carries no grade uniform');
   ok(sh.uniforms.uGrade === openGrade.uGrade && sh.uniforms.uGradeLift === openGrade.uGradeLift, 'patched materials share the grade uniforms');
