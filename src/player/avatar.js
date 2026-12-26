@@ -950,28 +950,13 @@ export class Avatar {
       default: if (p.lockTarget) { dir = D.ready; off = O?.ready; hold = !!S.holdReady; }
     }
     // where the blow goes: cocked back in the windup, the hit line itself while active, the end of the swing afterwards
-    const swing = a && m && a.kind !== 'plunge' && atkW > 0 && p.weaponSeg, left = dual && !!a?.mirror && !!this._atkSet;
-    const phase = !swing ? null : a.phase || 'active';
-    const cock = phase === 'windup' ? this._cock : null, both = dual && (m?.pose === 'cross' || m?.pose === 'fang');
-    const aim = (hand, isOff) => {
-      if (!swing) return null;
-      if (isOff !== left && !both) return null;               // the other blade stays in its guard
-      const flip = (a.mirror ? -1 : 1) * (both && isOff ? -1 : 1);
-      if (cock) { this._local(p, cock[0] * flip, cock[1], cock[2], _v4); return _v4.normalize(); }
-      const k = phase === 'active' ? clamp((a.t - m.windup) / Math.max(0.01, m.active), 0, 1) : phase === 'windup' ? 0 : 1;
-      if (both && isOff && p._tipAt) { this._mir.mirror = !a.mirror; p._tipAt(m, this._mir, k, _v4); }
-      else if (phase === 'recovery' && p._tipAt) p._tipAt(m, a, 1, _v4);
-      else _v4.copy(p.weaponSeg.tip);
-      _v4.sub(hand);
-      const l = _v4.length();
-      return l > 0.25 ? _v4.multiplyScalar(1 / l) : null;
-    };
+    const aim = st === 'execute' ? 2 : a && m && a.kind !== 'plunge' && atkW > 0 && p.weaponSeg ? 1 : 0;
     const len = p.game?.sys?.weaponFx?.tips?.[p.weaponId] ?? 1;
     const gy = st === 'air' ? groundY : p.pos.y;
     const n = st !== 'air' && p.groundNormal && p.groundNormal.y > 0.5 ? p.groundNormal : null;
-    this._orient(sock, this._aimR, p, dir, swing || st === 'execute' ? (st === 'execute' ? this._stab(p) : aim) : null, atkW, w, rate, dt, len, gy, n, false);
+    this._orient(sock, this._aimR, p, dir, aim, atkW, w, rate, dt, len, gy, n, false);
     // left hand: the second blade, or the shaft of a two-handed weapon
-    if (dual && st !== 'flask') this._orient(this.offHandSocket, this._aimL, p, off || D.idle, aim, atkW, w, rate, dt, len, gy, n, true);
+    if (dual && st !== 'flask') this._orient(this.offHandSocket, this._aimL, p, off || D.idle, aim & 1, atkW, w, rate, dt, len, gy, n, true);
     else if (this._aimL.init || this._aimL.w > 0) { this._aimL.init = false; this._aimL.w = 0; this.offHandSocket.quaternion.copy(this._socketRest); }
     const gk = hold && S.grip !== undefined ? 1 : 0;
     this._gripK += (gk - this._gripK) * (1 - Math.exp(-(st === 'attack' ? 26 : 12) * dt));
@@ -981,15 +966,35 @@ export class Avatar {
   /** Avatar-local direction -> world (root yaw only). */
   _local(p, x, y, z, out) { const c = Math.cos(p.yaw), s = Math.sin(p.yaw); return out.set(x * c + z * s, y, -x * s + z * c); }
 
-  /** Execution: from the raise to the target's chest. */
-  _stab(p) {
+  /** Execution: from the raise to the target's chest. Unit direction in _v4, or null. */
+  _aimStab(p, hand) {
     const tg = p.executeTarget;
     if (!tg?.pos || !(p.stateT > 0.26)) return null;
     this._stabK = smooth((p.stateT - 0.26) / 0.1);
-    return (hand) => { _v4.set(tg.pos.x, tg.pos.y + (tg.height ?? 1.6) * 0.45, tg.pos.z).sub(hand); const l = _v4.length(); return l > 0.2 ? _v4.multiplyScalar(1 / l) : null; };
+    _v4.set(tg.pos.x, tg.pos.y + (tg.height ?? 1.6) * 0.45, tg.pos.z).sub(hand);
+    const l = _v4.length();
+    return l > 0.2 ? _v4.multiplyScalar(1 / l) : null;
   }
 
-  /** Turn one hand socket so that its +Y (the weapon) follows `dir`, or `aim(hand)` blended in by atkW. H: smoothing state of that hand. */
+  /** Attack: cocked back in the windup, the hit line itself while active, the end of the swing afterwards. Unit direction in _v4, or null. */
+  _aimSwing(p, hand, isOff) {
+    const a = p.attack, m = a.move, dual = !!this._S.off;
+    const phase = a.phase || 'active', both = dual && (m.pose === 'cross' || m.pose === 'fang');
+    if (!both && isOff !== (dual && !!a.mirror && !!this._atkSet)) return null; // the other blade stays in its guard
+    const cock = phase === 'windup' ? this._cock : null;
+    if (cock) return this._local(p, cock[0] * (a.mirror ? -1 : 1) * (both && isOff ? -1 : 1), cock[1], cock[2], _v4).normalize();
+    const k = phase === 'active' ? clamp((a.t - m.windup) / Math.max(0.01, m.active), 0, 1) : phase === 'windup' ? 0 : 1;
+    if (both && isOff && p._tipAt) { this._mir.mirror = !a.mirror; p._tipAt(m, this._mir, k, _v4); }
+    else if (phase === 'recovery' && p._tipAt) p._tipAt(m, a, 1, _v4);
+    else _v4.copy(p.weaponSeg.tip);
+    const l = _v4.sub(hand).length();
+    return l > 0.25 ? _v4.multiplyScalar(1 / l) : null;
+  }
+
+  /**
+   * Turn one hand socket so that its +Y (the weapon) follows `dir`, blended by atkW toward the blow (aim 1) or toward the
+   * executed enemy (aim 2). H: smoothing state of that hand.
+   */
   _orient(sock, H, p, dir, aim, atkW, w, rate, dt, len, gy, n, isOff) {
     H.w += (w - H.w) * (1 - Math.exp(-20 * dt));
     if (H.w < 0.01) { sock.quaternion.copy(this._socketRest); H.init = false; return; }
@@ -998,7 +1003,7 @@ export class Avatar {
     const restDir = _v1.copy(Y_AXIS).applyQuaternion(_qb);
     const hand = sock.getWorldPosition(_v2);
     const d = this._local(p, dir[0], dir[1], dir[2], _v3).normalize();
-    const to = aim ? aim(hand, isOff) : null;
+    const to = aim === 1 ? this._aimSwing(p, hand, isOff) : aim === 2 ? this._aimStab(p, hand) : null;
     if (to) d.lerp(to, p.state === 'execute' ? this._stabK : atkW);
     if (d.lengthSq() < 1e-6) d.set(0, 1, 0); else d.normalize();
     if (!H.init) { H.dir.copy(d); H.init = true; }

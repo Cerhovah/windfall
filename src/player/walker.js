@@ -531,7 +531,9 @@ export class Walker {
     const hs = Math.hypot(this.vel.x, this.vel.z); if (hs > 1) this.yaw += clamp(angDiff(this.yaw, Math.atan2(this.vel.x, this.vel.z)), -6 * dt, 6 * dt);
     if (inp.jumpPressed && this.coyoteT > 0 && this.exhaustT <= 0) { this._jump(); return; }
     // 활공: 점프 키든 구르기 키(Space)든 공중에서 누르면 날개를 편다. 땅에서는 구르기 그대로이고, 담아 둔 구르기는 지운다.
-    if ((inp.jumpPressed || inp.dodgePressed) && this.airTime > 0.15 && this.abilities.cloak) {
+    // 계약의 내려찍기 중에는 구르기 키가 날개를 펴지 않는다(착지하며 구르려던 입력이 내려찍기를 끊지 않게).
+    const space = inp.dodgePressed && !this.game?.sys?.contracts?.plunging;
+    if ((inp.jumpPressed || space) && this.airTime > 0.15 && this.abilities.cloak) {
       this.jumpBufT = 0; if (this.buffer?.type === 'dodge') this.buffer = null;
       this.startGlide(); return;
     }
@@ -689,8 +691,8 @@ export class Walker {
     this.noise = Math.max(this.noise, 26);
     const hits = this.game?.sys?.combat?.plungeHit?.(this, a, P.radius) | 0;
     this.events.emit('player:plunge', { height: h, hits });
-    if (this.state !== 'attack') return;                           // something in the hit changed the state (parried, scripted)
-    if (impact > 0) this._land(impact);                            // hard landing: fall damage and the stagger of any other fall
+    if (this.state === 'dead' || this.state === 'locked') return;  // the hit ended the fight (scripted) or the player
+    if (impact > 0) this._land(impact);                            // hard landing: fall damage and the stagger of any other fall, parried or not
     else this.events.emit('player:land', { type: 'normal', impact: P.speed, air: this.airTime, plunge: true });
   }
 

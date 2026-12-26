@@ -320,6 +320,7 @@ for (const mode of ['open', 'story']) {
   const j = mk('pipe', { mode }); j.drop(30); j.step(0.1); j.w.input.jumpPressed = true; j.step(DT); ok(j.w.state === 'glide', `${mode}: the jump key still opens them`);
   const g = mk('pipe', { mode }); g.w.input.dodgePressed = true; g.step(DT); ok(g.w.state === 'dodge', `${mode}: on the ground Space is the roll`);
   const e = mk('pipe', { mode }); e.w.input.jumpPressed = true; e.step(DT); e.step(0.05); e.w.input.dodgePressed = true; e.step(DT); ok(e.w.state === 'air' && e.w.airTime < 0.15, `${mode}: not in the first 0.15 s of a jump`);
+  const k = mk('pipe', { mode, contracts: { plunging: true, signed: () => true } }); k.drop(30); k.step(0.1); k.w.input.dodgePressed = true; k.step(DT); ok(k.w.state === 'air' && k.w.buffer?.type === 'dodge', `${mode}: the contract's plunge is not cut short by Space`);
   const n = mk('pipe', { mode }); n.w.abilities.cloak = false; n.drop(1); n.step(0.1); n.w.input.dodgePressed = true; n.step(DT); ok(n.w.state === 'air' && n.w.buffer?.type === 'dodge', `${mode}: without the ability it stays a buffered roll`);
 }
 
@@ -370,6 +371,11 @@ section('plunge');
   { const m = plunge(6, { vy: 15, foes: [foe(0, 1)] }); land(m); const v = Math.sqrt(15 * 15 + 2 * 22 * 6), want = (v - TUNING.walk.fallDmgV) * TUNING.walk.fallDmgK; ok(near(m.w.hpMax - m.w.hp, want, 1.5) && m.w.state === 'hitstun' && m.names('player:plunge')[0].hits === 1, `a hurtful fall hurts as much as it would have (${(m.w.hpMax - m.w.hp).toFixed(0)} HP, plain fall ${want.toFixed(0)})`); }
   { // reference: the same fall without the plunge
     const m = mk(); m.drop(6, 15); land(m); const plain = m.w.hpMax - m.w.hp; const q = plunge(6, { vy: 15 }); land(q); ok(near(q.w.hpMax - q.w.hp, plain, 2.5), `plain fall ${plain.toFixed(1)} HP = plunge ${(q.w.hpMax - q.w.hp).toFixed(1)} HP`); }
+  { // a parried plunge: no hit, but the hurtful fall still hurts (the parry's own stagger must not swallow it)
+    const pf = () => foe(0, 1), par = (m) => { m.game.sys.enemies.applyHit = (e, h) => { e.hits.push(h); m.w.stunT = 0.45; m.w.setState('hitstun'); return { killed: false, broke: false, parried: true }; }; };
+    const m = plunge(6, { vy: 15, foes: [pf()], before: par }); land(m); const q = plunge(6, { vy: 15 }); land(q);
+    ok(near(m.w.hp, q.w.hp, 0.1) && m.w.hp < m.w.hpMax && m.names('player:plunge')[0].hits === 0 && m.names('player:land').length === 1, `a parried plunge out of a hurtful fall still hurts (${(m.w.hpMax - m.w.hp).toFixed(0)} HP)`);
+    const s = plunge(8, { foes: [pf()], before: par }); land(s); ok(s.w.state === 'hitstun' && s.w.hp === s.w.hpMax && s.names('player:land').length === 1, 'parried out of a slow fall: the stagger only, and it is still a landing'); }
   // where it must not come out
   const none = (o, msg) => { const m = plunge(12, o); ok(!m.w.plunge && !m.names('player:plungestart').length, msg); return m; };
   { const m = none({ mode: 'story' }, 'story mode: no plunge'); ok(m.w.state === 'air' && m.w.buffer?.type === 'light' && m.w.stamina === 100, 'story mode: an attack in the air waits in the buffer as before'); }
