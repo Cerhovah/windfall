@@ -384,6 +384,11 @@ section('HUD: key chips, cue, text size');
   ok(chips().skill1 === '7' && chips().useItem === '마우스 5' && chips().lantern === '–', 'chips follow rebinding: ' + JSON.stringify(chips()));
   hud.cue('소금 +5'); ok(hud.cueText.textContent === '은화 +5', 'the cue line uses open-mode words: ' + hud.cueText.textContent);
 
+  // the red edge: a full-screen animation must not run while nobody is hurt (even transparent, it makes the browser redraw the screen all the time)
+  g.player = { ...g.player, hp: 100, hpMax: 100, stamina: 1, staminaMax: 1, vel: new THREE.Vector3() };
+  const edge = (hp) => { g.player.hp = hp; try { hud.update(1 / 60, g); } catch (_) { /* the rest of the HUD needs a whole game */ } return hud.hurtEdge.classList.contains('on'); };
+  ok(edge(100) === false && edge(20) === true && edge(90) === false, 'the red edge is on under 30 % health only');
+
   // every in-play text size in style.css follows --ts and never drops under 12 px
   const css = readFileSync(new URL('../src/ui/style.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const HUDSEL = /(?:^|[\s,}])(?:\.hud-|\.hud\b|\.toast\b|#prompt\b|#banner\b|#subtitle\b|\.mr-line\b)/;
@@ -396,6 +401,7 @@ section('HUD: key chips, cue, text size');
     }
   }
   ok(sized >= 40 && !bad.length, `${sized} HUD text sizes, all scaled with a 12 px floor` + (bad.length ? ': ' + bad.join(' | ') : ''));
+  ok(/\.hud-hurt:not\(\.on\)\s*\{[^}]*animation-play-state:\s*paused[^}]*visibility:\s*hidden/.test(css), 'and it rests and is not painted the rest of the time');
   ok(/--ts:\s*1;/.test(css), '--ts has a value before the settings are read');
 }
 

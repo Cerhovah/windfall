@@ -367,7 +367,7 @@ export const hudSystem = {
     // 몸의 신호(§5.5): 실제 체력 기준. 모드와 무관하게 플레이 중이면 갱신
     const realFrac = p.hpMax > 0 ? p.hp / p.hpMax : 1;
     const low = game.mode === 'play' && realFrac < 0.3 && p.state !== 'dead';
-    this._set('low', low ? Math.round((0.3 - realFrac) * 40) : -1, (v) => { this.hurtEdge.style.opacity = v < 0 ? '0' : String(0.35 + v / 24); });
+    this._set('low', low ? Math.round((0.3 - realFrac) * 40) : -1, (v) => { this.hurtEdge.classList.toggle('on', v >= 0); this.hurtEdge.style.opacity = v < 0 ? '0' : String(0.35 + v / 24); });
     this._set('desat', game.mode === 'play' && realFrac < 0.15 && p.state !== 'dead', (v) => document.body.classList.toggle('hud-desat', v));
     if (!show) { this.reticle.classList.remove('on'); return; }
 
