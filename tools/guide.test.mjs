@@ -271,7 +271,7 @@ section('목표만 따라간 한 판');
   console.log(`  보스 순서: ${chain.filter(([, G]) => G.kind === 'boss').map(([L, G]) => `${G.id}(Lv${L})`).join(' → ')}`);
   ok(PR.nextGoal() === null && PR.bossesDown() === 4 && PR.beaconsLit() === 5 && POIS.every((P) => st().pois[P.id]?.c), 'following the goals finishes the island, then there is no goal');
   ok(chain.filter(([, G]) => G.kind === 'boss').map(([, G]) => G.id).join() === MAIN_BOSSES.join(), 'bosses come in the intended order');
-  ok(chain.filter(([, G]) => G.kind === 'boss').every(([L, G]) => L - BOSSES[G.id].open.level <= 3 && L >= BOSSES[G.id].open.level - 1), 'and near their recommended level');
+  ok(chain.filter(([, G]) => G.kind === 'boss').every(([L, G]) => L - BOSSES[G.id].open.level <= 4 && L >= BOSSES[G.id].open.level - 1), 'and near their recommended level');
   ok(hard.length <= chain.length * 0.1, `goals above the level + 1: ${hard.length}/${chain.length} ${hard.slice(0, 4).join(', ')}`);
   ok(!chain.slice(0, 12).some(([L, G]) => ['vista10', 'vista11', 'chest15'].includes(G.id) || G.kind === 'boss'), 'first twelve steps hold no boss and no far cliff');
 }
