@@ -352,8 +352,10 @@ export const combatSystem = {
   _areaHit(p, a, x, y, z, radius) {
     const list = this.game.sys.enemies?.hittables?.() || [];
     const picks = new Map(); // owner (or the enemy itself) -> { e, s, d }
+    const done = new Set();  // already hit by this attack, through whichever part
+    for (const e of list) if (e && a.hitIds.has(e.id)) done.add(e.owner || e);
     for (const e of list) {
-      if (!e || !e.pos || e.alive === false || e.invuln || a.hitIds.has(e.id)) continue;
+      if (!e || !e.pos || e.alive === false || e.invuln || done.has(e.owner || e)) continue;
       const er = e.hitRadius ?? e.radius ?? 0.5, eh = e.hitHeight ?? e.height ?? 1.8;
       const d = Math.hypot(e.pos.x - x, e.pos.z - z) - er;
       if (d > radius || e.pos.y > y + 1.8 || e.pos.y + eh < y - 1.2) continue;
