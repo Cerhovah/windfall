@@ -1,0 +1,595 @@
+// Guidance check (docs/OPEN_WORLD.md): what the open world tells the player to do next, and how it teaches.
+// Real modules over a headless shell (same shape as tools/openworld.test.mjs): Game.newGame / loadState, the Walker, physics,
+// the systems that feed the goal (progress, tips, stats, restSites, abyss, bosses, pois) and the compass list of worldMap.
+// Covers: next-goal table at levels 1/3/5/8/12 · nothing too hard at level 1 from anywhere · a whole playthrough of goals ·
+// hysteresis on a 200 m walk · B1 walked by the marker alone from 25 starts · floor rules told once, after the way cue ·
+// tips: throttle, expiry, once per save, blocked moments, key names · first-night grace · level-ready cue · '?' markers ·
+// story mode and the settings turn everything off · abyss.prewarm restores what it touched.
+// Run: node --import ./tools/_nocss.mjs tools/guide.test.mjs
+import './_seed.mjs';
+import * as THREE from 'three';
+
+// ---------------------------------------------------------------- minimal DOM (same shape as tools/story.test.mjs)
+const ctx2d = () => new Proxy({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) }, { get: (t, k) => (k in t ? t[k] : () => ({ addColorStop() {} })), set: (t, k, v) => { t[k] = v; return true; } });
+class El {
+  constructor(tag) { this.tagName = tag; this.children = []; this.style = { setProperty() {} }; this._cls = new Set(); this._q = new Map(); this.textContent = ''; this.parentNode = null; this.offsetWidth = 0; this.clientHeight = 300; this.scrollHeight = 300; this.scrollTop = 0; this.width = 64; this.height = 64; }
+  get classList() { const c = this._cls; return { add: (...a) => a.forEach((x) => c.add(x)), remove: (...a) => a.forEach((x) => c.delete(x)), toggle: (x, on) => { const v = on === undefined ? !c.has(x) : !!on; if (v) c.add(x); else c.delete(x); return v; }, contains: (x) => c.has(x) }; }
+  set className(v) { this._cls = new Set(String(v).split(/\s+/).filter(Boolean)); }
+  get className() { return [...this._cls].join(' '); }
+  set innerHTML(v) { this._html = v; this._q.clear(); this.children = []; }
+  get innerHTML() { return this._html || ''; }
+  get childElementCount() { return this.children.length; }
+  get firstChild() { return this.children[0] || null; }
+  get nextSibling() { return null; }
+  appendChild(c) { this.children.push(c); c.parentNode = this; return c; }
+  append(...cs) { cs.forEach((c) => this.appendChild(c)); }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  insertBefore(c) { return this.appendChild(c); }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); } }
+  querySelector(s) { if (!this._q.has(s)) this._q.set(s, new El('div')); return this._q.get(s); }
+  querySelectorAll() { return []; }
+  closest() { return null; }
+  addEventListener() {}
+  setAttribute() {}
+  getContext() { return ctx2d(); }
+  toDataURL() { return ''; }
+}
+globalThis.document = { createElement: (t) => new El(t), createElementNS: (n, t) => new El(t), createTextNode: (t) => ({ t }), head: new El('head'), body: new El('body'), documentElement: new El('html'), getElementById: () => new El('div'), addEventListener() {}, exitPointerLock() {} };
+globalThis.window = globalThis;
+globalThis.innerWidth = 1280; globalThis.innerHeight = 720;
+if (!globalThis.location) globalThis.location = { search: '' };
+if (!globalThis.addEventListener) globalThis.addEventListener = () => {};
+
+let checks = 0, fails = 0, errors = 0;
+const ok = (cond, msg) => { checks++; if (!cond) { fails++; console.log('  FAIL', msg); } };
+const section = (s) => console.log('\n== ' + s);
+const origErr = console.error;
+console.error = (...a) => { errors++; origErr('  !! ', ...a); };
+
+const { bake, regionAt, height } = await import('../src/world/heightfield.js');
+bake();
+const { physics } = await import('../src/world/physicsWorld.js');
+const { restoreMask } = await import('../src/world/restore.js');
+restoreMask.build();
+restoreMask.wave = () => {};
+const { EventBus } = await import('../src/core/events.js');
+const { newState } = await import('../src/core/save.js');
+const { DEFAULT_BINDINGS } = await import('../src/core/input.js').then((m) => ({ DEFAULT_BINDINGS: m.DEFAULT_BINDINGS || m.BINDINGS || null }));
+const { Walker } = await import('../src/player/walker.js');
+const { TUNING } = await import('../src/player/tuning.js');
+const { Game } = await import('../src/game.js');
+const { progressSystem: PR, GOAL, GRACE, hintLines, MAIN_BOSSES } = await import('../src/systems/progress.js');
+const { tipsSystem: TP, TIPS, TIP_RULES, keyOf, rawKey } = await import('../src/systems/tips.js');
+const { statsSystem } = await import('../src/systems/stats.js');
+const { restSitesSystem } = await import('../src/systems/restSites.js');
+const { bossesSystem: B } = await import('../src/systems/bosses.js');
+const { abyssSystem: A, B1_RINGS } = await import('../src/systems/abyss.js');
+const { poisSystem } = await import('../src/systems/pois.js');
+const { WorldMap, UNK_NEAR, UNK_FAR, UNK_MAX, UNK_HARD } = await import('../src/systems/worldMap.js');
+const { POIS } = await import('../src/data/pois.js');
+const { BOSSES } = await import('../src/data/bosses.js');
+const { BEACONS } = await import('../src/data/landmarks.js');
+const { REGIONS } = await import('../src/data/regions.js');
+const { levelNeed } = await import('../src/data/memories.js');
+
+// ---------------------------------------------------------------- headless shell around the real Game prototype
+const events = new EventBus();
+const cues = [], emitted = [], sfx = [];
+events.on('*', (e) => emitted.push(e.type));
+const game = Object.create(Game.prototype);
+const BIND = { forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], sprint: ['ShiftLeft'], jump: ['AltLeft', 'AltRight'], dodge: ['Space'], guard: ['KeyF'], attackL: ['Mouse0'], attackH: ['Mouse2'], weaponSkill: ['KeyZ'], interact: ['KeyE'], lantern: ['KeyL'], inventory: ['Tab'], map: ['KeyM'], swap: ['KeyX'], flask: ['KeyC'], lock: ['Mouse1', 'KeyT'] };
+Object.assign(game, {
+  THREE, events, physics, restore: restoreMask, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(60, 1.6, 0.3, 5000),
+  renderer: { domElement: { height: 720 }, compile() {} }, canvas: { style: {} },
+  systems: [], sys: {}, interactables: [], mode: 'title', slot: 1, settings: {}, cutsceneDepth: 0, time: 0, frame: 0, hudVisible: true, interior: null,
+  input: { pressed: () => false, isDown: () => false, enabled: true, releaseLock() {}, requestLock() {}, bindings: { ...BIND } },
+  audio: { sfx(n) { sfx.push(n); }, start() {}, setVolumes() {}, hasSfx: () => false },
+  ui: { root: new El('div'), toast() {}, subtitle() {}, showBanner() {}, prompt() {}, fade: async () => {}, modalOpen: false, setScreen() {}, openModal: () => () => {} },
+  rig: { cine: null, playShot(s) { this.cine = { ...s, t: 0 }; }, stopShot() { this.cine = null; }, snap() {}, shake() {}, punchZoom() {}, viewYaw: () => 0 },
+  sky: { hours: 9, day: 1, paused: false, dome: { visible: true }, clouds: { visible: true }, sun: { visible: true }, hemi: { visible: true } },
+  water: { mesh: { visible: true } }, terrain: { group: { visible: true }, buildAll() {} },
+  applySettings() {}, hitstop() {}, save() {}, _warnedStorage: true,
+});
+game.state = newState();
+const p = game.player = new Walker(events);
+p.game = game;
+const foes = [];
+game.sys.enemies = { ents: foes, register() {}, unregister() {}, spawn(kind, x, z) { return { kind, alive: true, pos: new THREE.Vector3(x, 0, z) }; }, respawnAll() {}, hittables: () => foes, findExecutable: () => null };
+// the HUD's one-line cue: a new cue replaces the old one, and it runs down only while the HUD is on screen (src/ui/hud.js)
+const hud = game.sys.hud = {
+  _cue: null, quest: null, markers: {}, loot() {}, setBoss() {},
+  cue(text, o = {}) { this._cue = { text, t: o.sec ?? 1.6 }; cues.push({ at: game.time, text, key: o.key, sec: o.sec, pos: o.pos }); },
+  setQuest(t, x) { this.quest = [t, x]; }, setMarker(id, m) { if (m) this.markers[id] = m; else delete this.markers[id]; },
+  tick(dt) { if (this._cue && game.mode === 'play' && game.hudVisible && (this._cue.t -= dt) <= 0) this._cue = null; },
+};
+const systems = [PR, statsSystem, B, restSitesSystem, A, poisSystem];
+for (const s of systems) game.addSystem(s);
+for (const s of systems) { try { await s.init(game); } catch (e) { console.error('[init]', s.name, e); } }
+game.sys.screens = { map: new WorldMap(game) };
+
+/** Full tick (player physics and every system). */
+async function tick(sec, dt = 1 / 60) {
+  for (let i = 0, n = Math.max(1, Math.round(sec / dt)); i < n; i++) {
+    game.time += dt; game.frame++;
+    for (let k = 0; k < 2; k++) { p.step(dt / 2); for (const s of systems) s.fixed?.(dt / 2, game); }
+    for (const s of systems) s.update?.(dt, game);
+    hud.tick(dt);
+    if (game.rig.cine) { const c = game.rig.cine; c.t += dt; c.fn?.(Math.min(1, c.t / c.duration), c.t); if (c.t >= c.duration && !c.hold) game.rig.cine = null; }
+    if (i % 30 === 0) await new Promise((r) => setImmediate(r));
+  }
+}
+/** Only the guidance side (progress and its tips) and the HUD line: cheap, for long waits. */
+function wait(sec, dt = 0.1) { for (let i = 0, n = Math.round(sec / dt); i < n; i++) { game.time += dt; PR.update(dt, game); hud.tick(dt); } }
+const place = (x, z) => { p.teleport(x, physics.groundAt(x, z, 9999).y + 0.05, z, 0); p.iframe = 0; };
+const st = () => game.state;
+const PID = Object.fromEntries(POIS.map((P) => [P.id, P]));
+const inR = (r) => POIS.filter((P) => P.region === r);
+const done = (...ids) => { for (const id of ids) st().pois[id] = { d: true, c: true, o: true, r: 0 }; };
+const fresh = (level = 1) => { game.newGame(1, '', { mode: 'open' }); game.mode = 'play'; game.interior = null; st().ripen = level; st().essence = 0; PR._goal = null; PR._goalT = 0; };
+/** The goal chosen from scratch at this spot (no memory of the last one). */
+const goalAt = (x, z) => { if (x != null) place(x, z); PR._goal = null; PR._goalT = 0; return PR.nextGoal(); };
+const show = (G) => (G ? `${G.kind} ${G.id} "${G.text}"` : 'null');
+
+// ================================================================ 1. fresh start
+section('새 게임: 다음 할 일');
+fresh();
+const START = { x: p.pos.x, z: p.pos.z };
+await tick(3);
+{
+  const G = PR.nextGoal();
+  console.log('  ' + show(G));
+  ok(G && G.kind === 'poi' && ['chest01', 'vista01'].includes(G.id), 'fresh start: chest01 or vista01 — ' + show(G));
+  ok(['kind', 'text', 'x', 'z', 'id'].every((k) => G[k] !== undefined) && Number.isFinite(G.x) && Number.isFinite(G.z), 'shape {kind, text, x, z, id}');
+  ok(hud.quest[0] === '목표' && /^<div class="[^"]*">다음: [^<]+<\/div>/.test(hud.quest[1]), 'first tracker line within 3 s: ' + hud.quest[1].slice(0, 90));
+  ok(/보스 0\/4/.test(hud.quest[1]) && /봉화 0\/5/.test(hud.quest[1]) && /최종 던전: 보스 3체 필요/.test(hud.quest[1]), 'the main objectives stay below it');
+  const M = hud.markers.next;
+  ok(M && M.icon === '◇' && M.x === G.x && M.z === G.z && /^다음/.test(M.label), 'one compass marker ◇ on the goal: ' + JSON.stringify(M));
+}
+
+// ================================================================ 2. the table
+section('다음 할 일 표(레벨 1 · 3 · 5 · 8 · 12)');
+{
+  // level 1, from anywhere on the island: never a place above level 2, never a boss, never a glide-only chest while others are left
+  fresh(1);
+  const bad = [], kinds = {};
+  for (let x = -900; x <= 900; x += 60) for (let z = -900; z <= 900; z += 60) {
+    if (height(x, z) < 1) continue;
+    p.pos.set(x, height(x, z), z); PR._goal = null; PR._goalT = 0;
+    const G = PR.nextGoal();
+    kinds[G?.kind] = (kinds[G?.kind] || 0) + 1;
+    if (!G || G.kind === 'boss' || ['vista10', 'vista11', 'chest15'].includes(G.id) || (G.kind === 'poi' && PID[G.id].level > 1 + GOAL.poiL) || (G.kind === 'region' && PR.regionLevel(+G.id.slice(7)) > 1 + GOAL.regionL)) bad.push(`(${x}, ${z}) ${show(G)}`);
+  }
+  console.log('  레벨 1, 섬 전체 60 m 격자:', JSON.stringify(kinds));
+  ok(bad.length === 0, 'level 1 anywhere: nothing too hard, no boss — ' + bad.slice(0, 3).join(' | '));
+
+  // nearby places cleared: the village of this region
+  fresh(1);
+  done(...POIS.filter((P) => Math.hypot(P.x - START.x, P.z - START.z) <= GOAL.near).map((P) => P.id));
+  let G = goalAt(START.x, START.z);
+  ok(G.kind === 'village' && G.id === 'binul' && /빈울/.test(G.text), 'near places cleared: 빈울 — ' + show(G));
+  ok(restSitesSystem.site('binul') && Math.hypot(G.x - restSitesSystem.site('binul').x, G.z - restSitesSystem.site('binul').z) < 1, 'the village goal points at its hearth, where arriving counts as a visit');
+  // the village found: places a little further
+  restSitesSystem.discover?.('binul', true); if (!restSitesSystem.isUnlocked('binul')) (st().rest.visited || (st().rest.visited = [])).push('binul');
+  G = goalAt(START.x, START.z);
+  ok(G.kind === 'poi' && PID[G.id].level <= 2 && Math.hypot(G.x - START.x, G.z - START.z) <= GOAL.far, 'village found: a place within 500 m — ' + show(G));
+
+  // level-ready beats everything
+  st().essence = levelNeed(1);
+  G = goalAt(START.x, START.z);
+  ok(G.kind === 'rest' && G.id === 'first', 'enough XP: rest at the nearest lit site — ' + show(G));
+  st().essence = 0;
+
+  // level 3, region 0: still region 0 places, never above level 4
+  fresh(3);
+  G = goalAt(START.x, START.z);
+  ok(G.kind === 'poi' && PID[G.id].level <= 4 && PID[G.id].region === 0, 'level 3 — ' + show(G));
+
+  // level 5 with region 0 cleared: the boss of region 0
+  fresh(5);
+  done(...inR(0).map((P) => P.id));
+  st().rest.visited.push('binul');
+  // (places of other regions inside the 500 m circle count as "nearby" too)
+  const inside = POIS.filter((P) => P.region !== 0 && P.level <= 6 && Math.hypot(P.x - START.x, P.z - START.z) <= GOAL.far).map((P) => P.id);
+  if (inside.length) console.log('  500 m 안의 다른 지역 장소:', inside.join(', '));
+  done(...inside);
+  G = goalAt(START.x, START.z);
+  ok(G.kind === 'boss' && G.id === 'scale' && /권장 레벨 5/.test(G.text), 'level 5, region 0 cleared: 저울 — ' + show(G));
+  const C = B.challengePos('scale');
+  ok(Math.hypot(G.x - C.x, G.z - C.z) < 1, 'the marker is on the boss challenge spot');
+  st().ripen = 3; G = goalAt(START.x, START.z);
+  ok(G.kind !== 'boss', 'level 3 is not sent to the level 5 boss — ' + show(G));
+  st().ripen = 4; G = goalAt(START.x, START.z);
+  ok(G.kind === 'boss' && G.id === 'scale', 'level 4 (one below) is — ' + show(G));
+  // a boss put off: from two levels above it comes before places beyond 250 m, never before the ones right here
+  { const keep = JSON.stringify(st().pois), farP = POIS.find((P) => { const d = Math.hypot(P.x - START.x, P.z - START.z); return P.region === 0 && P.level <= 6 && !P.glide && d > GOAL.near && d <= GOAL.far; }), nearP = POIS.find((P) => P.level <= 6 && Math.hypot(P.x - START.x, P.z - START.z) <= GOAL.near);
+    delete st().pois[farP.id];
+    st().ripen = 6; G = goalAt(START.x, START.z); ok(G.id === farP.id, 'level 6: a place 250–500 m away still comes first — ' + show(G));
+    st().ripen = 5 + GOAL.lateL; G = goalAt(START.x, START.z); ok(G.id === 'scale', `level ${5 + GOAL.lateL}: the boss put off comes first — ` + show(G));
+    delete st().pois[nearP.id]; G = goalAt(START.x, START.z); ok(G.id === nearP.id, 'but a place within 250 m is still first — ' + show(G));
+    st().pois = JSON.parse(keep); }
+  // boss down: the beacon of a region within reach, on foot first
+  st().ripen = 5; st().progress.bosses.scale = 1;
+  G = goalAt(START.x, START.z);
+  ok(G.kind === 'beacon' && G.id === 'beacon.1' && !/활공/.test(G.text), '저울 down: beacon 1 — ' + show(G));
+  st().flags['beacon.1'] = true;
+  G = goalAt(START.x, START.z);
+  ok(G.kind === 'beacon' && G.id === 'beacon.3' || G.kind === 'beacon' && G.id === 'beacon.2', 'then another beacon — ' + show(G));
+  for (const n of [1, 3, 4]) st().flags['beacon.' + n] = true;
+  st().ripen = 12; st().progress.bosses.neulbom = 1;
+  done(...POIS.map((P) => P.id));
+  G = goalAt(START.x, START.z);
+  ok(G.kind === 'beacon' && ['beacon.2', 'beacon.5'].includes(G.id) && /활공으로 닿는다$/.test(G.text), 'beacons 2 and 5 come last and say how: ' + show(G));
+
+  // level 8: a new region when the first is finished
+  fresh(8);
+  done(...POIS.filter((P) => P.region <= 1).map((P) => P.id));
+  for (const n of [1, 2, 3, 4, 5]) st().flags['beacon.' + n] = true;
+  st().progress.bosses.scale = 1;
+  for (const s of ['binul', 'yeommak']) st().rest.visited.push(s);
+  G = goalAt(START.x, START.z);
+  if (G.kind === 'poi') { done(...POIS.filter((P) => Math.hypot(P.x - START.x, P.z - START.z) <= GOAL.far).map((P) => P.id)); G = goalAt(START.x, START.z); }
+  ok(G.kind === 'region' && G.id === 'region.1' && G.text.includes(REGIONS[1].name), 'level 8, region 0 done: the lowest unvisited region — ' + show(G));
+  // the start of region 1 at level 8
+  st().progress.regions.push(1);
+  place(640, 760); ok(regionAt(640, 760) === 1, 'standing in region 1');
+  G = goalAt();
+  ok(G.kind === 'boss' && G.id === 'neulbom', 'level 8 in region 1, all cleared: 늘봄 (recommended 9) — ' + show(G));
+
+  // level 12: never above 13 while something is left at or under it
+  fresh(12);
+  let over = 0, n = 0;
+  for (let x = -840; x <= 840; x += 120) for (let z = -840; z <= 840; z += 120) { if (height(x, z) < 1) continue; p.pos.set(x, height(x, z), z); PR._goal = null; PR._goalT = 0; const g = PR.nextGoal(); n++; if (!g || (g.kind === 'poi' && PID[g.id].level > 13) || (g.kind === 'boss' && BOSSES[g.id].open.level > 13)) over++; }
+  ok(n > 60 && over === 0, `level 12 from ${n} spots: every goal is within reach (${over} over)`);
+}
+
+// ================================================================ 3. a whole playthrough of goals
+section('목표만 따라간 한 판');
+{
+  fresh(1); place(START.x, START.z);
+  const chain = [], hard = [];
+  let guard = 0, last = null, same = 0;
+  while (guard++ < 400) {
+    PR._goalT = 0;
+    const G = PR.nextGoal();
+    if (!G) break;
+    const key = G.kind + ':' + G.id; same = key === last ? same + 1 : 0; last = key;
+    if (same > 2) { ok(false, 'stuck on a goal that is done: ' + show(G)); break; }
+    chain.push([st().ripen, G]);
+    const lv = G.kind === 'poi' ? PID[G.id].level : G.kind === 'boss' ? BOSSES[G.id].open.level : 0;
+    if (lv > st().ripen + 1) hard.push(`Lv${st().ripen} → ${G.id} (${lv})`);
+    if (G.kind !== 'boss' || G.id !== 'root') place(G.x, G.z);
+    const r = regionAt(G.x, G.z); if (!st().progress.regions.includes(r)) st().progress.regions.push(r);
+    if (G.kind === 'poi') { done(G.id); st().essence += PID[G.id].reward?.xp || 60; }
+    else if (G.kind === 'village') st().rest.visited.push({ binul: 'binul', yeommak: 'yeommak', soeul: 'smithy', iki: 'moss', bingmak: 'icecamp' }[G.id]);
+    else if (G.kind === 'boss') { st().progress.bosses[G.id] = 1; st().essence += 1500; }
+    else if (G.kind === 'beacon') { st().flags[G.id] = true; st().essence += 300; }
+    else if (G.kind === 'region') st().progress.regions.includes(+G.id.slice(7)) || st().progress.regions.push(+G.id.slice(7));
+    else if (G.kind === 'rest') while (st().essence >= PR.xpNeed()) { st().essence -= PR.xpNeed(); st().ripen++; }
+  }
+  const short = chain.map(([L, G]) => `${L}:${G.kind === 'poi' ? G.id : G.kind === 'rest' ? '쉼' : G.kind + ' ' + G.id}`);
+  console.log(`  ${chain.length}단계. 처음 30: ${short.slice(0, 30).join(' → ')}`);
+  console.log(`  보스 순서: ${chain.filter(([, G]) => G.kind === 'boss').map(([L, G]) => `${G.id}(Lv${L})`).join(' → ')}`);
+  ok(PR.nextGoal() === null && PR.bossesDown() === 4 && PR.beaconsLit() === 5 && POIS.every((P) => st().pois[P.id]?.c), 'following the goals finishes the island, then there is no goal');
+  ok(chain.filter(([, G]) => G.kind === 'boss').map(([, G]) => G.id).join() === MAIN_BOSSES.join(), 'bosses come in the intended order');
+  ok(chain.filter(([, G]) => G.kind === 'boss').every(([L, G]) => L - BOSSES[G.id].open.level <= 3 && L >= BOSSES[G.id].open.level - 1), 'and near their recommended level');
+  ok(hard.length <= chain.length * 0.1, `goals above the level + 1: ${hard.length}/${chain.length} ${hard.slice(0, 4).join(', ')}`);
+  ok(!chain.slice(0, 12).some(([L, G]) => ['vista10', 'vista11', 'chest15'].includes(G.id) || G.kind === 'boss'), 'first twelve steps hold no boss and no far cliff');
+}
+
+// ================================================================ 4. hysteresis
+section('목표가 흔들리지 않는다');
+{
+  // every direction out of the start, 200 m in a straight line at running speed: the goal never changes twice within 2 s, and never flips back
+  const speed = TUNING.walk.run;
+  let quick = 0, flips = 0, most = 0;
+  for (let k = 0; k < 16; k++) {
+    fresh(1);
+    const a = (k / 16) * Math.PI * 2;
+    let lastId = null, lastT = -99, n = 0; const seq = [];
+    for (let d = 0, t = 0; d <= 200; d += speed * 0.1, t += 0.1) {
+      const x = START.x + Math.sin(a) * d, z = START.z + Math.cos(a) * d;
+      p.pos.set(x, height(x, z), z);
+      PR.update(0.1, game);
+      const id = PR.nextGoal()?.id;
+      if (id !== lastId) { if (lastId !== null) { n++; if (t - lastT < 2 - 1e-6) quick++; if (seq.includes(id)) flips++; } seq.push(id); lastId = id; lastT = t; }
+    }
+    most = Math.max(most, n);
+  }
+  ok(quick === 0, 'no goal change within 2 s of another while walking 200 m (16 directions): ' + quick);
+  ok(flips === 0, 'no goal comes back after being dropped: ' + flips);
+  ok(most <= 2, 'at most two changes on a 200 m walk: ' + most);
+  // half-way between two equal places the first choice stays
+  fresh(1);
+  const [a, b] = POIS.filter((P) => P.region === 0 && P.level <= 2 && !P.glide);
+  const mid = [(a.x + b.x) / 2, (a.z + b.z) / 2];
+  done(...POIS.filter((P) => P !== a && P !== b).map((P) => P.id));
+  const ids = new Set();
+  p.pos.set(mid[0], 5, mid[1]); PR._goal = null; PR._goalT = 0;
+  for (let i = 0; i < 200; i++) { const s = Math.sin(i * 0.7) * 6; p.pos.x = mid[0] + s; p.pos.z = mid[1] + s; PR.update(0.1, game); ids.add(PR.nextGoal().id); }
+  ok(ids.size === 1, 'swaying between two places keeps one goal: ' + [...ids].join(', '));
+  // an open chest: guards down is not done yet while standing there; opened is
+  fresh(1); place(PID.chest01.x + 5, PID.chest01.z);
+  st().pois.chest01 = {}; let G = goalAt();
+  ok(G.id === 'chest01', 'next to the chest: the chest');
+  st().pois.chest01 = { d: true, c: true }; G = PR.nextGoal();
+  ok(G.id === 'chest01' && /상자/.test(G.text), 'guards down, chest still shut: same goal — ' + show(G));
+  st().pois.chest01 = { d: true, c: true, o: true }; G = PR.nextGoal();
+  ok(G && G.id !== 'chest01', 'opened: the goal moves on at once — ' + show(G));
+  // the goal does not jump while a boss fight runs
+  const act = B.active; B.active = { id: 'scale' };
+  const before = PR.nextGoal().id; done(before); st().essence = 9999;
+  ok(PR.nextGoal().id === before, 'the goal is frozen during a boss fight');
+  B.active = act;
+  PR._goalT = 0;
+  ok(PR.nextGoal().kind === 'rest', 'and picked again afterwards');
+}
+
+// ================================================================ 5. B1 by the marker alone
+section('깊은목 B1: 표식만 보고 걷기');
+{
+  fresh(5);
+  ok(B1_RINGS.length === 3 && B1_RINGS.map((R) => `${R.r}@${R.door ? 'PI' : 0}`).join() === '58@PI,34@0,16@PI', 'ring table: 58 at PI, 34 at 0, 16 at PI');
+  const FL = A.FLOORS, y0 = A.floorBase(0), S0 = FL[0].shaft;
+  A.enterFloor(0); await tick(0.3);
+  // the doorways of the table are really open in the built walls, and the walls really closed elsewhere
+  for (const R of B1_RINGS) {
+    const blockedAt = (a) => { const q = new THREE.Vector3(Math.sin(a) * R.r, y0, Math.cos(a) * R.r); return !!physics.resolve(q, 0.35, 1.7); };
+    ok(!blockedAt(R.door) && blockedAt(R.door + Math.PI / 2) && blockedAt(R.door + Math.PI), `ring ${R.r}: open at its door, closed elsewhere`);
+  }
+  const starts = [['입구', A.entry(0).x, A.entry(0).z, A.entry(0).yaw]];
+  for (const R of B1_RINGS) for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2; starts.push([`복도 ${R.mid} · ${Math.round(k * 45)}도`, Math.sin(a) * R.mid, Math.cos(a) * R.mid, a + 2]); }
+  ok(starts.length === 25, '25 starts');
+  let worst = 0, worstStuck = 0, jumps = 0, jitter = 0; const fail = [], times = [];
+  const D = 1 / 60;
+  for (const [name, x, z, yaw] of starts) {
+    if (game.interior?.k !== 0 || p.state === 'locked') { A.enterFloor(0); await tick(0.3); }
+    p.teleport(x, y0 + 0.05, z, yaw); p.hp = p.hpMax;
+    // pushed out of a pillar if the start point happens to be inside one
+    await tick(0.1);
+    let t = 0, maxStuck = 0, sx = p.pos.x, sz = p.pos.z, sT = 0, reached = false, lastM = null, i = 0;
+    while (t < 100) {
+      const M = hud.markers.abyssNext;
+      if (!M) { fail.push(name + ': no marker at ' + t.toFixed(1)); break; }
+      if (lastM && (M.x !== lastM.x || M.z !== lastM.z)) { jumps++; if (Math.hypot(M.x - lastM.x, M.z - lastM.z) < 1) jitter++; }
+      lastM = M;
+      const h = Math.atan2(M.x - p.pos.x, M.z - p.pos.z);
+      p.input.camYaw = h; p.input.move.x = 0; p.input.move.y = 1; p.input.sprint = true;
+      p.stamina = p.staminaMax ?? 100; // a constant run: how long it takes, not how the player spends stamina
+      p.step(D / 2); p.step(D / 2); A.update(D, game); PR.update(D, game); hud.tick(D); game.time += D; t += D;
+      // stuck = time spent within 1 m of one spot
+      sT += D; if (Math.hypot(p.pos.x - sx, p.pos.z - sz) >= 1) { sx = p.pos.x; sz = p.pos.z; sT = 0; } else maxStuck = Math.max(maxStuck, sT);
+      if (Math.hypot(p.pos.x - S0.x, p.pos.z - S0.z) < 8.2 || p.state === 'air' && p.pos.y < y0 - 2 || game.interior?.k !== 0 || A.busy) { reached = true; break; }
+      if (++i % 120 === 0) await new Promise((r) => setImmediate(r));
+    }
+    times.push(t); worst = Math.max(worst, t); worstStuck = Math.max(worstStuck, maxStuck);
+    if (!reached || t >= 90 || maxStuck > 3) fail.push(`${name}: ${reached ? '' : 'not reached '}${t.toFixed(1)} s, stuck ${maxStuck.toFixed(1)} s, at (${p.pos.x.toFixed(0)}, ${p.pos.z.toFixed(0)})`);
+    p.input.move.y = 0; p.input.sprint = false;
+    A.busy = false; if (p.state === 'locked') p.unlock();
+    A.enterFloor(0); await tick(0.05);
+  }
+  console.log(`  25곳에서 구멍까지: 입구 ${times[0].toFixed(1)}초 · 가장 오래 ${worst.toFixed(1)}초 · 가장 오래 막힌 것 ${worstStuck.toFixed(1)}초 · 표식 이동 ${jumps}번`);
+  ok(fail.length === 0, 'every start reaches the shaft in < 90 s, never stuck > 3 s — ' + fail.slice(0, 4).join(' | '));
+  ok(jitter === 0, 'the marker moves in 2 m steps, no jitter: ' + jitter);
+  // the direction holds until the ring changes, even across the point opposite the door
+  A.enterFloor(0); await tick(0.05);
+  p.teleport(Math.sin(0.02) * 67.5, y0, Math.cos(0.02) * 67.5, -Math.PI / 2); A.guide();
+  const d0 = A._b1Mem.dir; let held = true;
+  for (let i = 0; i < 40; i++) { const a = (i % 2 ? 1 : -1) * 0.03; p.pos.set(Math.sin(a) * 67.5, y0, Math.cos(a) * 67.5); A.guide(); held = held && A._b1Mem.dir === d0; }
+  ok(held, 'opposite the door the marker keeps one way round');
+  // B2, B3
+  for (const k of [1, 2]) { A.enterFloor(k); await tick(0.05); const G = A.guide(); ok(G && G.x === FL[k].shaft.x && G.z === FL[k].shaft.z, `B${k + 1}: guide() points at the shaft — ${G?.text}`); }
+  ok(PR.nextGoal().kind === 'abyss' && PR.nextGoal().text === A.guide().text && !hud.markers.next, 'inside the dungeon the goal is abyss.guide(), without a second marker');
+  await tick(0.6);
+  ok(/다음: 선로를 따라/.test(hud.quest[1]) && /최종 던전: B3\/4/.test(hud.quest[1]), 'B3 tracker: ' + hud.quest[1].replace(/<[^>]+>/g, ' / '));
+  A.leave(); place(START.x, START.z);
+}
+
+// ================================================================ 6. floor rules
+section('깊은목 층 규칙: 한 번만, 길 안내가 끝난 뒤에');
+{
+  fresh(5); cues.length = 0; hud._cue = null;
+  const run = async (sec) => { for (let t = 0; t < sec; t += 0.1) { A.update(0.1, game); PR.update(0.1, game); hud.tick(0.1); game.time += 0.1; } };
+  const names = () => cues.filter((c) => /^abyss/.test(c.key || '')).map((c) => c.key);
+  game.settings.tips = false;
+  A.enterFloor(0); const t0 = game.time; await run(6.5);
+  ok(names().join() === 'abyssGuide' && hud._cue?.text === cues.find((c) => c.key === 'abyssGuide').text, 'B1: for the first seconds only the way cue');
+  await run(4);
+  const r1 = cues.find((c) => c.key === 'abyssRule');
+  ok(names().join() === 'abyssGuide,abyssRule' && /등불/.test(r1.text) && /10초/.test(r1.text) && /다섯/.test(r1.text), 'then the B1 rule: ' + r1?.text);
+  ok(r1 && r1.at - t0 >= 7, `after the 7 s way cue (${(r1.at - t0).toFixed(1)} s)`);
+  // a long scene in between: the rule waits for the HUD to come back
+  A.enterFloor(1); game.hudVisible = false; await run(12);
+  ok(cues.filter((c) => c.key === 'abyssRule').length === 1, 'B2: nothing while a scene hides the HUD');
+  game.hudVisible = true; await run(9);
+  const r2 = cues.filter((c) => c.key === 'abyssRule')[1];
+  ok(r2 && /소음/.test(r2.text) && /셋/.test(r2.text), 'B2 rule: ' + r2?.text);
+  A.enterFloor(0); await run(12); A.enterFloor(1); await run(12); A.enterFloor(2); await run(12);
+  ok(cues.filter((c) => c.key === 'abyssRule').length === 2, 'told once per save, B3 has none');
+  A.leave(); place(START.x, START.z);
+  // leaving before it was shown keeps it for the next visit
+  fresh(5); cues.length = 0;
+  A.enterFloor(0); await run(3); A.leave(); await run(1); A.enterFloor(0); await run(9);
+  ok(cues.filter((c) => c.key === 'abyssRule').length === 1, 'left too early: told on the next visit');
+  A.leave(); place(START.x, START.z);
+  delete game.settings.tips;
+}
+
+// ================================================================ 7. tips
+section('도움말');
+{
+  const tipCues = () => cues.filter((c) => /^tip:/.test(c.key || ''));
+  const near = { pos: new THREE.Vector3() };
+  const reset = () => { fresh(1); place(START.x, START.z); near.pos.set(p.pos.x + 3, p.pos.y, p.pos.z); cues.length = 0; hud._cue = null; game.sky.hours = 9; game.sky.day = 1; };
+  const flash = (o = {}) => events.emit('enemy:windup', { enemy: near, attack: { id: 'a', tells: { flash: true } }, ...o });
+  ok(game.sys.tips === TP, 'game.sys.tips');
+  reset();
+  flash(); wait(1);
+  ok(tipCues().length === 1 && tipCues()[0].key === 'tip:flash' && /\(Space\)/.test(tipCues()[0].text) && /\(F\)/.test(tipCues()[0].text), 'white flash: ' + tipCues()[0]?.text);
+  flash({ unparryable: true }); wait(TIP_RULES.gap - 2);
+  ok(tipCues().length === 1, 'nothing else within 20 s');
+  wait(3);
+  ok(tipCues().length === 2 && tipCues()[1].key === 'tip:red' && tipCues()[1].at - tipCues()[0].at >= TIP_RULES.gap - 0.2, `red flash waits its turn (${(tipCues()[1]?.at - tipCues()[0].at).toFixed(1)} s later): ` + tipCues()[1]?.text);
+  flash(); flash({ unparryable: true }); wait(60);
+  ok(tipCues().length === 2, 'each tip once per save');
+  ok(st().progress.hints['tip.flash'] === true && st().progress.hints['tip.red'] === true, 'kept in state.progress.hints');
+  const saved = JSON.parse(JSON.stringify(st()));
+  game.loadState(saved); game.mode = 'play'; cues.length = 0; flash(); wait(30);
+  ok(tipCues().length === 0, 'and after a load');
+  // expiry: queued during a boss fight, forgotten 30 s later
+  reset(); const act = B.active;
+  B.active = { id: 'scale' }; events.emit('enemy:broken', { enemy: near }); wait(TIP_RULES.ttl + 2); ok(tipCues().length === 0, 'never during a boss fight');
+  B.active = act; wait(5); ok(tipCues().length === 0 && TP.queue.length === 0, 'a queued tip expires after 30 s');
+  events.emit('enemy:broken', { enemy: near }); wait(1); ok(tipCues().length === 1 && /\(E\)/.test(tipCues()[0].text), 'it comes back the next time: ' + tipCues()[0]?.text);
+  // other blocked moments
+  for (const [name, on, off] of [
+    ['a modal', () => { game.ui.modalOpen = true; }, () => { game.ui.modalOpen = false; }],
+    ['a cutscene', () => { game.cutsceneDepth = 1; game.hudVisible = false; }, () => { game.cutsceneDepth = 0; game.hudVisible = true; }],
+    ['death', () => { p.state = 'dead'; }, () => { p.state = 'idle'; }],
+    ['another cue on screen', () => { hud.cue('다른 신호', { sec: 5 }); }, () => { hud._cue = null; }],
+  ]) {
+    reset(); on(); events.emit('enemy:broken', { enemy: near }); wait(3);
+    ok(tipCues().length === 0, 'silent during ' + name);
+    off(); wait(1); ok(tipCues().length === 1, 'shown after ' + name);
+  }
+  // fifth kill, weapon, dusk
+  reset(); for (let i = 0; i < 4; i++) events.emit('enemy:dead', { enemy: near }); wait(1);
+  ok(tipCues().length === 0, 'four kills: nothing');
+  events.emit('enemy:dead', { enemy: near }); wait(1);
+  ok(tipCues().length === 1 && /\(우클릭\)/.test(tipCues()[0].text) && /\(Z\)/.test(tipCues()[0].text), 'fifth kill: ' + tipCues()[0]?.text);
+  reset(); events.emit('weapon:get', { id: 'mace', idx: 1 }); wait(1); ok(tipCues()[0]?.key === 'tip:equip' && /\(X\)/.test(tipCues()[0].text), 'first weapon: ' + tipCues()[0]?.text);
+  reset(); game.sky.hours = 17; wait(2); ok(tipCues().length === 0, 'afternoon: nothing');
+  game.sky.hours = 19; wait(1); ok(tipCues()[0]?.key === 'tip:lantern' && /\(L\)/.test(tipCues()[0].text), 'first dusk: ' + tipCues()[0]?.text);
+  reset(); p.lantern = true; game.sky.hours = 19; wait(2); ok(tipCues().length === 0, 'the lantern is already lit: nothing'); p.lantern = false;
+  // a drop of 15 m or more in front of the player
+  reset();
+  let cliff = null;
+  for (let x = -760; x <= -100 && !cliff; x += 4) for (let z = 200; z <= 760 && !cliff; z += 4) {
+    const y = height(x, z); if (y < 20) continue;
+    for (let k = 0; k < 8 && !cliff; k++) { const a = k * Math.PI / 4; const h = (d) => Math.max(0, height(x + Math.sin(a) * d, z + Math.cos(a) * d)); if (y - h(10) >= TIP_RULES.drop + 2 && h(4) <= y + 1 && h(7) <= y + 1) cliff = { x, z, a }; }
+  }
+  ok(!!cliff, 'found a cliff in region 0');
+  if (cliff) {
+    place(cliff.x, cliff.z); p.yaw = cliff.a + Math.PI; p.state = 'idle'; const flat = TP._atDrop(game);
+    p.yaw = cliff.a; wait(1);
+    ok(tipCues().length === 1 && tipCues()[0].key === 'tip:glide' && /\(Alt\)/.test(tipCues()[0].text), `at the edge (${cliff.x}, ${cliff.z}): ` + tipCues()[0]?.text + (flat ? ' [also behind]' : ''));
+    wait(60); ok(tipCues().length === 1, 'once');
+  }
+  // plunge: only when the player can do it
+  reset(); place(START.x, START.z); foes.push({ alive: true, pos: new THREE.Vector3(p.pos.x + 2, p.pos.y, p.pos.z) }); p.pos.y += 12; p.state = 'glide';
+  const had = p.canPlunge, tune = TUNING.combat.plunge;
+  const exposed = typeof p.canPlunge === 'function' || typeof p.startPlunge === 'function' || !!(tune || TUNING.walk.plunge || TUNING.plunge) || typeof p._startPlunge === 'function';
+  if (!exposed) { wait(1); ok(tipCues().length === 0, 'no plunge attack in the moveset: no plunge tip'); }
+  p.canPlunge = () => true; wait(1);
+  ok(tipCues().length === 1 && tipCues()[0].key === 'tip:plunge', 'gliding over an enemy with a plunge attack: ' + tipCues()[0]?.text);
+  if (had) p.canPlunge = had; else delete p.canPlunge; foes.length = 0; p.state = 'idle';
+  // a cue that lands on top of a fresh tip: shown again once, 20 s later
+  reset(); events.emit('enemy:broken', { enemy: near }); wait(0.5); hud.cue('지원을 부른다', { sec: 1.6 }); wait(TIP_RULES.gap + 3);
+  ok(tipCues().length === 2 && tipCues()[1].key === tipCues()[0].key, 'a covered tip is repeated once');
+  wait(50); ok(tipCues().length === 2, 'only once');
+  // settings and key names
+  reset(); game.settings.tips = false; flash(); wait(3); ok(tipCues().length === 0 && TP.queue.length === 0, "settings.tips === false: none"); delete game.settings.tips;
+  reset(); game.input.bindings.dodge = ['KeyV']; flash(); wait(1); ok(/\(V\)/.test(tipCues()[0].text) && !/Space/.test(tipCues()[0].text), 'a rebound key is named: ' + tipCues()[0].text);
+  ok(hintLines(game).join().includes('V 구르기') && /^WASD 이동 · Shift 달리기/.test(hintLines(game)[0]) && /Alt 점프/.test(hintLines(game)[0]), 'opening lines read the bindings: ' + hintLines(game)[0]);
+  game.keyLabel = (a) => (a === 'dodge' ? '스페이스' : null); ok(keyOf(game, 'dodge') === '스페이스' && keyOf(game, 'guard') === 'F', 'game.keyLabel wins, raw binding otherwise'); delete game.keyLabel;
+  game.input.bindings.dodge = ['Space'];
+  ok(rawKey('Digit3') === '3' && rawKey('ControlLeft') === 'Ctrl' && rawKey('Mouse1') === '휠 버튼', 'raw key names');
+  for (const id in TIPS) { const s = TP.text(id); ok(s.length > 10 && s.length <= 60 && !/undefined|null|\(\)/.test(s), `${id}: ${s}`); }
+}
+
+// ================================================================ 8. first night, level-ready
+section('첫 밤 유예 · 레벨 업 신호');
+{
+  fresh(1);
+  ok(st().progress.graceNight === true && st().flags['enemies.noElite'] === true, 'new open game: no night elites yet');
+  game.sky.day = 1; game.sky.hours = 23; wait(1); ok(st().flags['enemies.noElite'] === true, 'first night: held');
+  game.sky.day = 2; game.sky.hours = 3; wait(1); ok(st().flags['enemies.noElite'] === true, 'before dawn: held');
+  game.sky.hours = GRACE.hour + 0.05; wait(1); ok(!st().flags['enemies.noElite'] && st().progress.graceNight === false, 'first dawn: over');
+  fresh(1); game.sky.day = 1; game.sky.hours = 12; st().ripen = 3; wait(1); ok(!!st().flags['enemies.noElite'], 'level 3: held'); st().ripen = 4; wait(1); ok(!st().flags['enemies.noElite'], 'level 4: over');
+  // saves from before: no grace, and a flag set by something else is left alone
+  fresh(1); const old = JSON.parse(JSON.stringify(st())); delete old.progress.graceNight; delete old.flags['enemies.noElite'];
+  game.loadState(old); game.mode = 'play'; ok(st().progress.graceNight === false && !st().flags['enemies.noElite'], 'an older save gets a default and no grace');
+  st().flags['enemies.noElite'] = true; game.sky.day = 5; wait(1); ok(st().flags['enemies.noElite'] === true, 'a flag set by someone else is not cleared');
+
+  // level-ready
+  fresh(1); place(START.x, START.z); game.sky.day = 1; game.sky.hours = 9; cues.length = 0; emitted.length = 0; sfx.length = 0;
+  const can = () => emitted.filter((e) => e === 'progress:canLevel').length;
+  let arg = null; const offEv = events.on('progress:canLevel', (e) => { arg = e; });
+  wait(2); ok(can() === 0, 'not yet');
+  const act = B.active; B.active = { id: 'scale' }; st().essence = levelNeed(1); wait(3); ok(can() === 0, 'held while a boss fight runs');
+  B.active = act; wait(1);
+  const c = cues.find((q) => q.key === 'canLevel');
+  ok(can() === 1 && arg?.level === 1 && c && /첫 흰 등|쉼터/.test(c.text) && sfx.includes('chime'), 'progress:canLevel {level} with a sound and a line: ' + c?.text);
+  wait(30); ok(can() === 1, 'once per level');
+  st().ripen = 2; st().essence = levelNeed(2); wait(1); ok(can() === 2, 'again at the next level');
+  const sv = JSON.parse(JSON.stringify(st())); game.loadState(sv); game.mode = 'play'; emitted.length = 0; wait(5); ok(can() === 0, 'not on load');
+  if (typeof offEv === 'function') offEv();
+}
+
+// ================================================================ 9. '?' markers
+section("나침반의 '?'");
+{
+  fresh(1);
+  const map = game.sys.screens.map;
+  const unk = () => { map._navT = 0; return map.navMarkers(0.1).filter((m) => m.icon === '?'); };
+  let spots = 0, wrong = 0, reds = 0, notRed = 0, capped = 0;
+  for (const P of POIS) {
+    p.pos.set(P.x + 60, 10, P.z + 40);
+    const want = POIS.map((q) => ({ q, d: Math.hypot(q.x - p.pos.x, q.z - p.pos.z) })).filter((o) => o.d >= UNK_NEAR && o.d <= UNK_FAR).sort((a, b) => a.d - b.d);
+    const got = unk(); spots++;
+    if (want.length > UNK_MAX) capped++;
+    if (got.map((m) => m.id).join() !== want.slice(0, UNK_MAX).map((o) => 'poi:' + o.q.id).join()) wrong++;
+    for (const m of got) { const lv = PID[m.id.slice(4)].level; if (m.name !== '권장 레벨 ' + lv) wrong++; if (lv - 1 >= UNK_HARD) { reds++; if (m.color === '#c9c3b8') notRed++; } else if (m.color !== '#c9c3b8') notRed++; }
+  }
+  ok(wrong === 0, `the ${UNK_MAX} nearest undiscovered places with their level, from ${spots} spots (${capped} of them with more than ${UNK_MAX} around)`);
+  ok(reds > 0 && notRed === 0, `red when the place is ${UNK_HARD}+ levels above (${reds} at level 1)`);
+  st().ripen = 20; ok(POIS.every((P) => { p.pos.set(P.x + 60, 10, P.z); return unk().every((m) => m.color === '#c9c3b8' || PID[m.id.slice(4)].level - 20 >= UNK_HARD); }), 'level 20: plain colour');
+}
+
+// ================================================================ 10. off: setting, story mode
+section('끄기 · 이야기 모드');
+{
+  fresh(1); place(START.x, START.z); wait(1);
+  ok(!!hud.markers.next, 'marker on');
+  game.settings.hudNextGoal = false; wait(1);
+  ok(PR.nextGoal() === null && !hud.markers.next && !/다음:/.test(hud.quest[1]) && /보스 0\/4/.test(hud.quest[1]), 'settings.hudNextGoal === false: no line, no marker, the rest stays');
+  game.settings.hudNextGoal = undefined; wait(1); ok(!!hud.markers.next, 'an unset setting means on');
+  delete game.settings.hudNextGoal;
+  // switch to a story save in the same session
+  cues.length = 0; emitted.length = 0;
+  const story = newState('', 'story'); story.flags['enemies.noElite'] = true;
+  game.loadState(story); game.mode = 'play';
+  ok(PR.nextGoal() === null, 'story: nextGoal() is null');
+  events.emit('enemy:windup', { enemy: { pos: p.pos.clone() }, attack: { tells: { flash: true } } }); events.emit('enemy:broken', {}); events.emit('weapon:get', {});
+  st().essence = 99999; game.sky.hours = 19; wait(30);
+  ok(!hud.markers.next && !hud.markers.abyssNext && !hud.markers.xpdrop, 'story: no goal marker, none left over');
+  ok(cues.length === 0 && !emitted.includes('progress:canLevel') && !/다음:/.test(hud.quest?.[1] || ''), 'story: no tips, no level-ready line, no goal line');
+  ok(st().flags['enemies.noElite'] === true && !st().progress.graceNight, 'story: its own noElite flag is left alone');
+  const map = game.sys.screens.map; map._navT = 0; ok(map.navMarkers(0.1).every((m) => m.icon !== '?'), "story: no '?' markers");
+  A.enterFloor(0); for (let i = 0; i < 200; i++) { A.update(0.1, game); hud.tick(0.1); }
+  ok(A.guide() === null && !cues.some((c) => c.key === 'abyssRule'), 'story B1: no guide, no rule line');
+  A.leave();
+}
+
+// ================================================================ 11. prewarm
+section('미리 데우기(abyss.prewarm)');
+{
+  fresh(1);
+  const roots = [A.group, A.echoGroup].filter(Boolean);
+  const snap = () => { const L = []; for (const r of roots) r.traverse((o) => L.push(o.visible)); return L.join(); };
+  const before = snap(), s0 = JSON.stringify(st()); emitted.length = 0; cues.length = 0;
+  const restore = A.prewarm(game);
+  let allOn = true, meshes = 0; for (const r of roots) r.traverse((o) => { if (o.isMesh) { meshes++; for (let q = o; q; q = q.parent) allOn = allOn && q.visible; } });
+  ok(roots.length === 2 && meshes > 0 && allOn && before !== snap(), `every abyss mesh can draw (${meshes} meshes)`);
+  const again = A.prewarm(game); again?.();
+  restore(); restore();
+  ok(snap() === before, 'restore() puts every visible flag back (twice is fine)');
+  // the train's lights hide themselves while they are off (a computed .visible): prewarm must not freeze that value
+  A.trainLights.setOn(0, 1); const lit = A.trainLights.points.visible; A.trainLights.setOn(0, 0);
+  ok(lit === true && A.trainLights.points.visible === false, 'self-hiding light points still work afterwards');
+  ok(JSON.stringify(st()) === s0 && emitted.length === 0 && cues.length === 0, 'no state, no events, no cues');
+}
+
+console.error = origErr;
+console.log(`\n${fails ? 'FAILED' : 'OK'} — ${checks - fails}/${checks} checks, ${errors} console errors`);
+if (fails || errors) process.exit(1);
+process.exit(0);
