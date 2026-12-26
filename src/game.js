@@ -202,7 +202,7 @@ export class Game {
     if (this.rig) this.rig.motionComfort = !!s.comfort;
     // 글자 크기: --fs는 화면(탭 책, 메뉴)의 기준 크기, --ts는 플레이 중 HUD 글자에 곱하는 배율
     document.documentElement.style.setProperty('--fs', `${18 * (s.fontScale || 1)}px`);
-    document.documentElement.style.setProperty('--ts', String(s.fontScale || 1));
+    document.documentElement.style.setProperty('--ts', String(Math.min(1.4, Math.max(0.8, +s.fontScale || 1))));
     if (this.renderer) this.renderer.shadowMap.enabled = s.shadows !== false;
   }
 

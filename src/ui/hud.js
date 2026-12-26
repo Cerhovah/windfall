@@ -27,7 +27,7 @@ function ring(label, key) {
   svg.setAttribute('viewBox', '0 0 50 50');
   svg.innerHTML = `<circle cx="25" cy="25" r="${RING_R}" class="rg-bg"/><circle cx="25" cy="25" r="${RING_R}" class="rg-fg" stroke-dasharray="${RING_C}" stroke-dashoffset="0" transform="rotate(-90 25 25)"/>`;
   const el = h('div.hud-skill', {}, svg, h('div.sk-nm', {}, label), h('div.sk-key', {}, key));
-  return { el, fg: svg.querySelector('.rg-fg'), nm: el.querySelector('.sk-nm'), last: -1, lastName: null };
+  return { el, fg: svg.querySelector('.rg-fg'), nm: el.querySelector('.sk-nm'), key: el.querySelector('.sk-key'), last: -1, lastName: null };
 }
 
 /** 쿨다운 값 하나를 0(사용 가능)..1(막 사용) 비율로 정규화. 여러 모양을 받는다. */
@@ -84,7 +84,8 @@ export const hudSystem = {
     this.wsk.el.classList.add('weapon');
     this.wsk.el.style.display = 'none';
     this.flaskEl = h('div.hud-flask', {}, h('span.ic'), h('span.n'));
-    this.quickEl = h('div.hud-quick', {}, h('span.nm'), h('span.n'), h('span.key', {}, 'V'));
+    this.quickKey = h('span.key', {}, 'V');
+    this.quickEl = h('div.hud-quick', {}, h('span.nm'), h('span.n'), this.quickKey);
     this.bl = h('div.hud-bl2', {},
       h('div.hud-wslot', {}, this.weaponIc, this.weaponNm),
       h('div.hud-skills', {}, this.wsk.el, this.sk[0].el, this.sk[1].el, this.sk[2].el),
@@ -92,7 +93,11 @@ export const hudSystem = {
 
     // ---- 우하단 등불
     this.oilFill = h('i.fill');
-    this.oilEl = h('div.hud-oil', {}, h('div.lbl', {}, h('span.flame'), '등불', h('span.key', {}, 'L')), h('div.hud-bar.oil', {}, this.oilFill));
+    this.oilKey = h('span.key', {}, 'L');
+    // 키 칩은 지금 묶인 키를 보여 준다(설정에서 바꾸면 따라간다)
+    this.keyChips = { skill1: this.sk[0].key, skill2: this.sk[1].key, skillM: this.sk[2].key, weaponSkill: this.wsk.key, useItem: this.quickKey, lantern: this.oilKey };
+    this._keyT = 0;
+    this.oilEl = h('div.hud-oil', {}, h('div.lbl', {}, h('span.flame'), '등불', this.oilKey), h('div.hud-bar.oil', {}, this.oilFill));
     this.bottomRight2 = h('div.hud-br2');
 
     // ---- 보스
@@ -260,7 +265,7 @@ export const hudSystem = {
     if (C.last[key] != null && now - C.last[key] < 4 && now >= C.last[key]) return;
     C.last[key] = now;
     C.t = o.sec || 3.2; C.pos = o.pos && Number.isFinite(+o.pos.x) && Number.isFinite(+o.pos.z) ? { x: +o.pos.x, z: +o.pos.z } : null;
-    C.text = text; C.shown = null;
+    C.text = plain(this.game, text); C.shown = null; // 자유 탐험: 다른 알림과 같은 말로
     this.cueEl.className = 'hud-cue on' + (o.tone === 'warn' ? ' warn' : '') + (C.pos ? '' : ' nodir');
     this._tickCue(0);
   },
@@ -272,8 +277,9 @@ export const hudSystem = {
     C.t -= dt;
     if (C.t <= 0) { this.cueEl.classList.remove('on'); return; }
     // the system-line stack ([안내] …) sits in the same slot under the compass: step below it instead of hiding behind it
+    // (a line is 16px of padding, border and gap plus about 19px of text, and only the text follows the font size setting)
     const stackN = this.game?.sys?.systemUI?.stackEl?.childElementCount | 0;
-    if (C.stackN !== stackN) { C.stackN = stackN; this.cueEl.style.top = stackN ? `${52 + stackN * 35 + 2}px` : ''; }
+    if (C.stackN !== stackN) { C.stackN = stackN; this.cueEl.style.top = stackN ? `calc(${16 + stackN * 16}px + ${38 + stackN * 19}px * var(--tb, 1))` : ''; }
     let word = '';
     if (C.pos && this.game?.player && this.game.camera) {
       const p = this.game.player, dir = this.game.camera.getWorldDirection(this._v);
@@ -334,6 +340,15 @@ export const hudSystem = {
     slot.el.className = 'dn on' + (p.kind === 'execute' ? ' ex' : '');
   },
 
+  /** 키 칩의 글자를 지금 묶인 키에 맞춘다. 묶인 키가 없으면 빈칸 대신 줄 하나. */
+  _syncKeys() {
+    if (!this.game?.keyLabel) return;
+    for (const [action, el] of Object.entries(this.keyChips)) {
+      const t = this.game.keyLabel(action), s = !t || t === '없음' ? '–' : t;
+      if (el.textContent !== s) el.textContent = s;
+    }
+  },
+
   _set(key, v, fn) { if (this._c[key] !== v) { this._c[key] = v; fn(v); } },
 
   update(dt, game) {
@@ -357,6 +372,8 @@ export const hudSystem = {
     if (!show) { this.reticle.classList.remove('on'); return; }
 
     const sui = game.sys.systemUI;
+    // ---- 키 칩
+    if ((this._keyT -= dt) <= 0 || dt === 0) { this._keyT = 0.5; this._syncKeys(); }
     // ---- 이름
     let name = null;
     try { name = game.sys.stats?.displayName?.(); } catch (_) { name = null; }
@@ -387,10 +404,11 @@ export const hudSystem = {
     try { ih = game.sys.items?.hudData?.() || null; } catch (_) { ih = null; }
     const we = ih?.weapon || st.gear?.weapons?.[st.gear?.main || 0] || { id: p.weaponId || 'pipe', lv: 0 };
     const wid = we.id || 'pipe', lv = we.lv || 0;
-    this._set('wid', `${wid}:${lv}:${we.settled ? 1 : 0}:${ih?.altName || ''}`, () => {
+    const swapKey = game.keyLabel?.('swap') || 'X';
+    this._set('wid', `${wid}:${lv}:${we.settled ? 1 : 0}:${ih?.altName || ''}:${swapKey}`, () => {
       this.weaponIc.innerHTML = `<svg viewBox="0 0 48 48">${WEAPON_ICON[wid] || WEAPON_ICON.pipe}</svg>`;
       this.weaponNm.textContent = ih?.weaponName || ((we.settled ? '정산된 ' : '') + (WEAPON_NAME[wid] || wid) + (lv ? ` +${lv}` : ''));
-      this.weaponIc.title = ih?.altName ? `X: ${ih.altName}` : '';
+      this.weaponIc.title = ih?.altName ? `${swapKey}: ${ih.altName}` : '';
     });
     // ---- 계약 Q/R (contracts.hudData), 마름 G (maleumSkills.hudData)
     let ch = null, mh = null;
@@ -484,7 +502,7 @@ export const hudSystem = {
       let note = '';
       if (best) {
         const dist = Math.round(Math.hypot(best.x - p.pos.x, best.z - p.pos.z) / 5) * 5;
-        const nm = best.name ?? best.label ?? '';
+        const nm = plain(this.game, best.name ?? best.label ?? '');
         note = nm ? `${nm} · ${dist} m` : `알 수 없는 곳 · ${dist} m`;
       }
       this._set('navNote', note, (v) => { this.navNote.textContent = v; });
