@@ -15,6 +15,7 @@ export class UI {
       <div id="modal-layer"></div>
       <div id="fade"></div>
       <div class="click-to-play" id="click-to-play">클릭해서 계속하기</div>
+      <div class="wf-notice" id="ui-notice"></div>
     `;
     this.hudLayer = this.root.querySelector('#hud-layer');
     this.toasts = this.root.querySelector('#toasts');
@@ -25,6 +26,7 @@ export class UI {
     this.modalLayer = this.root.querySelector('#modal-layer');
     this.fadeEl = this.root.querySelector('#fade');
     this.clickToPlay = this.root.querySelector('#click-to-play');
+    this.noticeEl = this.root.querySelector('#ui-notice');
     this.modals = [];
     this._bannerT = 0;
     this._subT = 0;
@@ -45,7 +47,7 @@ export class UI {
   /** Interaction hint near the bottom center; pass null to hide. */
   prompt(html) {
     if (!html) { this.promptEl.classList.remove('show'); this._promptHtml = null; return; }
-    if (this._promptHtml !== html) { this.promptEl.innerHTML = html; this._promptHtml = html; }
+    if (this._promptHtml !== html) { this.promptEl.innerHTML = plain(this.game, html); this._promptHtml = html; }
     this.promptEl.classList.add('show');
   }
 
@@ -118,6 +120,47 @@ export class UI {
   }
 
   showClickToPlay(on) { this.clickToPlay.classList.toggle('show', on); }
+
+  /** Full-screen message above everything (the picture is gone, see Game._bindContextLoss). null hides it. */
+  notice(text) {
+    this.noticeEl.textContent = text || '';
+    this.noticeEl.classList.toggle('show', !!text);
+  }
+}
+
+/**
+ * Phones and tablets: a finger is the only pointer (coarse, nothing fine attached) and there is no gamepad.
+ * `win` is the window; a browser without matchMedia is taken for a desktop.
+ */
+export function needsDeviceNotice(win = window) {
+  const mm = (q) => { try { return !!win.matchMedia?.(q)?.matches; } catch (_) { return false; } };
+  if (!mm('(pointer: coarse)') || mm('(any-pointer: fine)')) return false;
+  try { if ([...(win.navigator?.getGamepads?.() || [])].some(Boolean)) return false; } catch (_) { /* blocked: no gamepad to be seen */ }
+  return true;
+}
+
+/** Shown once, before the heavy loading starts. Resolves on the button, or by itself when a gamepad or a mouse turns up. */
+export function deviceNotice(win = window) {
+  const KEY = 'windfall.deviceNotice';
+  let seen = false;
+  try { seen = win.localStorage.getItem(KEY) === '1'; } catch (_) { /* storage blocked */ }
+  if (seen || !needsDeviceNotice(win)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const mouse = (e) => { if (e.pointerType === 'mouse') done(); };
+    const done = () => {
+      try { win.localStorage.setItem(KEY, '1'); } catch (_) { /* ignore */ }
+      win.removeEventListener('gamepadconnected', done);
+      win.removeEventListener('pointermove', mouse);
+      el.remove(); resolve(true);
+    };
+    const el = h('div.wf-notice.show#device-notice', {},
+      h('div', {}, '이 게임은 키보드와 마우스, 또는 게임패드가 있어야 할 수 있다.'),
+      h('div.sub', {}, '화면을 눌러서는 움직일 수 없다. 컴퓨터에서 열거나 게임패드를 연결한다.'),
+      h('button.btn.accent', { onclick: done }, '그래도 계속하기'));
+    win.addEventListener('gamepadconnected', done);
+    win.addEventListener('pointermove', mouse);
+    win.document.body.appendChild(el);
+  });
 }
 
 /** Tiny DOM helper: h('div.cls#id', {attrs}, children...) */

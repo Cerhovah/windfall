@@ -4,7 +4,7 @@
 // 늘봄은 whale 시스템이 하늘에 띄워 두면 그쪽을 바라보고, 보이지 않으면 타이틀 전용 실루엣(드로콜 1)을 띄운다.
 import * as THREE from 'three';
 import { h } from './ui.js';
-import { slotSummaries, deleteSlot } from '../core/save.js';
+import { slotSummaries, deleteSlot, inspectSlot } from '../core/save.js';
 import { height } from '../world/heightfield.js';
 import { chapterTitle } from '../data/maleum.js';
 
@@ -100,12 +100,14 @@ export const titleSystem = {
     if (!this.sil) { this.sil = whaleSilhouette(); game.scene.add(this.sil); }
     this.sil.visible = true;
     const slots = slotSummaries();
-    const used = slots.filter((s) => !s.empty).sort((a, b) => b.saved - a.saved);
+    const used = slots.filter((s) => !s.empty && !s.damaged).sort((a, b) => b.saved - a.saved);
+    const broken = slots.filter((s) => s.damaged);
     const latest = used[0];
     const menu = h('div.menu');
     const meta = (s) => this._meta(s, true);
     if (latest) menu.appendChild(h('button.btn.accent', { onclick: () => this.continueSlot(latest.slot) }, '이어하기', h('span.meta', {}, `${latest.name} — ${meta(latest)}`)));
     if (used.length > 1) menu.appendChild(h('button.btn', { onclick: () => this.loadPicker() }, '기록 고르기'));
+    for (const s of broken) menu.appendChild(h('button.btn', { onclick: () => this.damagedPanel(s.slot) }, '손상된 저장', h('span.meta', {}, `${s.slot}번 칸 · 읽을 수 없다. 남은 내용은 꺼낼 수 있다`)));
     menu.appendChild(h('button.btn' + (latest ? '' : '.accent'), { onclick: () => this.slotPicker('open') }, '새 게임', h('span.meta', {}, '자유 탐험')));
     menu.appendChild(h('button.btn.ghost', { onclick: () => this.slotPicker('story') }, '이야기 모드 (구판)'));
     menu.appendChild(h('button.btn.ghost', { onclick: () => game.sys.codes?.open?.() }, '코드'));
@@ -126,13 +128,42 @@ export const titleSystem = {
   _leave() { if (this.sil) this.sil.visible = false; },
   /** 슬롯 한 줄 요약. 자유 탐험: 레벨·보스 수, 이야기 모드: 화·숙성·되감김. */
   _meta(s, long = false) {
-    if (s.mode === 'open') return `자유 탐험 · 레벨 ${s.ripen} · 보스 ${s.bosses || 0}/4`;
-    return long ? `제${s.chapter}화 ${chapterTitle(s.chapter)} · 숙성 ${s.ripen} · 되감김 ${s.deaths}회` : `제${s.chapter}화 · 숙성 ${s.ripen} · 되감김 ${s.deaths}회`;
+    const spare = s.recovered ? ' · 예비 저장' : '';
+    if (s.mode === 'open') return `자유 탐험 · 레벨 ${s.ripen} · 보스 ${s.bosses || 0}/4${spare}`;
+    return (long ? `제${s.chapter}화 ${chapterTitle(s.chapter)} · 숙성 ${s.ripen} · 되감김 ${s.deaths}회` : `제${s.chapter}화 · 숙성 ${s.ripen} · 되감김 ${s.deaths}회`) + spare;
   },
   continueSlot(slot) {
     const game = this.game;
     game.audio.start();
-    if (game.loadSlot(slot)) { this._leave(); game.startPlay(); }
+    let spare = false;
+    try { spare = inspectSlot(slot).from === 'bak'; } catch (_) { /* ignore */ }
+    if (game.loadSlot(slot)) {
+      this._leave(); game.startPlay();
+      if (spare) game.ui.toast('마지막 저장이 깨져 있어 바로 앞의 저장으로 이어 한다.', '', 6000);
+    }
+  },
+  /** 읽을 수 없는 칸: 빈칸처럼 보이지 않게 하고, 남은 글자를 그대로 꺼낼 수 있게 한다. */
+  damagedPanel(slot) {
+    const game = this.game;
+    const raw = inspectSlot(slot).raw || '';
+    const box = h('textarea.tw-codebox', { readonly: true, rows: 7 });
+    box.value = raw;
+    const status = h('div.tw-sub', { style: { minHeight: '1.4em' } }, `${raw.length}글자`);
+    let close;
+    const copy = async () => {
+      let ok = false;
+      try { await navigator.clipboard.writeText(raw); ok = true; } catch (_) { box.focus(); box.select(); try { ok = document.execCommand('copy'); } catch (_) { ok = false; } }
+      status.textContent = ok ? '복사했다.' : '복사가 막혔다. 위 글을 전부 선택해 직접 복사한다.';
+    };
+    const clear = async () => {
+      if (!await this._confirm(`${slot}번 칸의 손상된 저장을 지운다. 되돌릴 수 없다.`, '지우기')) return;
+      deleteSlot(slot); close(); this.show();
+    };
+    const panel = h('div.panel.tw.wf-slots', {}, h('h2', { style: { margin: '0 0 .3em', fontFamily: 'var(--serif)', letterSpacing: '.18em' } }, '손상된 저장'),
+      h('div.tw-sub', {}, `${slot}번 칸의 저장을 읽을 수 없다. 저장된 글은 아래에 그대로 남아 있다.`),
+      box, status,
+      h('div.tw-dlg-btns', {}, h('button.btn', { onclick: copy }, '내용 복사'), h('button.btn.danger', { onclick: clear }, '이 칸 비우기'), h('button.btn.ghost', { onclick: () => close() }, '뒤로')));
+    close = game.ui.openModal(panel);
   },
   _confirm(text, yes) {
     const S = this.game.sys.screens;
@@ -145,6 +176,10 @@ export const titleSystem = {
     let close;
     for (const s of slotSummaries()) {
       if (s.empty) continue;
+      if (s.damaged) {
+        panel.appendChild(h('button.btn.wf-slot.ghost', { onclick: () => { close(); this.damagedPanel(s.slot); } }, h('span', {}, `${s.slot}번 · ${s.name}`), h('span.meta', {}, '읽을 수 없다')));
+        continue;
+      }
       panel.appendChild(h('button.btn.wf-slot', { onclick: () => { close(); this.continueSlot(s.slot); } },
         h('span', {}, `${s.slot}번 · ${s.name}`), h('span.meta', {}, this._meta(s))));
     }
@@ -161,10 +196,10 @@ export const titleSystem = {
     let close;
     for (const s of slotSummaries()) {
       panel.appendChild(h('button.btn.wf-slot' + (s.empty ? '' : '.ghost'), { onclick: async () => {
-        if (!s.empty) { const ok = await this._confirm(`${s.slot}번 칸의 '${s.name}' 기록을 지우고 새로 시작한다.`, '지우고 시작'); if (!ok) return; }
+        if (!s.empty) { const ok = await this._confirm(s.damaged ? `${s.slot}번 칸에는 손상된 저장이 있다. 지우고 새로 시작한다.` : `${s.slot}번 칸의 '${s.name}' 기록을 지우고 새로 시작한다.`, '지우고 시작'); if (!ok) return; }
         close();
         if (story) this.charSetup(s.slot); else this.startOpen(s.slot);
-      } }, h('span', {}, `${s.slot}번 칸`), h('span.meta', {}, s.empty ? '비어 있음' : `${s.name} · ${this._meta(s)}`)));
+      } }, h('span', {}, `${s.slot}번 칸`), h('span.meta', {}, s.empty ? '비어 있음' : s.damaged ? '손상된 저장' : `${s.name} · ${this._meta(s)}`)));
     }
     panel.appendChild(h('button.btn.ghost', { onclick: () => close() }, '뒤로'));
     close = game.ui.openModal(panel);

@@ -7,7 +7,7 @@ const DEFAULT_BINDINGS = {
   right: ['KeyD', 'ArrowRight'],
   sprint: ['ShiftLeft', 'ShiftRight'],
   dodge: ['Space'],
-  jump: ['AltLeft', 'AltRight'],
+  jump: ['AltLeft', 'AltRight', 'KeyB'], // B: a way to jump and glide without Alt (browser menus live on Alt)
   attackL: ['Mouse0'],
   attackH: ['Mouse2'],
   guard: ['KeyF'],
@@ -28,6 +28,37 @@ const DEFAULT_BINDINGS = {
   hotbar1: ['Digit1'], hotbar2: ['Digit2'], hotbar3: ['Digit3'], hotbar4: ['Digit4'],
   photo: ['KeyP'],
 };
+
+// Friendly names of key codes for prompts and HUD key caps. Left and right modifiers read the same on purpose:
+// "Alt", not "AltLeft" (the settings screen has its own list that tells the two apart).
+const CODE_LABELS = {
+  AltLeft: 'Alt', AltRight: 'Alt', ShiftLeft: 'Shift', ShiftRight: 'Shift', ControlLeft: 'Ctrl', ControlRight: 'Ctrl', MetaLeft: 'Win', MetaRight: 'Win',
+  Space: 'Space', Tab: 'Tab', Escape: 'Esc', Enter: 'Enter', NumpadEnter: 'Enter', Backspace: 'Bksp', CapsLock: 'Caps', ContextMenu: 'Menu',
+  ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+  Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
+  Insert: 'Ins', Delete: 'Del', Home: 'Home', End: 'End', PageUp: 'PgUp', PageDown: 'PgDn',
+  NumpadAdd: '숫자판 +', NumpadSubtract: '숫자판 -', NumpadMultiply: '숫자판 *', NumpadDivide: '숫자판 /', NumpadDecimal: '숫자판 .',
+  Mouse0: '좌클릭', Mouse1: '휠 클릭', Mouse2: '우클릭', Mouse3: '마우스 4', Mouse4: '마우스 5',
+};
+/** Key code → short label for the player ('' for no code). */
+export function codeLabel(code) {
+  if (!code) return '';
+  if (CODE_LABELS[code]) return CODE_LABELS[code];
+  const m = /^(?:Key([A-Z])|Digit(\d)|Numpad(\d))$/.exec(code);
+  if (m) return m[1] || m[2] || `숫자판 ${m[3]}`;
+  return code; // F1..F24 and anything unusual read fine as they are
+}
+
+const ALT = new Set(['AltLeft', 'AltRight']);
+const PAGE_KEYS = new Set(['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'AltLeft', 'AltRight']);
+/** Is this element a place where typing goes (then no key is taken from it)? */
+export function isTextField(el) {
+  if (!el || !el.tagName) return false;
+  if (el.isContentEditable) return true;
+  const tag = String(el.tagName).toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return tag === 'INPUT' && !/^(?:button|checkbox|radio|range|color|file|image|reset|submit)$/i.test(el.type || 'text');
+}
 
 export class Input {
   constructor(canvas) {
@@ -53,14 +84,19 @@ export class Input {
     this.swallowUnlockedClicks = null;
     this._swallowedBtn = null;
     this._lockRefused = 0;
+    // set by Game: () => true while a run is on screen, also without pointer lock (an open menu, or a browser that refuses the lock).
+    // There the few keys the page itself would react to stay with the game, as before: Tab closes the book instead of walking the focus out of the page.
+    this.ownsPageKeys = null;
 
     window.addEventListener('keydown', (e) => {
+      // before the repeat check: Alt held with W, D, E or F repeats, and every repeat could still open a browser menu
+      if (this._guardsKey(e)) e.preventDefault();
       if (e.repeat) return;
-      if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'AltLeft', 'AltRight'].includes(e.code) && (e.target === document.body || e.code.startsWith('Alt'))) e.preventDefault();
       this.down.add(e.code);
       this.pressedThisFrame.add(e.code);
     });
     window.addEventListener('keyup', (e) => {
+      if (this._guardsKey(e)) e.preventDefault(); // releasing Alt alone focuses the menu bar on Windows
       this.down.delete(e.code);
       this.releasedThisFrame.add(e.code);
     });
@@ -105,6 +141,22 @@ export class Input {
   releaseLock() { if (document.pointerLockElement) document.exitPointerLock(); }
 
   _codes(action) { return this.bindings[action] || []; }
+
+  /** Is this key code used by any action right now? */
+  isBound(code) {
+    for (const a in this.bindings) if (this.bindings[a]?.includes(code)) return true;
+    return false;
+  }
+
+  /** Should the browser's own reaction to this key event be stopped? While the mouse is captured: every bound key (and Alt). Never while typing. */
+  _guardsKey(e) {
+    if (isTextField(e.target) || isTextField(document.activeElement)) return false;
+    if (this.locked) return ALT.has(e.code) || this.isBound(e.code);
+    if (e.type === 'keyup' || e.repeat || !PAGE_KEYS.has(e.code)) return false;
+    let own = false;
+    try { own = !!this.ownsPageKeys?.(); } catch (_) { own = false; }
+    return own && (e.target === document.body || ALT.has(e.code));
+  }
 
   isDown(action) {
     if (!this.enabled && action !== 'pause') return false;

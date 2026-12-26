@@ -2,7 +2,7 @@
 // Systems are plain objects: { name, init?(game), update?(dt, game), fixed?(dt, game), onLoad?(state, game), onNewGame?(state, game), onSave?(state, game) }
 import * as THREE from 'three';
 import { EventBus } from './core/events.js';
-import { Input } from './core/input.js';
+import { Input, codeLabel } from './core/input.js';
 import { audio } from './core/audio.js';
 import { bake, height, regionAt } from './world/heightfield.js';
 import * as HF from './world/heightfield.js';
@@ -45,6 +45,8 @@ export class Game {
     this.timeScale = 1;
     this.hudVisible = true;
     this._autosaveT = 0;
+    this._hideSaveAt = -Infinity;
+    this.glLost = false; // the browser took the WebGL context away: the loop rests until it is given back
     this.cutsceneDepth = 0;
   }
 
@@ -63,6 +65,7 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 5000);
     this.camera.position.set(-320, 150, 300);
     window.addEventListener('resize', () => this._resize());
+    this._bindContextLoss();
 
     progress(0.05, '섬이 가라앉는 중…');
     await nextFrame();
@@ -90,10 +93,59 @@ export class Game {
     for (const s of this.systems) {
       if (s.init) { try { await s.init(this); } catch (e) { console.error('[system init]', s.name, e); } }
     }
+    progress(0.92, '빛과 그림자를 맞추는 중…');
+    await nextFrame();
+    this.prewarm();
     progress(1, storySave ? '접수 준비 완료.' : '준비 완료.');
     this._bindGlobalKeys();
+    this._bindHideSave();
     this.mode = 'title';
     this.events.emit('game:ready', {});
+  }
+
+  /**
+   * Draw everything once behind the loading screen, so that no shader is linked and no buffer uploaded on the frame an enemy,
+   * a boss or a dungeon floor first appears (measured before: 0.3-0.6 s frames on software GL). Systems may add their own part:
+   * sys.prewarm(game) builds what would be built late and may return a function that undoes what must not stay.
+   * Two frames, because the fog type is part of three's program key: outdoor linear Fog, dungeon FogExp2. They go to the canvas
+   * itself (a render target would link other variants), in a 16×9 px corner. Whatever happens, everything is put back.
+   */
+  prewarm() {
+    const r = this.renderer, scene = this.scene, cam = this.camera;
+    if (!r?.render || !scene || !cam || this.glLost) return false;
+    const undo = [];
+    try {
+      for (const s of this.systems) if (typeof s.prewarm === 'function') {
+        try { const back = s.prewarm(this); if (typeof back === 'function') undo.push(back); } catch (e) { console.error('[prewarm]', s.name, e); }
+      }
+      const fog = scene.fog;
+      undo.push(() => { scene.fog = fog; });
+      undo.push(revealAll(scene));
+      if (r.getViewport && r.setViewport) { const vp = r.getViewport(new THREE.Vector4()); undo.push(() => r.setViewport(vp)); r.setViewport(0, 0, 16, 9); }
+      if (!fog?.isFog) scene.fog = new THREE.Fog(0x9a978d, 18, 175);
+      r.render(scene, cam);
+      scene.fog = new THREE.FogExp2(0x16151b, 0.045);
+      r.render(scene, cam);
+      return true;
+    } catch (e) { console.error('[prewarm]', e); return false; }
+    finally { while (undo.length) { try { undo.pop()(); } catch (e) { console.error('[prewarm undo]', e); } } }
+  }
+
+  /** The graphics driver can take the context away (sleep, driver update, too many tabs): wait with a message instead of a black screen. */
+  _bindContextLoss() {
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault(); // without this the browser never gives it back
+      this.glLost = true;
+      this.ui?.notice?.('화면이 잠시 끊겼다. 그래픽 장치가 돌아오면 멈춘 곳부터 이어진다.');
+      this.saveOnHide();
+    });
+    // three registered its own listener first (in the renderer constructor), so the renderer is usable again here
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.glLost = false;
+      if (this.mode !== 'loading') this.prewarm();
+      this.input.down.clear();
+      this.ui?.notice?.(null);
+    });
   }
 
   addSystem(sys) {
@@ -112,7 +164,7 @@ export class Game {
   }
 
   _loadSettings() {
-    const def = { master: 0.9, music: 0.55, sfx: 0.8, sensitivity: 1, invertY: false, invertAir: false, subtitles: true, assist: false, comfort: false, fontScale: 1, resScale: 1, shadows: true, quality: 'normal', brightness: 1, highContrast: false, gameSpeed: 1, colorAssist: false, streamer: false };
+    const def = { master: 0.9, music: 0.55, sfx: 0.8, sensitivity: 1, invertY: false, invertAir: false, subtitles: true, assist: false, comfort: false, fontScale: 1, resScale: 1, shadows: true, quality: 'normal', brightness: 1, streamer: false, hudNextGoal: true, tips: true };
     try { return { ...def, ...(JSON.parse(localStorage.getItem('windfall.settings') || '{}')) }; } catch (_) { return def; }
   }
   saveSettings() {
@@ -130,7 +182,9 @@ export class Game {
     }
     physics.updraftRadiusMul = s.assist ? 1.5 : 1;
     if (this.rig) this.rig.motionComfort = !!s.comfort;
+    // 글자 크기: --fs는 화면(탭 책, 메뉴)의 기준 크기, --ts는 플레이 중 HUD 글자에 곱하는 배율
     document.documentElement.style.setProperty('--fs', `${18 * (s.fontScale || 1)}px`);
+    document.documentElement.style.setProperty('--ts', String(s.fontScale || 1));
     if (this.renderer) this.renderer.shadowMap.enabled = s.shadows !== false;
   }
 
@@ -263,8 +317,32 @@ export class Game {
     return ok;
   }
 
+  /** Nothing is going on that a save must not freeze: no death rewind (it would store the corpse spot with 1 HP) and, in the open world, no boss fight (a reload would start inside the arena). */
+  _canAutosave() {
+    let rewinding = false;
+    try { rewinding = !!this.sys.regression?.isRewinding?.(); } catch (_) { /* ignore */ }
+    const bossFight = this.state?.mode === 'open' && !!this.sys.bosses?.active;
+    return !rewinding && !bossFight && this.player.state !== 'dead';
+  }
+
+  /** The tab goes to the background or closes: save now, under the autosave rules and never mid-cutscene or mid-descent. At most once per 5 s. */
+  saveOnHide() {
+    if (this.mode !== 'play' && this.mode !== 'paused') return false; // 'paused' = a menu over a running game
+    if (this.cutsceneDepth > 0 || this.sys.abyss?.busy || !this._canAutosave()) return false;
+    const now = performance.now();
+    if (now - this._hideSaveAt < 5000) return false;
+    this._hideSaveAt = now;
+    this.save();
+    return true;
+  }
+  _bindHideSave() {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.saveOnHide(); });
+    window.addEventListener('pagehide', () => this.saveOnHide());
+  }
+
   // ------------------------------------------------------------ input
   _bindGlobalKeys() {
+    this.input.ownsPageKeys = () => this.mode !== 'title' && this.mode !== 'loading';
     // the click that captures the mouse must not also swing the weapon (input drops that one press)
     this.input.swallowUnlockedClicks = () => this.mode === 'play' && !this.ui?.modalOpen;
     this.canvas.addEventListener('click', () => {
@@ -290,7 +368,7 @@ export class Game {
       requestAnimationFrame(loop);
       let dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      if (this.paused) return;
+      if (this.paused || this.glLost) return;
       try { this.tick(dt); } catch (e) { console.error('[tick]', e); }
     };
     requestAnimationFrame(loop);
@@ -332,12 +410,7 @@ export class Game {
       this._interactables();
       this._autosaveT += rawDt;
       if (this._autosaveT > 60 && this.mode === 'play') {
-        // no autosave while the death rewind runs (it would store the corpse spot with 1 HP)
-        let rewinding = false;
-        try { rewinding = !!this.sys.regression?.isRewinding?.(); } catch (_) { /* ignore */ }
-        // open world: not in the middle of a boss fight either (a reload would start inside the arena); it fires right after
-        const bossFight = this.state?.mode === 'open' && !!this.sys.bosses?.active;
-        if (!rewinding && !bossFight && this.player.state !== 'dead') { this._autosaveT = 0; this.save(); }
+        if (this._canAutosave()) { this._autosaveT = 0; this.save(); } // held back by a fight: fires right after
       }
     }
 
@@ -479,10 +552,12 @@ export class Game {
     const cur = this.currentInteractable;
     if (best && cur && cur !== best && !cur.low) { const c = reach.find((r) => r.it === cur); if (c && c.d < bestD + 0.5) best = cur; }
     if (!best) best = low;
+    // E executes first: while an execute runs or a broken enemy is in reach, the interactable (e.g. corpse burn) waits
+    let exec = p.state === 'execute';
+    if (!exec && this.mode === 'play' && !this.ui.modalOpen && p.state !== 'dead' && p.state !== 'locked') {
+      try { exec = !!this.sys.enemies?.findExecutable?.(p.pos, p.yaw, TUNING.combat.executeRange); } catch (_) { exec = false; }
+    }
     if (best) {
-      // E executes first: while an execute runs or a broken enemy is in reach, the interactable (e.g. corpse burn) waits
-      let exec = p.state === 'execute';
-      if (!exec) { try { exec = !!this.sys.enemies?.findExecutable?.(p.pos, p.yaw, TUNING.combat.executeRange); } catch (_) { exec = false; } }
       const label = exec ? '마무리 일격' : (typeof best.label === 'function' ? best.label() : best.label);
       // ...and the prompt names what else is in reach, nearest first, so the player knows to step toward it
       let more = '';
@@ -490,28 +565,54 @@ export class Game {
         const names = reach.filter((r) => r.it !== best).sort((a, b) => a.d - b.d).slice(0, 2).map((r) => { try { return typeof r.it.label === 'function' ? r.it.label() : r.it.label; } catch (_) { return ''; } }).filter(Boolean);
         if (names.length) more = `<span class="more">가까이 다가서면: ${names.join(' / ')}</span>`;
       }
-      this.ui.prompt(`<span class="key">${this._keyLabel('interact')}</span> ${label}${more}`);
+      this.ui.prompt(`<span class="key">${this.keyLabel('interact')}</span> ${label}${more}`);
       // a low prompt that takes over right after another interaction (chest opened, altar started) ignores E for a moment
       if (!exec && this.input.pressed('interact') && !(best.low && this.time - (this._lastHiT ?? -9) < 1.2)) {
         if (!best.low) this._lastHiT = this.time;
         this.audio.sfx('ui'); best.onInteract(this);
       }
+    } else if (exec && p.state !== 'execute') {
+      // a broken enemy in the open: nothing else is in reach, but E still finishes it (the walker does the blow)
+      this.ui.prompt(`<span class="key">${this.keyLabel('interact')}</span> 마무리 일격`);
     } else this.ui.prompt(null);
     this.currentInteractable = best;
   }
 
-  /** Short label of the first key bound to an action (prompt text). */
-  _keyLabel(action) {
-    const c = this.input?.bindings?.[action]?.[0];
-    if (!c) return 'E';
-    if (c.startsWith('Key')) return c.slice(3);
-    if (c.startsWith('Digit')) return c.slice(5);
-    if (c.startsWith('Mouse')) return ['좌클릭', '휠', '우클릭'][+c.slice(5)] || c;
-    return c;
+  /** What to press for an action, as the player reads it: 'E', 'Alt', 'Space', '우클릭'… Follows rebinding; '없음' when nothing is bound. */
+  keyLabel(action) {
+    return codeLabel(this.input?.bindings?.[action]?.[0]) || '없음';
   }
 
   regionAtPlayer() { return regionAt(this.player.pos.x, this.player.pos.z); }
   groundHeight(x, z) { return height(x, z); }
+}
+
+/**
+ * Make every object under `root` draw on the next render; returns the function that puts everything back.
+ * Lights are the exception: a hidden one stays off, because the number of lights is part of every program key.
+ * `visible` may be an accessor (bells.js hideWhenEmpty): its descriptor is swapped out and restored, so the owner's value survives.
+ */
+export function revealAll(root) {
+  const undo = [];
+  const put = (o, k, v) => {
+    const d = Object.getOwnPropertyDescriptor(o, k);
+    if (d && (d.get || d.set)) {
+      if (!d.configurable) return;
+      Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: true });
+      undo.push(() => Object.defineProperty(o, k, d));
+    } else if (o[k] !== v) { const old = o[k]; o[k] = v; undo.push(() => { o[k] = old; }); }
+  };
+  const walk = (o, shown) => {
+    const on = shown && o.visible !== false;
+    if (o.isLight) { if (!on) put(o, 'visible', false); } else {
+      put(o, 'visible', true);
+      put(o, 'frustumCulled', false);
+      if (o.isInstancedMesh && o.count === 0 && o.instanceMatrix?.count > 0) put(o, 'count', 1);
+    }
+    for (const c of o.children) walk(c, on);
+  };
+  walk(root, true);
+  return () => { while (undo.length) undo.pop()(); };
 }
 
 function nextFrame() { return new Promise((r) => requestAnimationFrame(() => r())); }
