@@ -351,7 +351,7 @@ const BUILDERS = { pipe: buildPipe, sickle: buildSickle, harpoon: buildHarpoon, 
 // ------------------------------------------------------------------ trail ribbon (16 verts = 8 samples x 2 edges)
 const TRAIL_N = 8;
 // 무기 무게(WEAPONS[id].trail)에 따른 궤적: inner(안쪽 가장자리, 0 = 손 .. 1 = 끝. 작을수록 넓다), fade(초, 길이), alpha
-const TRAIL = {
+export const TRAIL = {
   thin: { inner: 0.68, fade: 0.09, alpha: 0.5 },
   mid:  { inner: 0.5,  fade: 0.12, alpha: 0.6 },
   wide: { inner: 0.32, fade: 0.17, alpha: 0.7 },

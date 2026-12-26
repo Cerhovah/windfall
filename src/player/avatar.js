@@ -127,7 +127,7 @@ function attackSet(defs) {
   return [n, m];
 }
 /** Set for one-handed weapons: the reverse swing is a real backhand (the weapon stays in the right hand), not a mirrored body. */
-function handSet(defs, back) { return [attackSet(defs)[0], attackSet(back)[0]]; }
+function handSet(defs, back) { return [[attackSet(defs)[0], attackSet(back)[0]]]; }
 // legs shared by the open-world weapon poses
 const STEP_IN = { hipL: [-0.5, 0, 0.05], knL: [0.48, 0, 0], hipR: [0.34, 0, -0.05], knR: [0.2, 0, 0] };
 const SET_BACK = { hipL: [-0.26, 0, 0.05], knL: [0.34, 0, 0], hipR: [0.24, 0, -0.05], knR: [0.24, 0, 0] };
@@ -352,6 +352,8 @@ const STANCE = {
     armL: 0.9, armR: 0.25, dirs: { idle: [-0.15, 0.5, 0.85], walk: [-0.15, 0.45, 0.88], run: [-0.3, 0.55, 0.78], ready: [-0.35, 0.75, 0.55] },
   },
 };
+/** 자세 이름(tools/moveset.check.mjs가 무기 자료와 맞춰 본다). */
+export const ATTACK_POSES = Object.keys(ATK), STANCE_NAMES = Object.keys(STANCE);
 const DUAL_GUARD = pose({ spine: [0.2, 0, 0], chest: [0.05, 0, 0], neck: [0.06, 0, 0], shR: [-1.35, 0, 0.35], elR: [-1.2, 0, 0], shL: [-1.35, 0, -0.35], elL: [-1.2, 0, 0], hipL: [-0.34, 0, 0.08], knL: [0.45, 0, 0], hipR: [0.12, 0, -0.1], knR: [0.36, 0, 0], dy: -0.1 }, STAND);
 const WHIP_GUARD = pose({ spine: [0.1, 0, 0], neck: [0.1, 0, 0], shR: [-1.5, 0, -0.35], elR: [-0.75, 0, 0], shL: [-1.5, 0, 0.35], elL: [-0.75, 0, 0], hipL: [-0.28, 0, 0.06], knL: [0.38, 0, 0], hipR: [0.1, 0, -0.08], knR: [0.3, 0, 0], dy: -0.08 }, STAND);
 const R_ARM = [J.shR, J.elR, J.wrR];
