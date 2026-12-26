@@ -301,12 +301,13 @@ section('솟는 바람: 자리 규칙');
 const DT = 1 / 120;
 const wrap = (a) => { a %= TAU; return a > Math.PI ? a - TAU : a < -Math.PI ? a + TAU : a; };
 /** 땅에서 뛰어 활공한다. steer(p) → move.x. stop(p, t) 가 참이면 끝. */
-function fly(p, steer, stop, max = 90, tick = null) {
+function fly(p, steer, stop, max = 90, tick = null, press = 0.2, run = false) {
   let t = 0, launched = false;
   for (; t < max; t += DT) {
     const I = p.input; I.move.x = 0; I.move.y = 0; I.jumpPressed = false; I.sprint = false;
-    if (p.state === 'idle' || p.state === 'move') { if (launched && t > 1.5) break; if (t > 0.1 && !launched) { I.jumpPressed = true; launched = true; } }
-    if (p.state === 'air' && p.airTime > 0.2) I.jumpPressed = true;
+    if (run && t < 0.4) I.move.y = 1;
+    if (p.state === 'idle' || p.state === 'move') { if (launched && t > 1.5) break; if (t > (run ? 0.3 : 0.1) && !launched) { I.jumpPressed = true; launched = true; } }
+    if (p.state === 'air' && p.airTime > press) I.jumpPressed = true;
     if (p.state === 'glide') I.move.x = steer(p, t);
     p.step(DT);
     tick?.(DT);
@@ -315,8 +316,8 @@ function fly(p, steer, stop, max = 90, tick = null) {
   return t;
 }
 const mkWalker = (x, z) => {
-  const p = new Walker(new EventBus()); p.game = game; p.abilities.cloak = true; p.wing.noColdCeiling = false;
-  p.teleport(x, physics.groundAt(x, z, 999).y, z, 0);
+  const p = game.player;
+  p.teleport(x, physics.groundAt(x, z, 999).y, z, 0); p.vel.set(0, 0, 0); p.setState('idle'); p.stamina = 100; p.wing.bank = 0; p.wing.pitch = 0;
   return p;
 };
 /** 목표를 향해 도는 조종(오른쪽 = +1 이 yaw 를 줄인다). */
@@ -335,6 +336,15 @@ section('솟는 바람: 땅에서 꼭대기까지, 그리고 내려앉기까지'
       times.push(t);
     }
   }
+  // 활공을 펴는 때가 늦어도(떨어지는 중이어도), 달리다 뛰어도 떠오른다
+  for (const V of [VENTS[0], VENTS[9]]) for (const press of [0.2, 0.5, 0.85]) for (const run of [false, true]) for (const off of [0, 4]) {
+    const p = mkWalker(V.x + off, V.z), y0 = height(V.x, V.z); p.input.camYaw = -1.2;
+    let top = 0;
+    fly(p, () => 1, (w) => { top = Math.max(top, w.pos.y - y0); return top >= V.h - 14; }, 45, null, press, run);
+    ok(top >= V.h - 14, `${V.id}: ${run ? '달리다' : '서서'} 뛰고 ${press}초 뒤에 펴도 떠오른다 (${off} m 비켜서, ${top.toFixed(0)} m)`);
+  }
+  // 활공하지 않고 떨어져도 다치지 않는다
+  { const V = VENTS[0], p = mkWalker(V.x, V.z), hp = p.hp; let hi = 0; fly(p, () => 0, (w) => { hi = Math.max(hi, w.pos.y - height(V.x, V.z)); return false; }, 4, null, 99); ok(hi > 2 && hi < 4 && p.hp === hp && p.state !== 'hitstun', `기둥 안의 뜀은 ${hi.toFixed(1)} m, 내려앉아도 다치지 않는다`); }
   // 나가고 싶을 때 나갈 수 있다: 꼭대기에서 어느 쪽으로든 방향을 잡으면 곧 기둥을 벗어난다(넓은 기둥은 가운데로 끌어당겨 붙잡는다)
   let worst = 0;
   for (const V of [VENTS[0], VENTS.reduce((a, b) => (b.r * 100 + b.s > a.r * 100 + a.s ? b : a))]) for (let i = 0; i < 8; i++) for (const nose of [0, 1]) {

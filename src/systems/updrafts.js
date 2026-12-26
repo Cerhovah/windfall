@@ -2,6 +2,7 @@
 // pois 시스템이 품고 돌린다: init → build(scene) → sync(켜짐) → update(dt). systems/index.js 에는 따로 등록하지 않는다.
 // - 물리: physics.addUpdraft 로 기둥 12개. 켜는 조건(enabled)을 함께 넘겨 이야기 모드와 실내에서는 힘이 없다.
 //   활공으로 들어가 왼쪽이나 오른쪽을 누르고 있으면 기둥 안을 돌며 15초 안팎에 꼭대기까지 오른다. 가만히 있으면 앞으로 빠져나간다.
+//   땅에서 오르기: 기둥 안에서 뛰면 바람이 밀어 올려 1초쯤 떠 있고(그냥 뛰면 반 초라 활공을 펼 틈이 짧다), 떨어지는 중에 펴도 날개가 수평으로 선다.
 // - 그림: 기둥 12개를 InstancedMesh 하나(그리기 1회)로 그린다. 가까운 것이 하나도 없으면 아예 그리지 않는다.
 // API: list() → [{id, x, z, y, top, r, region}], get(id), at(pos) → 그 자리를 품은 바람 | null, sync(on), drawCalls()
 import * as THREE from 'three';
@@ -11,6 +12,8 @@ import { isOpen } from './progress.js';
 
 /** 기둥이 보이는 거리(m). 이 밖에서는 껍질이 완전히 투명하다. */
 export const VENT_SHOW_R = 520;
+const LAUNCH_V = 11;              // 기둥 안에서 뛸 때의 솟는 속도(m/s). 활공하지 않고 떨어져도 다치지 않는 높이(2.8 m)
+const OPEN_PITCH = 0.15;          // 기둥 안에서 날개를 펼 때의 가장 낮은 기수(라디안)
 const RIDDEN = 'tip.ventRidden';  // 한 번 타고 올라 봤으면 도움말을 그만 띄운다
 
 const VERT = /* glsl */`
@@ -95,6 +98,12 @@ export const updrafts = {
     this.game = game; this.mesh = null; this.on = false;
     this._tipT = [0, 0]; this._seeT = 0;
     this._vents = VENTS.map((V) => { const y = height(V.x, V.z); return { ...V, y, top: y + V.h, u: null }; });
+  },
+  /** 기둥 안에서 뛰고 펴는 것을 돕는다. pois 가 events 를 넘겨 한 번만 건다. */
+  listen(ev) {
+    const here = () => { const p = this.on && !this.game.interior && this.game.player; return p && this.at(p.pos) ? p : null; };
+    ev.on('player:jump', () => { const p = here(); if (p?.vel) p.vel.y = Math.max(p.vel.y, LAUNCH_V); });
+    ev.on('player:glideOpen', () => { const p = here(); if (p?.wing && p.wing.pitch < OPEN_PITCH) p.wing.pitch = OPEN_PITCH; });
   },
   build(scene) {
     if (!scene || this.mesh) return;

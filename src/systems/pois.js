@@ -257,6 +257,7 @@ export const poisSystem = {
     updrafts.init(game);
     this._build(game);
     const ev = game.events;
+    updrafts.listen(ev);
     ev.on('enemy:dead', (p) => this._onDead(p));
     ev.on('enemy:respawn', () => this._dropGroups());
     ev.on('rest', () => this._onRest());
