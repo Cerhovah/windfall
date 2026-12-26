@@ -1,4 +1,4 @@
-// items (A5): 무기(소지·주무기·교체 X·강화 +1~+5·정산 변종), 방어구(머리·몸·등불), 부적(2→4칸), 소모품(소금물 병·조각,
+// items (A5): 무기(소지·주무기·교체 X·강화 +1~+5(자유 탐험 +8)·정산 변종), 방어구(머리·몸·등불), 부적(2→4칸), 소모품(소금물 병·조각,
 // 회복 앰플, 등불 기름, 소금 한 줌, 불씨 단지, 잔향 조각, 진액 덩이), 퀵아이템(V 사용, 1~4 선택), 무게, AP(GDD 8.8), 방어,
 // 원주민·마름 상점 결제. GDD 11, 21. 계약(ARCHITECTURE §5): currentWeaponId, weaponAP, swapWeapon, giveWeapon, consumeFlask,
 // refill, useQuick, equipArmor, upgrade, charms, defense.
@@ -6,10 +6,10 @@
 import * as THREE from 'three';
 import { WEAPONS, WEAPON_ORDER } from '../data/weapons.js';
 import {
-  weaponAPCalc, reqMet as reqMetCalc, UPGRADE_COSTS, UPGRADE_MAX, ARMOR, armorPieceWeight, LAMPS, CHARMS, CHARM_SLOTS_MAX, CHARM_SLOTS_BASE,
+  weaponAPCalc, reqMet as reqMetCalc, UPGRADE_COSTS, UPGRADE_MAX, OPEN_UPGRADE_EXTRA, OPEN_UPGRADE_MAX, OPEN_UPGRADE_TIER, weightTierOf, ARMOR, armorPieceWeight, LAMPS, CHARMS, CHARM_SLOTS_MAX, CHARM_SLOTS_BASE,
   charmSlotsForChapter, MALEUM_CHARM_SUGAR_SEC, CONSUMABLES, FLASK_BASE, FLASK_MAX, FLASK_SHARDS_PER, OIL_MAX, QUICK_DEFAULT, QUICK_POOL,
   FOODS, MATERIALS, MALEUM_SHOP, MALEUM_SHOP_CAP, NATIVE_SHOP, nativePrice, GATHER_TYPES, ITEMS, CHARM_SETS, RECIPES, charmLine,
-  charmDef, charmRankOf, charmRankable, shardProgress, CHARM_RANK_MAX, SITUATION,
+  charmDef, charmRankOf, charmRankable, shardProgress, CHARM_RANK_MAX, SHARD_NEED, SITUATION,
 } from '../data/items.js';
 import { sysSay, sysLine, sfx } from './stats.js';
 import { NATIVE_SKILLS } from '../data/maleum.js';
@@ -29,7 +29,20 @@ export const OPEN_SHOP_EXTRA = [
   { key: 'ow_whetstone', kind: 'consumable', id: 'whetstone', salt: 25, tier: 2 },
   { key: 'ow_ampoule', kind: 'consumable', id: 'ampoule', salt: 40, tier: 3 },
   { key: 'ow_keeper', kind: 'lamp', id: 'keeper', salt: 160, tier: 4 },
+  // 빈울: 시작 지역에서 은화를 쓸 곳. 낫은 해안 옛터에서도 나오지만 이미 가졌으면 그 자리에서 은화 60을 준다(미리 사도 손해가 아니다).
+  { key: 'ow_sickle', kind: 'weapon', id: 'sickle', salt: 70, tier: 1, village: 'binul' },
+  { key: 'ow_ice', kind: 'mat', id: 'iceShard', salt: 15, tier: 1, village: 'binul' },
+  { key: 'ow_wick', kind: 'charm', id: 'lamp_wick', salt: 45, tier: 1, village: 'binul' },
+  { key: 'ow_seal', kind: 'charm', id: 'white_seal', salt: 70, tier: 1, village: 'binul' },
+  { key: 'ow_ripener', kind: 'charm', id: 'ripener', salt: 90, tier: 1, village: 'binul' },
+  { key: 'ow_receipt', kind: 'charm', id: 'receipt', salt: 90, tier: 1, village: 'binul' },
+  // 빙막: 추운 고원에서 등불 기름을 아끼는 망토
+  { key: 'ow_firekeeper', kind: 'armor', id: 'firekeeper', salt: 100, tier: 1, village: 'bingmak' },
 ];
+/** 부적 조각(빈울): 가진 부적의 조각을 등급에 따라 은화로 산다. 한 번 쉴 때마다 합쳐서 perRest개까지. */
+export const SHARD_SHOP = { village: 'binul', perRest: 3, price: { rare: 60, epic: 120, legend: 200 } };
+/** 빈울의 간이 대장간은 +2까지만 손본다(그 위는 쇠울음·이끼사원·빙막). */
+export const BASIC_SMITH_CAP = 2;
 
 const _v = new THREE.Vector3(), _c = new THREE.Color();
 /** 세이브에 남기는 버프 시간(초). 불러오면 이어진다. */
@@ -172,6 +185,8 @@ export const itemsSystem = {
   /** 부적 단계(1~3). 조각 수로 정해진다. 단계가 없는 부적은 1. */
   charmRank(id) { return charmRankable(id) ? charmRankOf(this.game?.state?.gear?.shards?.[id]) : 1; },
   _c(id) { return charmDef(id, this.charmRank(id)); },
+  /** 부적·숫돌 효과가 이어지는 시간. 자유 탐험에서는 의지가 늘린다(derived.procDurMul, 이야기 모드는 늘 1). */
+  _dur(sec) { return sec * (this.game?.sys?.stats?.derived?.procDurMul ?? 1); },
   _r3(id) { return this._eq.has(id) && this.charmRank(id) >= 3; },
   /** 지금의 연속 타격 수. combat:combo {count}가 유일한 출처다(HUD 숫자와 같다). */
   combo() { return this._p.combo | 0; },
@@ -183,24 +198,24 @@ export const itemsSystem = {
     ev.on('player:hurt', (p) => this._charmHurt(p));
     ev.on('combat:parry', () => {
       this.fxSum();
-      if (this._eq.has('shell_tag')) P.parryT = CHARMS.shell_tag.dur;
+      if (this._eq.has('shell_tag')) P.parryT = this._dur(CHARMS.shell_tag.dur);
       if (this._eq.has('second_band')) this._stamina(this._c('second_band').stamina);
     });
     ev.on('combat:perfectparry', () => {
       this.fxSum();
       const pl = g.player;
       if (!pl) return;
-      if (this._eq.has('shell_tag')) P.parryT = CHARMS.shell_tag.dur;
+      if (this._eq.has('shell_tag')) P.parryT = this._dur(CHARMS.shell_tag.dur);
       if (this._r3('shell_tag')) this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 3.5, { dmg: this.weaponAP() * 0.4, poise: 30, push: 5, color: COLORS.bone });
       if (this._r3('second_band')) { this._stamina(999); if (typeof pl.skillCd === 'number') pl.skillCd = 0; }
     });
-    const dodged = () => { if (this.has('pilgrim_bell')) P.dodgeT = CHARMS.pilgrim_bell.dur; };
+    const dodged = () => { if (this.has('pilgrim_bell')) P.dodgeT = this._dur(CHARMS.pilgrim_bell.dur); };
     ev.on('combat:justdodge', () => {
       dodged();
       const pl = g.player;
       if (!pl) return;
       if (this._r3('pilgrim_bell')) { this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 4, { stun: 1.5, color: COLORS.bone }); sfx(g, 'chime', { volume: 0.6, pitch: 1.3 }); }
-      if (this._r3('mole_claw')) P.burrowT = 3;
+      if (this._r3('mole_claw')) P.burrowT = this._dur(3);
     });
     ev.on('player:evade', dodged);
     ev.on('player:dodge', (p) => {
@@ -217,9 +232,9 @@ export const itemsSystem = {
     ev.on('player:flask', () => {
       const pl = g.player;
       this.fxSum();
-      if (this._eq.has('root_sprout')) { P.flaskT = this._c('root_sprout').dur; P.sproutRefund = 0; }
+      if (this._eq.has('root_sprout')) { P.flaskT = this._dur(this._c('root_sprout').dur); P.sproutRefund = 0; }
       if (this._eq.has('spore_sac')) {
-        P.sipT = CHARMS.spore_sac.dur;
+        P.sipT = this._dur(CHARMS.spore_sac.dur);
         if (pl && this._r3('spore_sac')) this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 3, { stun: 1, color: COLORS.salt });
       }
     });
@@ -235,7 +250,7 @@ export const itemsSystem = {
       if (!pl || p?.type !== 'hard' || !this.has('root_knot')) return;
       this._burst(pl.pos.x, pl.pos.y, pl.pos.z, this._c('root_knot').radius, { dmg: this.weaponAP() * 0.3, poise: 20, stun: 1.5, color: COLORS.ash });
       g.rig?.shake?.(0.12, 0.25);
-      if (this._r3('root_knot')) P.burrowT = 3;
+      if (this._r3('root_knot')) P.burrowT = this._dur(3);
     });
     ev.on('combat:kill', (p) => this._charmKill(p));
     // 죽으면 조건부 상태는 지운다. 이미 쓴 숫돌의 남은 시간은 남긴다(되살아난 뒤에도 이어진다).
@@ -369,7 +384,7 @@ export const itemsSystem = {
     if (at && p?.execute && this._r3('reaper_hook')) this._burst(at.x, at.y, at.z, 3.5, { dmg: this.weaponAP() * 1.5, poise: 20, except: p.dst, color: COLORS.violet });
     if (E.has('command_whistle')) {
       if (!(P.rushT > 0)) this._fxDirty = true;
-      P.rushT = CHARMS.command_whistle.dur;
+      P.rushT = this._dur(CHARMS.command_whistle.dur);
       if (at && this._r3('command_whistle')) this._burst(pl.pos.x, pl.pos.y, pl.pos.z, 6, { stun: 0.8, except: p.dst, color: COLORS.bone });
     }
     const refill = (id) => { if (I.flask < I.flaskMax) { I.flask++; g.events.emit('item:flask', { left: I.flask, max: I.flaskMax }); g.events.emit('charm:proc', { id }); sfx(g, 'flask', { volume: 0.4, pitch: 1.5 }); return true; } return false; };
@@ -428,18 +443,18 @@ export const itemsSystem = {
     const P = this._p, out = [];
     this.fxSum();
     const E = this._eq;
-    if (P.whetT > 0) out.push({ id: 'whetstone', name: '숫돌', left: P.whetT, max: CONSUMABLES.whetstone.dur });
+    if (P.whetT > 0) out.push({ id: 'whetstone', name: '숫돌', left: P.whetT, max: this._dur(CONSUMABLES.whetstone.dur) });
     if (P.tonicT > 0) out.push({ id: 'tonic', name: '약초', left: P.tonicT, max: CONSUMABLES.tonic.dur });
-    if (P.parryT > 0) out.push({ id: 'shell_tag', name: '이름표', left: P.parryT, max: CHARMS.shell_tag.dur, ready: true });
+    if (P.parryT > 0) out.push({ id: 'shell_tag', name: '이름표', left: P.parryT, max: this._dur(CHARMS.shell_tag.dur), ready: true });
     else if (this._scope.tag) out.push({ id: 'shell_tag', name: '이름표', ready: true });
-    if (P.dodgeT > 0) out.push({ id: 'pilgrim_bell', name: '방울', left: P.dodgeT, max: CHARMS.pilgrim_bell.dur, ready: true });
+    if (P.dodgeT > 0) out.push({ id: 'pilgrim_bell', name: '방울', left: P.dodgeT, max: this._dur(CHARMS.pilgrim_bell.dur), ready: true });
     else if (this._scope.bell) out.push({ id: 'pilgrim_bell', name: '방울', ready: true });
-    if (P.flaskT > 0) out.push({ id: 'root_sprout', name: '새순', left: P.flaskT, max: this._c('root_sprout').dur });
+    if (P.flaskT > 0) out.push({ id: 'root_sprout', name: '새순', left: P.flaskT, max: this._dur(this._c('root_sprout').dur) });
     if (E.has('husk_thorn')) { const n = CHARMS.husk_thorn.n, k = P.hitN % n; out.push({ id: 'husk_thorn', name: '가시', pips: k, of: n - 1, ready: k === n - 1 }); }
     if (E.has('wolf_fang')) { const n = CHARMS.wolf_fang.n, c = Math.min(n, this.combo()); out.push({ id: 'wolf_fang', name: '송곳니', pips: c, of: n, ready: c >= n }); }
-    if (P.burrowT > 0) out.push({ id: 'burrow', name: '등 뒤', left: P.burrowT, max: 3, ready: true });
-    if (P.rushT > 0) out.push({ id: 'command_whistle', name: '호각', left: P.rushT, max: CHARMS.command_whistle.dur });
-    if (P.sipT > 0) out.push({ id: 'spore_sac', name: '포자', left: P.sipT, max: CHARMS.spore_sac.dur });
+    if (P.burrowT > 0) out.push({ id: 'burrow', name: '등 뒤', left: P.burrowT, max: this._dur(3), ready: true });
+    if (P.rushT > 0) out.push({ id: 'command_whistle', name: '호각', left: P.rushT, max: this._dur(CHARMS.command_whistle.dur) });
+    if (P.sipT > 0) out.push({ id: 'spore_sac', name: '포자', left: P.sipT, max: this._dur(CHARMS.spore_sac.dur) });
     if (P.staHoldT > 0) out.push({ id: 'stahold', name: '기력 유지', left: P.staHoldT, max: 2 });
     if (P.immuneT > 0) out.push({ id: 'immune', name: '무적', left: P.immuneT, max: 3 });
     if (E.has('ward_shard')) { const cd = this._c('ward_shard').cd; out.push(P.wardUp ? { id: 'ward_shard', name: '보호막', ready: true } : { id: 'ward_shard', name: '보호막', left: cd - Math.max(0, P.wardT), max: cd, charging: true }); }
@@ -470,6 +485,7 @@ export const itemsSystem = {
     if (!G.shards || typeof G.shards !== 'object' || Array.isArray(G.shards)) G.shards = {}; // 부적 조각 수(부적 id → 개수)
     if (!Array.isArray(G.charms)) G.charms = [null, null];
     while (G.charms.length < 2) G.charms.push(null);
+    if (typeof G.shardBuys !== 'number') G.shardBuys = 0; // 빈울에서 산 부적 조각 수(쉬면 0으로)
     if (!Array.isArray(G.quick) || G.quick.length !== 4) G.quick = QUICK_DEFAULT.slice();
     if (typeof G.quickIdx !== 'number') G.quickIdx = 0;
     st.items = st.items || {};
@@ -534,9 +550,9 @@ export const itemsSystem = {
     return `${e.settled ? '정산된 ' : ''}${W?.name || e.id}${e.lv ? ` +${e.lv}` : ''}`;
   },
   /** 현재(또는 지정) 무기의 공격력 AP. GDD 8.8 + 정산 ×1.25 + 요구 미달 ×0.6 + 장대작살 하솔 숙련 +8% + 강제 숙성 ×1.3 */
-  weaponAP(entry) {
-    const e = entry || this.currentEntry(), W = WEAPONS[e.id];
-    const d = this.game?.sys?.stats?.derived;
+  weaponAP(entry) { return this._apOf(entry || this.currentEntry(), this.game?.sys?.stats?.derived); },
+  _apOf(e, d) {
+    const W = WEAPONS[e.id];
     let ap = weaponAPCalc(W, e.lv || 0, d?.str ?? 10, d?.dex ?? 10, !!e.settled);
     if (e.id === 'harpoon') ap *= 1.08;
     if (W?.light?.[0]?.thrust && d?.thrustMul) ap *= d.thrustMul;
@@ -574,26 +590,35 @@ export const itemsSystem = {
   },
   weapons() { const G = this.game.state.gear; return G.weapons.map((w, i) => ({ ...w, idx: i, name: this.weaponName(w), ap: Math.round(this.weaponAP(w)), main: i === G.main, alt: i === G.alt, weight: WEAPONS[w.id]?.weight || 0, reqMet: this.reqMet(w), data: WEAPONS[w.id] })); },
 
-  /** 대장간 강화 정보: { lv, next, cost, can, reason } */
-  upgradeInfo(idx) {
+  /** 이 모드에서 오를 수 있는 가장 높은 강화 단계(이야기 5, 자유 탐험 8) */
+  upgradeMax() { return isOpen(this.game) ? OPEN_UPGRADE_MAX : UPGRADE_MAX; },
+  /**
+   * 대장간 강화 정보: { lv, next, max, cost, can, reason, tier }
+   * opts.cap: 이 대장간이 손볼 수 있는 가장 높은 단계(빈울 2). reason: 'cap' 여기서는 못 한다 · 'tier' 진행 단계가 모자라다(tier = 필요한 단계).
+   */
+  upgradeInfo(idx, opts = {}) {
     const g = this.game, st = g.state, e = st.gear.weapons[idx];
     if (!e) return { can: false, reason: 'none' };
-    if ((e.lv || 0) >= UPGRADE_MAX) return { lv: e.lv, can: false, reason: 'max' };
+    const max = this.upgradeMax(), next = (e.lv || 0) + 1;
+    if (next > max) return { lv: e.lv, max, can: false, reason: 'max' };
     const open = isOpen(g);
-    const c = open ? openUpgradeCost(UPGRADE_COSTS[e.lv || 0]) : UPGRADE_COSTS[e.lv || 0];
+    const c = open ? openUpgradeCost(next > UPGRADE_MAX ? OPEN_UPGRADE_EXTRA[next - UPGRADE_MAX - 1] : UPGRADE_COSTS[next - 1]) : UPGRADE_COSTS[next - 1];
+    const needTier = open ? OPEN_UPGRADE_TIER[next] || 1 : 0;
     let reason = null;
-    if (c.trust && (st.trust?.soeul || 0) < c.trust && !(c.flagAlt && g.flag(c.flagAlt))) reason = 'trust';
+    if (opts?.cap && next > opts.cap) reason = 'cap';
+    else if (open && (g.sys.progress?.tier?.() ?? 1) < needTier) reason = 'tier';
+    if (c.trust && (st.trust?.soeul || 0) < c.trust && !(c.flagAlt && g.flag(c.flagAlt))) reason = reason || 'trust';
     for (const k in c.mats) if ((st.items[k] || 0) < c.mats[k]) reason = reason || 'mats';
     if (c.salt && st.salt < c.salt) reason = reason || 'salt';
     if (st.essence < c.essence) reason = reason || 'essence';
-    return { lv: e.lv || 0, next: (e.lv || 0) + 1, cost: c, can: !reason, reason, apNow: this.weaponAP(e), apNext: this.weaponAP({ ...e, lv: (e.lv || 0) + 1 }) };
+    return { lv: e.lv || 0, next, max, tier: needTier, cost: c, can: !reason, reason, apNow: this.weaponAP(e), apNext: this.weaponAP({ ...e, lv: next }) };
   },
-  /** 쇠말의 강화 +1~+5 */
-  upgrade(idx) {
+  /** 쇠말의 강화 +1~+5(자유 탐험은 +8까지). opts.cap은 upgradeInfo와 같다. */
+  upgrade(idx, opts = {}) {
     const g = this.game, st = g.state;
     if (idx == null) idx = st.gear.main;
-    const info = this.upgradeInfo(idx);
-    if (!info.can) return { ok: false, reason: info.reason };
+    const info = this.upgradeInfo(idx, opts);
+    if (!info.can) return { ok: false, reason: info.reason, tier: info.tier };
     const c = info.cost, S = g.sys.stats;
     if (c.essence > 0 && !S?.spendEssence?.(c.essence)) return { ok: false, reason: 'essence' };
     if (c.salt && !S?.spendSalt?.(c.salt)) { if (c.essence > 0) S.addEssence(c.essence, 'refund'); return { ok: false, reason: 'salt' }; }
@@ -640,17 +665,51 @@ export const itemsSystem = {
   defense() {
     const G = this.game?.state?.gear;
     if (!G) return 8;
-    return (ARMOR[G.armor.head]?.head || 0) + (ARMOR[G.armor.body]?.body || 0) + (this.fxSum().defense || 0);
+    return this._defenseOf(G, this.fxSum());
   },
+  _defenseOf(G, fx) { return (ARMOR[G.armor.head]?.head || 0) + (ARMOR[G.armor.body]?.body || 0) + (fx.defense || 0); },
   /** 장비 무게: 주무기 + 보조 무기 + 머리 + 몸 */
   gearWeight() {
     const G = this.game?.state?.gear;
     if (!G) return 9;
+    return this._weightOf(G, this.fxSum());
+  },
+  _weightOf(G, fx) {
     let w = WEAPONS[G.weapons[G.main]?.id]?.weight || 0;
     if (G.alt >= 0 && G.weapons[G.alt]) w += WEAPONS[G.weapons[G.alt].id]?.weight || 0;
     w += armorPieceWeight(G.armor.head, 'head') + armorPieceWeight(G.armor.body, 'body');
-    w += this.fxSum().weightAdd || 0;
+    w += fx.weightAdd || 0;
     return w;
+  },
+  /**
+   * 장비나 능력치를 바꾸면 무엇이 달라지는가. 아무것도 바꾸지 않는다(장비·상점·레벨 업 화면이 읽는다).
+   * change: { main: 무기 칸 번호 | {id, lv, settled}, armor: {head, body, lamp}, charm: {slot, id}, stats: {str: 1, …} } 가운데 필요한 것만.
+   * 반환 { now, next, delta }. 값: ap 공격력 · defense 방어 · weight 무게 · capacity 무게 한도 · ratio 비율 · tier 0 가벼움(30%까지) 1 보통(70%까지) 2 무거움
+   *   · hpMax · staminaMax · skillMul · flaskMul · blockStaminaMul · procDurMul · reqMet(요구 능력치를 채웠는가)
+   */
+  previewGear(change = {}) {
+    const G = this.game.state.gear, ch = change || {};
+    const N = { weapons: G.weapons, main: G.main, alt: G.alt, armor: { ...G.armor, ...(ch.armor || {}) }, charms: G.charms.slice() };
+    if (ch.main && typeof ch.main === 'object') { N.weapons = G.weapons.slice(); N.weapons[G.main] = ch.main; }
+    else if (typeof ch.main === 'number' && G.weapons[ch.main]) { N.main = ch.main; if (ch.main === G.alt) N.alt = G.main; }
+    if (ch.charm) {
+      const id = ch.charm.id ?? null, at = id ? N.charms.indexOf(id) : -1;
+      if (at >= 0) N.charms[at] = null;
+      if (ch.charm.slot >= 0 && ch.charm.slot < N.charms.length) N.charms[ch.charm.slot] = id;
+    }
+    const now = this._gearFigures(G, null), next = this._gearFigures(N, ch.stats || null), delta = {};
+    for (const k in now) if (typeof now[k] === 'number') delta[k] = next[k] - now[k];
+    return { now, next, delta };
+  },
+  /** 장비 G와 능력치 가산 ds로 셈한 값(previewGear 전용). 재사용 객체(_fx·_eq·_sets)는 건드리지 않는다. */
+  _gearFigures(G, ds) {
+    const fx = this._fxInto({}, G, new Set(), []);
+    const f = this.game.sys.stats?.figures?.(fx, ds) || { str: 10, dex: 10, hpMax: 100, staminaMax: 100, capacity: 40, defenseAdd: 0, thrustMul: 1, skillMul: 1, flaskMul: 1, blockStaminaMul: 1, procDurMul: 1 };
+    const e = G.weapons[G.main] || { id: 'pipe', lv: 0 }, weight = this._weightOf(G, fx), ratio = weight / Math.max(10, f.capacity);
+    return {
+      ap: this._apOf(e, f), defense: this._defenseOf(G, fx) + f.defenseAdd, weight, capacity: f.capacity, ratio, tier: weightTierOf(ratio), hpMax: f.hpMax, staminaMax: f.staminaMax,
+      skillMul: f.skillMul, flaskMul: f.flaskMul, blockStaminaMul: f.blockStaminaMul, procDurMul: f.procDurMul, reqMet: reqMetCalc(WEAPONS[e.id], f.str, f.dex),
+    };
   },
 
   // ---------------------------------------------------------------- 부적
@@ -719,17 +778,24 @@ export const itemsSystem = {
     if (!this._fxDirty) return this._fx;
     const out = this._fx;
     for (const k in out) out[k] = 0;
-    const st = this.game?.state, G = st?.gear;
+    const G = this.game?.state?.gear;
     if (!G) return out;
     this._eq.clear();
-    for (const id of G.charms) { if (id && CHARMS[id]) this._eq.add(id); const f = id && charmDef(id, this.charmRank(id))?.fx; if (f) for (const k in f) out[k] = (out[k] || 0) + f[k]; }
-    // 지휘 호각: 처치 뒤 잠깐 구르기가 가벼워진다(시작·끝에 _fxDirty)
-    if (this._p.rushT > 0 && this._eq.has('command_whistle')) out.dodgeCostAdd = (out.dodgeCostAdd || 0) + charmDef('command_whistle', this.charmRank('command_whistle')).dodge;
-    // 세트 효과(두 부적을 함께 낀 경우)
     this._sets.length = 0;
+    this._fxInto(out, G, this._eq, this._sets);
+    this._fxDirty = false;
+    return out;
+  },
+  /** 장비 G의 효과를 out에 더하고, 낀 부적은 eq(Set)에, 발동한 세트는 sets(배열)에 담는다. 그 밖에는 아무것도 바꾸지 않는다. */
+  _fxInto(out, G, eq, sets) {
+    const st = this.game.state;
+    for (const id of G.charms) { if (id && CHARMS[id]) eq.add(id); const f = id && charmDef(id, this.charmRank(id))?.fx; if (f) for (const k in f) out[k] = (out[k] || 0) + f[k]; }
+    // 지휘 호각: 처치 뒤 잠깐 구르기가 가벼워진다(시작·끝에 _fxDirty)
+    if (this._p.rushT > 0 && eq.has('command_whistle')) out.dodgeCostAdd = (out.dodgeCostAdd || 0) + charmDef('command_whistle', this.charmRank('command_whistle')).dodge;
+    // 세트 효과(두 부적을 함께 낀 경우)
     for (const S of CHARM_SETS) {
-      if (!S.parts.every((id) => this._eq.has(id))) continue;
-      this._sets.push(S);
+      if (!S.parts.every((id) => eq.has(id))) continue;
+      sets.push(S);
       if (S.fx) for (const k in S.fx) out[k] = (out[k] || 0) + S.fx[k];
     }
     const head = ARMOR[G.armor.head], body = ARMOR[G.armor.body];
@@ -739,7 +805,6 @@ export const itemsSystem = {
     if (lamp?.shadowDmg) out.shadowDmg = (out.shadowDmg || 0) + lamp.shadowDmg;
     const food = st.items?.food;
     if (food?.buff) for (const k in food.buff) out[k] = (out[k] || 0) + food.buff[k];
-    this._fxDirty = false;
     return out;
   },
   charmFx(key) { return this.fxSum()[key] || 0; },
@@ -801,6 +866,7 @@ export const itemsSystem = {
     const minus = kind === 'hearth' ? (g.sys.stats?.derived?.hearthFlaskMinus || 0) : 0;
     I.flask = Math.max(0, I.flaskMax - minus);
     I.oil = OIL_MAX;
+    if (g.state.gear) g.state.gear.shardBuys = 0; // 빈울의 부적 조각이 다시 들어온다
     this._p.podUsed = 0; // 터지는 씨방은 쉬면 다시 찬다
     if (I.food && g.state.playTime - (I.food.at || 0) > 20) { I.food = null; this._fxDirty = true; }
     const d = g.sys.stats?.derived;
@@ -911,8 +977,8 @@ export const itemsSystem = {
         sfx(g, 'flask', { volume: 0.5, pitch: 1.3 });
         break;
       case 'whetstone':
-        if (this._p.whetT > C.dur - 5) return false;
-        this._p.whetT = C.dur;
+        if (this._p.whetT > this._dur(C.dur) - 5) return false;
+        this._p.whetT = this._dur(C.dur);
         fx.emit(p.pos.x, p.pos.y + 1.0, p.pos.z, 12, COLORS.bone, { speed: 1.6, up: 0.8, life: 0.4, size: 0.08, grav: -3 });
         sfx(g, 'scrape', { volume: 0.6 });
         break;
@@ -1031,19 +1097,32 @@ export const itemsSystem = {
     // 자유 탐험: 마을 상점은 처음부터 열려 있고, 단계가 오르면 물건이 는다
     const tier = g.sys.progress?.tier?.() || 1;
     const stock = isOpen(g) ? NATIVE_SHOP.concat(OPEN_SHOP_EXTRA.filter((e) => e.tier <= tier && (e.kind !== 'lamp' || LAMPS[e.id]) && (e.kind !== 'consumable' || CONSUMABLES[e.id]))) : NATIVE_SHOP;
-    return stock.filter((e) => !village || !e.village || e.village === village).map((e) => {
+    const list = stock.filter((e) => !village || !e.village || e.village === village).map((e) => {
       const trust = st.trust?.[e.village || village] || 0;
       const price = nativePrice(e.salt, sugar, trust);
-      const name = plain(g, e.kind === 'armor' ? ARMOR[e.id].name : e.kind === 'lamp' ? LAMPS[e.id].name : e.kind === 'charm' ? CHARMS[e.id].name : CONSUMABLES[e.id].name);
-      const desc = plain(g, e.kind === 'armor' ? ARMOR[e.id].desc : e.kind === 'lamp' ? LAMPS[e.id].desc : e.kind === 'charm' ? charmLine(e.id) : CONSUMABLES[e.id].desc);
+      const name = plain(g, (e.kind === 'weapon' ? WEAPONS : e.kind === 'mat' ? MATERIALS : e.kind === 'armor' ? ARMOR : e.kind === 'lamp' ? LAMPS : e.kind === 'charm' ? CHARMS : CONSUMABLES)[e.id].name);
+      const desc = plain(g, e.kind === 'weapon' ? WEAPONS[e.id].desc || '' : e.kind === 'mat' ? MATERIALS[e.id].desc : e.kind === 'armor' ? ARMOR[e.id].desc : e.kind === 'lamp' ? LAMPS[e.id].desc : e.kind === 'charm' ? charmLine(e.id) : CONSUMABLES[e.id].desc);
       let reason = null;
       if (st.salt < price) reason = 'salt';
+      if (e.kind === 'weapon' && st.gear.weapons.some((w) => w.id === e.id)) reason = 'owned';
       if (e.kind === 'armor' && st.gear.owned.armor.includes(e.id)) reason = 'owned';
       if (e.kind === 'lamp' && st.gear.owned.lamps.includes(e.id)) reason = 'owned';
       if (e.kind === 'charm' && st.gear.owned.charms.includes(e.id)) reason = 'owned';
       if (e.kind === 'consumable' && (st.items[e.id] || 0) >= (CONSUMABLES[e.id].max ?? 99)) reason = 'full';
       if (e.kind === 'consumable' && e.id === 'flaskShard' && st.items.flaskMax >= FLASK_MAX) reason = 'full';
       return { key: e.key, kind: e.kind, id: e.id, name, desc, price: { salt: price }, can: !reason, reason };
+    });
+    return isOpen(g) && village === SHARD_SHOP.village ? list.concat(this._shardGoods()) : list;
+  },
+  /** 빈울의 부적 조각: 가진 부적 가운데 아직 3단계가 아닌 것. 한 번 쉴 때마다 합쳐서 perRest개까지 판다. left = 이번에 더 살 수 있는 수. */
+  _shardGoods() {
+    const g = this.game, st = g.state, G = st.gear, full = SHARD_NEED[0] + SHARD_NEED[1];
+    const left = Math.max(0, SHARD_SHOP.perRest - (G.shardBuys | 0));
+    return G.owned.charms.filter((id) => charmRankable(id) && SHARD_SHOP.price[CHARMS[id].tier] && (G.shards[id] | 0) < full).map((id) => {
+      const salt = SHARD_SHOP.price[CHARMS[id].tier], info = this.charmInfo(id);
+      const reason = left <= 0 ? 'sold' : st.salt < salt ? 'salt' : null;
+      const desc = plain(g, `${info.rank}단계 · 조각 ${info.next.have} / ${info.next.need}. ${info.rank + 1}단계: ${info.nextLine}`);
+      return { key: 'shard:' + id, kind: 'shard', id, name: `${plain(g, CHARMS[id].name)} 조각`, desc, price: { salt }, can: !reason, reason, left };
     });
   },
   /** 구매. opts.weaponIdx: '정산된 무기'로 바꿀 무기(기본은 주무기). 반환 {ok, reason} */
@@ -1072,8 +1151,10 @@ export const itemsSystem = {
     if (!entry.can) return { ok: false, reason: entry.reason };
     if (!S?.spendSalt?.(entry.price.salt)) return { ok: false, reason: 'salt' };
     if (entry.kind === 'armor') this.giveArmor(entry.id);
-    else if (entry.kind === 'lamp') this.giveLamp(entry.id);
+    else if (entry.kind === 'lamp') this.giveLamp(entry.id, isOpen(g) && st.gear.armor.lamp === 'old'); // 자유 탐험: 처음 등불을 들고 있으면 산 것을 바로 든다
     else if (entry.kind === 'charm') this.giveCharm(entry.id);
+    else if (entry.kind === 'weapon') this.giveWeapon(entry.id, { silent: true });
+    else if (entry.kind === 'shard') { const r = this.addCharmShard(entry.id, 1); st.gear.shardBuys = (st.gear.shardBuys | 0) + 1; if (r.up) g.events.emit('loot:rankup', { id: entry.id, rank: r.rank }); }
     else this.addItem(entry.id, 1);
     g.events.emit('shop:buy', { shop: 'native', key, id: entry.id, price: entry.price, village: opts.village || null });
     return { ok: true };

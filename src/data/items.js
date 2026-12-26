@@ -4,14 +4,17 @@
 // ------------------------------------------------------------------ 피해 공식 (GDD 8.8)
 /** f(s) = 40 × (1 − exp(−(s − 10) / 18)), s < 10이면 0 */
 export function statCurve(s) { return s < 10 ? 0 : 40 * (1 - Math.exp(-(s - 10) / 18)); }
-export const UPGRADE_AP_STEP = 0.10;     // 강화당 AP +10%
+export const UPGRADE_AP_STEP = 0.10;     // 강화당 AP +10%(+1~+5)
+export const UPGRADE_AP_STEP_HIGH = 0.06; // +6부터는 강화당 +6%(자유 탐험에만 있는 단계)
+/** 강화 단계의 기본 공격력 배율. +5까지는 1 + 0.1×강화 그대로다. */
+export function upgradeApMul(lv = 0) { return 1 + UPGRADE_AP_STEP * Math.min(UPGRADE_MAX, lv) + UPGRADE_AP_STEP_HIGH * Math.max(0, lv - UPGRADE_MAX); }
 export const SETTLED_AP_MUL = 1.25;      // 마름 상점 '정산된 ○○'
 export const REQ_UNMET_MUL = 0.6;        // 요구 능력치 미달 시 AP 배율
 export const REQ_UNMET_STAMINA = 1.25;   // 요구 미달 시 공격 기력 배율
-/** AP = W.base × (1 + 0.1×강화) + W.sStr × f(근력) + W.sDex × f(민첩) (× 정산 1.25, × 요구 미달 0.6) */
+/** AP = W.base × (1 + 0.1×강화, +6부터 0.06씩) + W.sStr × f(근력) + W.sDex × f(민첩) (× 정산 1.25, × 요구 미달 0.6) */
 export function weaponAPCalc(W, lv = 0, str = 10, dex = 10, settled = false) {
   if (!W) return 0;
-  let ap = W.base * (1 + UPGRADE_AP_STEP * lv) + (W.sStr || 0) * statCurve(str) + (W.sDex || 0) * statCurve(dex);
+  let ap = W.base * upgradeApMul(lv) + (W.sStr || 0) * statCurve(str) + (W.sDex || 0) * statCurve(dex);
   if (settled) ap *= SETTLED_AP_MUL;
   if (!reqMet(W, str, dex)) ap *= REQ_UNMET_MUL;
   return ap;
@@ -50,6 +53,18 @@ export const UPGRADE_COSTS = [
 ];
 export const UPGRADE_MAX = 5;
 export const SETTLED_PRICE_HP = 12;
+/**
+ * 자유 탐험의 +6~+8(은화 450 / 650 / 900, 과심석 4 / 5 / 6). 이야기 모드에는 없다.
+ * +1~+8을 다 올리면 은화 2,750과 과심석 19: 끝까지 모으면 무기 하나는 닿고 둘은 못 닿는다(tools/economy.sim.mjs).
+ */
+export const OPEN_UPGRADE_EXTRA = [
+  { lv: 6, mats: { coreStone: 4 }, salt: 450 },
+  { lv: 7, mats: { coreStone: 5 }, salt: 650 },
+  { lv: 8, mats: { coreStone: 6, iceShard: 2 }, salt: 900 },
+];
+export const OPEN_UPGRADE_MAX = 8;
+/** 자유 탐험: 그 강화를 맡길 수 있는 진행 단계(systems/progress.js tier 1~6). 없으면 처음부터. */
+export const OPEN_UPGRADE_TIER = { 3: 2, 4: 2, 5: 3, 6: 4, 7: 5, 8: 6 };
 
 // ------------------------------------------------------------------ 방어구 (GDD 11.2)
 /** 세트 단위 데이터. 부위 무게는 머리 35% / 몸 65%. */
@@ -68,6 +83,11 @@ Object.assign(ARMOR, {
 });
 export const ARMOR_ORDER = ['fall', 'nubi', 'miner', 'clerk', 'firekeeper', 'crabshell', 'mosshide', 'wolfpelt'];
 export function armorPieceWeight(set, slot) { const a = ARMOR[set]; if (!a) return 0; const h = Math.round(a.weight * 0.35 * 10) / 10; return slot === 'head' ? h : a.weight - h; }
+
+/** 장비 무게 단계: 무게 ÷ 한도가 0.3까지 0 가벼움, 0.7까지 1 보통, 그 위는 2 무거움. 구르기 거리·기력·무적 시간이 이 단계를 따른다. */
+export const WEIGHT_LIMITS = [0.3, 0.7];
+export const WEIGHT_NAMES = ['가벼움', '보통', '무거움'];
+export function weightTierOf(ratio) { return ratio <= WEIGHT_LIMITS[0] ? 0 : ratio <= WEIGHT_LIMITS[1] ? 1 : 2; }
 
 /** 등불 부위 */
 export const LAMPS = {
