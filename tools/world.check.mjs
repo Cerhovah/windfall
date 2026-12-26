@@ -187,7 +187,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
       let hash = 0x811c9dc5;
       for (const ch of v.map((n) => n.toPrecision(7)).join()) hash = Math.imul(hash ^ ch.charCodeAt(0), 0x01000193) >>> 0;
       const G = openGrade.uGrade.value;
-      out.push({ name: `${h}h at ${x},${z}${q ? ' (lantern, fight)' : ''}`, hash: hash.toString(36), off: [G.x, G.y, G.z, G.w, openGrade.uGradeLift.value, ...arr(charLight.uBossRim.value)].every((n) => n === 0) && charLight.uBossFill.value === charLight.uCharFill.value });
+      out.push({ name: `${h}h at ${x},${z}${q ? ' (lantern, fight)' : ''}`, hash: hash.toString(36), off: [G.x, G.y, G.z, G.w, openGrade.uGradeLift.value, ...arr(charLight.uBossRim.value), charLight.uBossClear.value].every((n) => n === 0) && charLight.uBossFill.value === charLight.uCharFill.value });
     }
     return out;
   };
@@ -196,6 +196,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   ok(snap('open').filter((r, i) => r.hash !== GOLD[i]).length > 20, 'the open world looks different');
   at({ mode: 'open', h: 12, interior: true });
   ok(openGrade.uGrade.value.w === 0 && openGrade.uGradeLift.value === 0 && charLight.uBossRim.value.g === 0, 'interiors are not graded');
+  ok(charLight.uBossClear.value === 0, 'interiors keep the plain fog on bosses');
 
   // identity values change nothing, bit for bit
   const zero = { uGrade: { value: new THREE.Vector4(0, 0, 0, 0) }, uGradeLift: { value: 0 } };
@@ -267,17 +268,21 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   const bossMat = patchCharacter(patchRestore(new THREE.MeshLambertMaterial()), { rim: 1.15, key: 'boss' }), mobMat = patchCharacter(new THREE.MeshLambertMaterial(), { key: 'npc' });
   const comp = (mat) => { const o = { uniforms: {}, vertexShader: '#include <common>\n#include <project_vertex>', fragmentShader: '#include <common>\n#include <color_fragment>\n#include <emissivemap_fragment>\n#include <fog_fragment>' }; mat.onBeforeCompile(o); return o; };
   const bs = comp(bossMat), ms = comp(mobMat);
-  ok(bs.uniforms.uCharFill === charLight.uBossFill && bs.uniforms.uBossRim === charLight.uBossRim && bs.fragmentShader.indexOf('+= uBossRim') > bs.fragmentShader.indexOf('#include <fog_fragment>'), 'boss materials: own fill, outline after the fog');
-  ok(ms.uniforms.uCharFill === charLight.uCharFill && !/uBossRim/.test(ms.fragmentShader), 'other characters keep the plain patch');
+  ok(bs.uniforms.uCharFill === charLight.uBossFill && bs.uniforms.uBossRim === charLight.uBossRim && bs.uniforms.uBossClear === charLight.uBossClear && bs.fragmentShader.indexOf('+= uBossRim') > bs.fragmentShader.indexOf('#include <fog_fragment>'), 'boss materials: own fill, outline after the fog');
+  ok(ms.uniforms.uCharFill === charLight.uCharFill && !/uBossRim|uBossClear/.test(ms.fragmentShader), 'other characters keep the plain patch');
   const Y = (d) => { const [r, g, b] = d.map((v) => dec(Math.min(1, v))); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const RIM_MEAN = 0.225; // mean over a sphere's visible face of f·(0.35 + 0.65 f), f = 1 - cos(view angle)
-  const contrast = (hex, d, o) => {
-    const { s, scene } = at({ h: 23, ...o }), alb = arr(new THREE.Color(hex)), L = light(s, 0.5, 0.35);
-    const body = shown(alb.map((v, i) => v * (L[i] + charLight.uBossFill.value) + arr(charLight.uCharRim.value)[i] * 1.15 * RIM_MEAN));
-    const fog = arr(scene.fog.color).map(enc), k = step(scene.fog.near, scene.fog.far, d);
-    const rim = (BOSS_RIM.base + (1 - BOSS_RIM.base) * RIM_MEAN) * (1 - step(BOSS_RIM.near, BOSS_RIM.far, d));
-    const px = body.map((v, i) => v + (fog[i] - v) * k + arr(charLight.uBossRim.value)[i] * rim), a = Y(px), b = Y(fog);
-    return { c: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), far: scene.fog.far };
+  const WALL = 0.118; // luminance of the arena's fog wall behind a fight at night, measured in the browser (bosses.js FogWall: not lit, so equal day and night)
+  const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  // front: a flat face turned to the camera in the moon's shade (no outline to help), else the mean over a round body
+  const contrast = (hex, d, o, front = false) => {
+    const { s, scene } = at({ h: 23, ...o }), alb = arr(new THREE.Color(hex)), L = light(s, 0.5, front ? 0 : 0.35), F = front ? 0 : RIM_MEAN;
+    const body = shown(alb.map((v, i) => v * (L[i] + charLight.uBossFill.value) + arr(charLight.uCharRim.value)[i] * 1.15 * F));
+    const seen = 1 - step(BOSS_RIM.near, BOSS_RIM.far, d);
+    const fog = arr(scene.fog.color).map(enc), k = step(scene.fog.near, scene.fog.far, d) * (1 - charLight.uBossClear.value * seen);
+    const rim = (BOSS_RIM.base + (1 - BOSS_RIM.base) * F) * seen;
+    const px = Y(body.map((v, i) => v + (fog[i] - v) * k + arr(charLight.uBossRim.value)[i] * rim));
+    return { c: ratio(px, Y(fog)), wall: ratio(px, WALL), far: scene.fog.far };
   };
   const FOGS = [['clear', {}], ['forest', { x: -520, z: -200 }], ['dense', { x: -520, z: -200, wf: 2.4, dim: 0.25, tint: '#5f6a6c' }]];
   const row = [];
@@ -287,6 +292,11 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
     ok(F.c >= 1.2, `boss at 30 m in a night fight, ${name} fog: contrast ${F.c.toFixed(2)}`);
     ok(D.c >= 1.1, `dormant boss at 30 m at night, ${name} fog: contrast ${D.c.toFixed(2)}`);
     ok(contrast('#3a3640', 30, { mode: 'open', fight: true, ...f }).c >= 1.1, `ink parts at 30 m, ${name} fog`);
+    // in the arena the pale fog wall stands behind the boss: paper, bone and cloth faces must not have its brightness
+    for (const hex of ['#e9e4d8', '#c9c6bb', '#5a625e']) for (const d of [15, 30]) {
+      const q = contrast(hex, d, { mode: 'open', fight: true, ...f }, true);
+      ok(q.c >= 1.2 && q.wall >= 1.2, `boss face ${hex} at ${d} m in a night fight, ${name} fog: ${q.c.toFixed(2)} against the fog, ${q.wall.toFixed(2)} against the fog wall`);
+    }
     ok(F.far >= 59 && F.far < 75, `night fight sight ${F.far.toFixed(0)} m, ${name} fog`);
     ok(D.far < 31, `night sight outside a fight stays short: ${D.far.toFixed(0)} m, ${name} fog`);
   }
@@ -294,7 +304,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   at({ mode: 'open', h: 23 });
   ok(near(charLight.uBossFill.value, 0.22, 1e-6) && near(charLight.uCharFill.value, 0.13, 1e-6), 'dormant boss fill 0.22 at night, other characters 0.13');
   at({ mode: 'open', h: 12, fight: true });
-  ok(charLight.uBossRim.value.g === 0, 'no after-fog outline by day');
+  ok(charLight.uBossRim.value.g === 0 && charLight.uBossClear.value === 0, 'no after-fog outline and no fog clearing by day');
 }
 
 // ---- open world: roads, reachability, POI table (docs/OPEN_WORLD_CONTENT.md)

@@ -156,7 +156,8 @@ const OPEN_NIGHT_HEMI = 0.7; // the same for the extra sky light (the forest and
 const BOSS_FILL_NIGHT = 0.22; // open world: a dormant boss at night (other characters 0.13)
 // open world, after-fog outline of a boss at night (restore.js charLight.uBossRim, display-space colour): dormant, fighting,
 // and the extra per fog brightness while fighting (weather mist makes the night fog paler than a lit body: the outline must win)
-const BOSS_RIM_C = new THREE.Color().setRGB(0.62, 0.74, 1.0), BOSS_RIM_K = [0.12, 0.1, 0.85];
+const BOSS_RIM_C = new THREE.Color().setRGB(0.62, 0.74, 1.0), BOSS_RIM_K = [0.15, 0.1, 0.85];
+const BOSS_CLEAR = 0.8; // open world: share of the fog taken off a boss body during a night fight (restore.js uBossClear)
 // 건물·유적 보조광(restore.js patchLandmark): 낮 / 밤. 밤에는 자기 색의 일부를 스스로 내고 달빛 색을 조금 얹어 검은 실루엣이 되지 않게 한다.
 const LAND_FILL = [0.06, 0.34], LAND_LIFT = new THREE.Color(0.0045, 0.0055, 0.0085);
 // 실내(깊은목): 시각과 상관없이 같은 조명. 해는 위에서 비추는 약한 찬 빛으로만 쓴다(인물 그림자가 바닥에 붙는다).
@@ -439,6 +440,7 @@ export class Sky {
       const fightRim = Math.max(BOSS_RIM_K[0], BOSS_RIM_K[1] + BOSS_RIM_K[2] * fogV);
       charLight.uBossFill.value = open ? Math.max(charLight.uCharFill.value, lerp(CHAR_FILL[0], BOSS_FILL_NIGHT, night)) : charLight.uCharFill.value;
       charLight.uBossRim.value.copy(BOSS_RIM_C).multiplyScalar(open && !inside ? night * lerp(BOSS_RIM_K[0], fightRim, night * this._fightK) : 0);
+      charLight.uBossClear.value = open && !inside ? BOSS_CLEAR * night * this._fightK : 0;
     }
     if (inside) {
       // 깊은목 안: 바깥 시계의 해·반구광이 새어 들어와 밤에는 층 전체가 검게 죽던 것을 막는다. 주변광은 abyss.js 의 반구광이 맡는다.

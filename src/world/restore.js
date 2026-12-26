@@ -357,12 +357,14 @@ export function patchRestore(material, opts = {}) {
 // uPlantFill: the same clock-driven fill for thin upright plants (vegetation.js). It does not take the boss-fight lift.
 // Boss bodies (opts.key 'boss') read their own fill (uBossFill: at night brighter than uCharFill in the open world, equal to
 // it in the story) and get uBossRim: an outline added AFTER the fog, in display space, so the shape survives the night fog
-// that swallows the lit colour completely. The sky keeps it black by day, indoors and in the story.
+// that swallows the lit colour completely. uBossClear = share of the fog taken off the body during a night fight: behind it
+// stands the pale fog wall of the arena, and a half-fogged pale body has exactly the wall's brightness.
+// The sky keeps both at 0 by day, indoors and in the story.
 export const charLight = {
   uCharFill: { value: 0.3 }, uCharRim: { value: new THREE.Color(0.2, 0.19, 0.17) }, uPlantFill: { value: 0.3 },
-  uBossFill: { value: 0.3 }, uBossRim: { value: new THREE.Color(0, 0, 0) },
+  uBossFill: { value: 0.3 }, uBossRim: { value: new THREE.Color(0, 0, 0) }, uBossClear: { value: 0 },
 };
-export const BOSS_RIM = { base: 0.3, near: 70, far: 120 }; // share of the outline on faces turned to the camera; fades out over near..far m
+export const BOSS_RIM = { base: 0.2, near: 70, far: 120 }; // share of the outline on faces turned to the camera; outline and clearing fade out over near..far m
 
 /**
  * Add the character fill + rim to a Lambert material. Composes with an earlier onBeforeCompile (enemy fx, restore).
@@ -391,14 +393,17 @@ export function patchCharacter(material, opts = {}) {
   totalEmissiveRadiance += diffuseColor.rgb * (uCharFill * ${fill.toFixed(2)}) + chCol * chRim;
 }`);
     if (!boss) return;
-    shader.uniforms.uBossRim = charLight.uBossRim;
+    shader.uniforms.uBossRim = charLight.uBossRim; shader.uniforms.uBossClear = charLight.uBossClear;
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uBossRim;')
-      .replace('#include <fog_fragment>', `#include <fog_fragment>
-{
+      .replace('#include <common>', '#include <common>\nuniform vec3 uBossRim;\nuniform float uBossClear;')
+      .replace('#include <fog_fragment>', `{
+  vec3 brC = gl_FragColor.rgb;
+#include <fog_fragment>
   float brF = 1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0);
   float brK = ${BOSS_RIM.base.toFixed(2)} + ${(1 - BOSS_RIM.base).toFixed(2)} * brF * (0.35 + 0.65 * brF);
-  gl_FragColor.rgb += uBossRim * (brK * (1.0 - smoothstep(${BOSS_RIM.near.toFixed(1)}, ${BOSS_RIM.far.toFixed(1)}, vViewPosition.z)));
+  float brD = 1.0 - smoothstep(${BOSS_RIM.near.toFixed(1)}, ${BOSS_RIM.far.toFixed(1)}, vViewPosition.z);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, brC, uBossClear * brD);
+  gl_FragColor.rgb += uBossRim * (brK * brD);
 }`);
   };
   material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + `|char${rim}:${fill}:${elite ? 'E' : ''}:${opts.key || ''}`;
