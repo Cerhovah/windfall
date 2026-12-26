@@ -563,6 +563,7 @@ function makePart(owner, partId, spec) {
     get poise() { return owner.poise; }, set poise(_) { /* read-only */ },
     get poiseMax() { return owner.poiseMax; }, set poiseMax(_) { /* read-only */ },
     get broken() { return owner.broken; }, set broken(_) { /* read-only */ },
+    get defense() { return owner.defense; },
     get alive() { return owner.alive && part.enabled; }, set alive(_) { /* read-only */ },
     get attack() { return owner.attack; }, set attack(_) { /* read-only */ },
     applyHit(hit) { return owner.applyHit(hit, part); },
@@ -598,6 +599,7 @@ class BossBase {
     this.invulnT = 0; this.transT = 0; this.introT = 0; this.brokenT = 0; this.poiseIdle = 0;
     this.redT = 0; this.flashT = 0; this.violetT = 0; this.hitFlashT = 0; this.flinchT = 0; this.flinchCd = 0;
     this.dyingT = 0; this._parriedAt = -9;
+    this.breaks = 0; this._plunge = { t: -9, dmg: 0, poise: 0 };
   }
   get stage() { return this.game.state?.sys?.stage || 1; }
   get player() { return this.game.player; }
@@ -605,6 +607,8 @@ class BossBase {
   /** 쓰러뜨린 보스인가. 재도전 중(rematching)에는 싸울 수 있게 false를 준다. 저장되는 플래그 boss.<id>.dead는 재도전 중에도 그대로다. */
   get dead() { return !this.rematching && !!this.game.flag?.(`boss.${this.bossId}.dead`); }
   get fighting() { return this.state === 'intro' || this.state === 'fight' || this.state === 'transition'; }
+  /** 플레이어 공격을 줄이는 방어(combat이 def/(def+60)로 읽는다). 자유 탐험만: data/bosses.js open.defense. 이야기 모드는 0(def.armor는 피해와 무관하다). */
+  get defense() { return this.openTune?.defense || 0; }
   atk(id) { return this.def.attacks[id]; }
 
   // ---- lifecycle
@@ -645,7 +649,7 @@ class BossBase {
     this.hpMul = cm; this.cycMul = cm * (T?.dmg ?? 1);
     this.name = (this.bossId !== 'mumyeong' && T?.name) || this.def.name;
     this.hpMax = Math.round((T?.hp ?? this.def.hp) * cm); this.hp = this.hpMax;
-    this.poiseMax = Math.round(this.def.poiseMax * cm);
+    this.poiseMax = this._poise0 = Math.round(this.def.poiseMax * cm);
     this.poise = 0; this.broken = false; this.phase = 1;
     this.windupMul = 1; this.dmgMul = 1;
     this._resetTimers();
@@ -841,8 +845,14 @@ class BossBase {
     const pre = this.preHit(hit, part);
     if (pre) return pre;
     // GDD 8.8 x0.85 is applied by combat (hitDamage boss:true). Only a source that explicitly says it did not reduce gets it here.
-    let dmg = (hit.dmg || 0) * (hit.bossReduced === false ? BOSS_COMMON.damageTakenMul : 1) * (part?.dmgMul ?? 1);
+    let dmg = this._plungeBase((hit.dmg || 0) * (hit.bossReduced === false ? BOSS_COMMON.damageTakenMul : 1), hit) * (part?.dmgMul ?? 1);
     if (hit.kind === 'plunge' && part?.plungeMul) dmg *= part.plungeMul;
+    let hitPoise = hit.poiseDmg || 0;
+    if (hit.kind === 'plunge' && this.openTune) {
+      const one = this._plungeOnce(dmg, hitPoise);
+      if (!one) return { killed: false, broke: false, ignored: true, dmg: 0 };
+      dmg = one.dmg; hitPoise = one.poise;
+    }
     let broke = false;
     const executing = hit.kind === 'execute';
     const wasBroken = this.broken;
@@ -853,7 +863,7 @@ class BossBase {
       this.broken = false; this.brokenT = 0; this.poise = 0;
       this.onExecuted(hit);
     } else if (!this.broken && !executing) {
-      let pd = hit.poiseDmg || 0;
+      let pd = hitPoise;
       if (hit.back) pd *= 1.5;
       this.poise += pd; this.poiseIdle = 0;
       if (this.poise >= this.poiseMax) { broke = true; this.enterBroken(); }
@@ -861,6 +871,27 @@ class BossBase {
     }
     this.game.events.emit('boss:hit', { id: this.bossId, dmg, part: part?.partId || null, kind: hit.kind });
     return { killed: this.state === 'dying' || this.state === 'dead', broke, dmg };
+  }
+  /** 자유 탐험: 내려찍기의 높이 배율은 보스에게 ×2까지만 듣는다(부위 배율을 곱하기 전, 방어를 뺀 공격력 기준). */
+  _plungeBase(dmg, hit) {
+    if (hit.kind !== 'plunge' || !this.openTune) return dmg;
+    const ap = +this.game.sys.combat?.weaponAP?.();
+    if (!(ap > 0)) return dmg;
+    const def = this.defense, mit = hit.bossReduced === false ? 0 : Math.min(0.7, def / (def + 60)); // 계약 내려찍기(bossReduced:false)는 방어를 거치지 않은 값이다
+    return Math.min(dmg, BOSS_COMMON.openPlunge.mul * ap * BOSS_COMMON.damageTakenMul * (1 - mit));
+  }
+  /**
+   * 자유 탐험: 부위 배율까지 곱한 뒤 최대 체력의 12%로 자른다. 몸·접시·숨구멍처럼 여러 부위가 한 번에 맞아도
+   * 한 번의 내려찍기는 한 번의 타격이므로, 먼저 들어간 몫보다 센 만큼만 더한다. 더할 것이 없으면 null.
+   */
+  _plungeOnce(dmg, poise) {
+    const C = BOSS_COMMON.openPlunge, P = this._plunge;
+    if (this.time < P.t || this.time - P.t > C.window) { P.t = this.time; P.dmg = 0; P.poise = 0; }
+    const cap = Math.min(dmg, this.hpMax * C.hpFrac);
+    const d = Math.max(0, cap - P.dmg), q = Math.max(0, poise - P.poise);
+    if (d <= 0 && q <= 0) return null;
+    P.dmg += d; P.poise += q;
+    return { dmg: d, poise: q };
   }
   applyDamage(dmg, hit, part) {
     if (dmg <= 0) return;
@@ -889,6 +920,8 @@ class BossBase {
   }
   enterBroken() {
     this.cancelAct();
+    // 자유 탐험: 한 싸움에서 붕괴가 되풀이될수록 다음 붕괴가 멀어진다(×1.2씩, 게이지는 가득 찬 채로 보인다)
+    if (this.openTune && !this.broken) { this.breaks++; this.poiseMax = Math.round(this._poise0 * BOSS_COMMON.openBreakGrow ** this.breaks); this.poise = this.poiseMax; }
     this.broken = true; this.brokenT = BOSS_COMMON.breakTime;
     snd(this.game, 'break');
     this.sys.sparks.burst(this.pos.x, this.pos.y + this.height * 0.6, this.pos.z, 18, COL.paper, 5, 0.8);
@@ -2509,6 +2542,7 @@ class RootBoss extends BossBase {
       id: this.id + '.core' + i, kind: 'boss.root.core', isBoss: true, isElite: false, isPart: true, owner, name: this.name,
       pos: new THREE.Vector3(), yaw: 0, radius: C.radius, height: C.height, hp: C.hp, hpMax: C.hp, poise: 0, poiseMax: 99999, broken: false,
       attack: null, group, crystal, cm, dead: false,
+      get defense() { return owner.defense; },
       get alive() { return owner.alive && owner.phase === 2 && !core.dead && owner.state === 'fight'; }, set alive(_) { /* derived */ },
       applyHit(hit) { return owner.coreHit(core, hit); },
       onParried() { },
@@ -2517,7 +2551,12 @@ class RootBoss extends BossBase {
   }
   coreHit(core, hit) {
     if (!core.alive) return { killed: false, broke: false, ignored: true, dmg: 0 };
-    const dmg = (hit.dmg || 0) * (hit.bossReduced === false ? BOSS_COMMON.damageTakenMul : 1);
+    let dmg = this._plungeBase((hit.dmg || 0) * (hit.bossReduced === false ? BOSS_COMMON.damageTakenMul : 1), hit);
+    if (hit.kind === 'plunge' && this.openTune) {
+      const one = this._plungeOnce(dmg, 0);
+      if (!one) return { killed: false, broke: false, ignored: true, dmg: 0 };
+      dmg = one.dmg;
+    }
     core.hp = Math.max(0, core.hp - dmg);
     this.sys.sparks.burst(core.pos.x, core.pos.y + 2.2, core.pos.z, 6, COL.violet, 4, 0.5, 4, 0.5);
     snd(this.game, 'crack');
@@ -2529,9 +2568,17 @@ class RootBoss extends BossBase {
       core.crystal.visible = false;
       this.sys.sparks.burst(core.pos.x, core.pos.y + 2.2, core.pos.z, 30, COL.violet, 6, 1.0, 6, 0.8);
       snd(this.game, 'break');
+      // 자유 탐험: 핵 하나가 부서지면 솟은 줄기가 걷히고 잠시 조용하다(다음 핵으로 옮겨 갈 틈)
+      if (this.openTune) { this._clearTentacles(); this.tentT = Math.max(this.tentT, BOSS_COMMON.openCoreQuiet); }
       this.game.events.emit('boss:core', { id: 'root', left: this.cores.filter((c) => !c.dead).length });
     }
     return { killed: core.hp <= 0, broke: false, dmg };
+  }
+  _clearTentacles() {
+    for (const t of this.tentacles) {
+      if (t.state === 'tele' && t.decal) this.sys.decals.hide(t.decal);
+      t.state = 'off'; if (t.mesh) t.mesh.visible = false;
+    }
   }
   _writeFloor() {
     if (!this.floorMesh) return;
@@ -3015,7 +3062,8 @@ export const bossesSystem = {
   },
   challengeLabel(id) {
     const again = this.isDead(id);
-    return `${again ? '보스에 다시 도전한다' : '보스에 도전한다'}: ${this.nameOf(id)} · 권장 레벨 ${bossOpenLevel(id)}${again ? ' (보상 25%)' : ''}`;
+    const rec = bossOpenLevel(id), L = this.game.state?.ripen || 1;
+    return `${again ? '보스에 다시 도전한다' : '보스에 도전한다'}: ${this.nameOf(id)} · 권장 레벨 ${rec}${again ? ' (보상 25%)' : ''} · 지금 레벨 ${L}${L <= rec - 3 ? ' · 위험' : ''}`;
   },
   /** 지금 이 보스에게 도전을 걸 수 있는가(자유 탐험). 쓰러뜨린 보스는 쉰 뒤에만. */
   canChallenge(id) {
