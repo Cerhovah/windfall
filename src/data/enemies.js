@@ -778,7 +778,8 @@ export function trickFamily(t) { return TRICK_FAMILY[t] || null; }
 export function trickable(a) {
   if (!a || a.grab || a.unparryable || a.variant) return false;
   const t = a.tags;
-  return !(t.includes('charge') || t.includes('aoe') || t.includes('behind') || t.includes('feint') || t.includes('blind') || t.includes('emerge'));
+  return !(t.includes('charge') || t.includes('aoe') || t.includes('behind') || t.includes('feint') || t.includes('blind') || t.includes('emerge')
+    || t.includes('ranged') || t.includes('sig')); // 던지는 공격과 우두머리의 고유 공격은 늘 같은 박자다
 }
 /**
  * 습관 대응 고르기. tricks: 종류가 가진 수단, style: habitStyle 결과, diff: 0..1 난이도, locked: 이 적이 이미 쓴 계열('catch'|'bait')

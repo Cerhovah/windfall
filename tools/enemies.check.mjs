@@ -6,7 +6,7 @@ import {
   ENEMIES, ENEMY_IDS, REGION_MUL, AI, SPAWN_ZONES, SPAWN_EXCLUDE, REST_FALLBACK, VILLAGE_FALLBACK,
   scaleStats, senseCheck, pickAttack, AttackTokens, decayPoise, isNightHour, nightIndex, isBloodMoonNight, buildSpawnSites, clockHpMul,
   AFFIXES, AFFIX_IDS, AFFIX_ROLL, TACTICS, rollAffixes, affixAllowed, eliteChance, eliteEssence, assignRoles, habitStyle, pickTrick, attackVariant, moraleRoll, staggerContact, mulberry,
-  cycleMul, CYCLE_MUL, tableRole, zoneTable, openGroupCap, hashStr, pickKind, groupSize, OPEN_MAX_KINDS, RANGED, SIGNATURES,
+  cycleMul, CYCLE_MUL, tableRole, zoneTable, openGroupCap, hashStr, pickKind, groupSize, OPEN_MAX_KINDS, RANGED, SIGNATURES, trickable,
 } from '../src/data/enemies.js';
 import { enemiesSystem as E, FLASH_LEAD } from '../src/systems/enemies.js';
 import { dejaSystem } from '../src/systems/deja.js';
@@ -1686,6 +1686,7 @@ section('숨은 우두머리의 고유 공격');
       for (const a of L) if (a.tags.includes('sig')) ok(!!(a.tells.flash || a.tells.redGrain) && a.windup >= 0.4 && (a.unparryable === !!a.tells.redGrain), `${id}.${a.id}: 신호와 0.4초 이상의 예비동작`);
     }
   }
+  ok(Object.values(SIGNATURES).every((S) => S.attacks.every((a) => !trickable(a))) && Object.values(RANGED).every((a) => !trickable(a)), '고유 공격과 던지는 공격에는 속임 동작이 섞이지 않는다');
   let now = 0, starts = {}, flash = -1, begin = 0, curA = null, phases = [], minLead = {}, hits = {};
   events.on('enemy:windup', (d) => { starts[d.attackId] = (starts[d.attackId] || 0) + 1; curA = d.attackId; flash = -1; begin = now; });
   events.on('enemy:sfx', (d) => { if (d.name === 'tellFlash' && flash < 0) flash = now; });
