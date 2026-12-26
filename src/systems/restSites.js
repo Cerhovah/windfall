@@ -942,7 +942,7 @@ export const restSitesSystem = {
       .ws-rest.plain{font-family:var(--font)}
       .ws-rest.plain .note{font-style:normal}
       .ws-rest h3 .kind{float:right;font-size:11px;font-weight:400;letter-spacing:1px;opacity:.6;border:1px solid currentColor;padding:1px 6px;margin-top:3px}
-      .ws-rest .list{max-height:62vh;overflow-y:auto}
+      .ws-rest .list{max-height:74vh;overflow-y:auto}
       .ws-rest .sec{font-size:12px;letter-spacing:2px;opacity:.65;margin:10px 0 2px}
       .ws-rest button.on{border-color:currentColor;background:rgba(216,207,194,.08)}
       .ws-rest button .desc{display:block;clear:both;font-size:12.5px;line-height:1.5;opacity:.75;margin-top:4px;white-space:normal;word-break:keep-all}
