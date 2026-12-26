@@ -55,7 +55,7 @@ export function poiPayout(P, tier = 1, first = true) {
 }
 
 /** 빛기둥 색 단계: 0 = 제 색(권장 레벨이 지금 레벨 +1 이하), 1 = 호박색(+2~4), 2 = 붉은색(+5 이상). */
-export const BEAM_TINT = [null, '#f0a02c', '#ff2a1c'];
+export const BEAM_TINT = [null, '#ffac20', '#ff2a1c'];
 export function beamTier(level, playerLevel) {
   const gap = (level | 0) - Math.max(1, playerLevel | 0);
   return gap >= POI_RULES.beamRed ? 2 : gap >= POI_RULES.beamAmber ? 1 : 0;

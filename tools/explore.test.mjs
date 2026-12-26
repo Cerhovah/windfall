@@ -117,6 +117,11 @@ section('빛기둥: 색은 난이도, 모르는 곳은 가까이에서만');
     level = 13; i = near(id, 300);
     ok(same(col(i), AMBER), `${id}: 레벨 13에게는 호박색`);
   }
+  // 세 색은 눈으로 갈린다: 어느 종류의 제 색도 호박색·붉은색과 헷갈리지 않는다(Lab 거리)
+  const lab = (c) => { const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116), x = f((0.4124 * c.r + 0.3576 * c.g + 0.1805 * c.b) / 0.9505), y = f(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b), z = f((0.0193 * c.r + 0.1192 * c.g + 0.9505 * c.b) / 1.089); return new THREE.Vector3(116 * y - 16, 500 * (x - y), 200 * (y - z)); };
+  const apart = (x, y) => lab(x).distanceTo(lab(y));
+  ok(apart(RED, AMBER) > 60, `호박색과 붉은색 ${apart(RED, AMBER).toFixed(0)}`);
+  for (const t of Object.keys(D.POI_TYPES)) { const c = S._beamCol[POIS.findIndex((P) => P.type === t)], m = Math.min(apart(c, AMBER), apart(c, RED)); ok(m > 60, `${t}: 제 색이 호박색·붉은색과 갈린다 (${m.toFixed(0)})`); }
   level = 1;
   const a = (id, d) => S._beamA.array[near(id, d)], half = (v) => v > 0.05 && v < 0.6;
   ok(a('camp01', 200) === 0 && half(a('camp01', 100)), '모르는 야영지: 200 m 밖에서는 없고 100 m에서는 흐리게');

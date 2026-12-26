@@ -451,8 +451,8 @@ export const poisSystem = {
     this.beams = add(new THREE.InstancedMesh(bg, bmat, POIS.length), 'poi-beams');
     this.beams.receiveShadow = false; this.beams.renderOrder = 3;
     this.beams.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    // 제 색: 야영지와 우두머리는 본디 붉은 계열이라 흰빛을 더 섞는다(붉은 기둥은 '버겁다'는 뜻으로만 쓴다)
-    this._beamCol = POIS.map((P) => new THREE.Color(POI_TYPES[P.type].color).lerp(new THREE.Color('#ffffff'), P.type === 'camp' || P.type === 'boss' ? 0.55 : 0.18));
+    // 제 색: 붉은 기나 누런 기가 도는 종류(야영지·우두머리·상자·제단)는 흰빛을 더 섞는다. 짙은 호박색과 붉은색은 '아직 버겁다'는 뜻으로만 쓴다
+    this._beamCol = POIS.map((P) => new THREE.Color(POI_TYPES[P.type].color).lerp(new THREE.Color('#ffffff'), P.type === 'ruin' || P.type === 'vista' ? 0.18 : 0.6));
     this._beamTint = BEAM_TINT.map((c) => (c ? new THREE.Color(c) : null));
     POIS.forEach((P, i) => { this.beams.setColorAt(i, this._beamCol[i]); this.beams.setMatrixAt(i, ZERO); });
     this._beamK = new Float32Array(POIS.length).fill(-1); this._beamW = new Float32Array(POIS.length).fill(1);
