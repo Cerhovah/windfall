@@ -27,6 +27,9 @@ export const MAP_BOSSES = Object.values(BOSSES).filter((B) => B.arena).map((B) =
   id: B.id, name: B.short || B.name, full: B.name, x: B.arena.interior ? 0 : B.arena.x, z: B.arena.interior ? 0 : B.arena.z, deep: !!B.arena.interior,
 }));
 
+/** 나침반의 '?': 이 거리 사이(m)의 모르는 장소를 가까운 순서로 UNK_MAX 곳. 권장 레벨이 UNK_HARD 이상 높으면 붉은색. */
+export const UNK_NEAR = 20, UNK_FAR = 250, UNK_MAX = 4, UNK_HARD = 5;
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const hex3 = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -229,7 +232,7 @@ export class WorldMap {
   }
 
   /**
-   * 나침반에 올릴 표식(0.5초마다 다시 고른다): 직접 찍은 표식, 발견한 쉼터(가까운 것 셋), 250 m 안의 아직 발견하지 않은 장소('?').
+   * 나침반에 올릴 표식(0.5초마다 다시 고른다): 직접 찍은 표식, 발견한 쉼터(가까운 것 셋), 250 m 안의 아직 발견하지 않은 장소('?', 가까운 것 넷).
    * [{id, x, z, icon, color, cls, name}]
    */
   navMarkers(dt = 0) {
@@ -242,13 +245,18 @@ export class WorldMap {
     if (w) out.push({ id: 'wp', x: w.x, z: w.z, icon: '▼', color: '#ffd27a', cls: 'wp', name: '표식' });
     const rests = this.restSites().filter((s) => s.found).map((s) => ({ s, d: Math.hypot(s.x - p.x, s.z - p.z) })).filter((o) => o.d > 12 && o.d < 700).sort((a, b) => a.d - b.d).slice(0, 3);
     for (const { s } of rests) out.push({ id: 'rest:' + s.id, x: s.x, z: s.z, icon: s.kind === 'hearth' ? '●' : '◆', color: s.kind === 'hearth' ? '#ff9a4a' : '#cfe3ff', cls: 'rest', name: s.name });
-    let n = 0;
+    // 아직 모르는 장소 '?': 가까운 것 넷. 이름 대신 권장 레벨을 적고, 지금 레벨보다 5 이상 높으면 붉게 칠한다.
+    const L = g.state?.ripen || 1;
+    const unk = [];
     for (const P of this._poiList()) {
       if (!P || P.discovered || !Number.isFinite(P.x)) continue;
       const d = Math.hypot(P.x - p.x, P.z - p.z);
-      if (d > 250 || d < 20) continue;
-      out.push({ id: 'poi:' + P.id, x: P.x, z: P.z, icon: '?', color: '#c9c3b8', cls: 'unk', name: '' });
-      if (++n >= 4) break;
+      if (d <= UNK_FAR && d >= UNK_NEAR) unk.push({ P, d });
+    }
+    unk.sort((a, b) => a.d - b.d);
+    for (const { P } of unk.slice(0, UNK_MAX)) {
+      const lv = Number.isFinite(P.level) ? P.level : null;
+      out.push({ id: 'poi:' + P.id, x: P.x, z: P.z, icon: '?', color: lv != null && lv - L >= UNK_HARD ? '#e0523f' : '#c9c3b8', cls: 'unk', name: lv != null ? `권장 레벨 ${lv}` : '' });
     }
     return (this._nav = out);
   }
