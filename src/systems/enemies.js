@@ -24,6 +24,10 @@ const TAU = Math.PI * 2;
 const PLAYER_R = 0.4, PLAYER_H = 1.7;
 /** 섬광 예고 → 예상 접촉까지의 고정 간격(초). 사람 반응(0.2~0.25초) 뒤에 구르기 입력과 무적 시작까지 들어가도록 0.40초. */
 export const FLASH_LEAD = 0.40;
+/** 이만큼(m) 이상 파고드는 공격은 접촉 시각을 매 프레임 다시 잰다(_retime). 그보다 짧은 발놀림은 예비동작을 시작할 때 한 번만 잰다. */
+const LUNGE_DIST = 2.5;
+/** 예상 접촉을 잴 때 믿는 플레이어 속도의 상한(전력 질주). 구르기는 잠깐이라 속도로 치지 않는다. */
+const CLOSE_MAX = 6.8;
 const MELEE_KINDS = new Set(['light', 'heavy', 'run', 'roll', 'plunge', 'counter', 'charge', 'melee']);
 
 const _m = new THREE.Matrix4(), _ml = new THREE.Matrix4(), _q = new THREE.Quaternion(), _eu = new THREE.Euler();
@@ -1587,6 +1591,34 @@ export const enemiesSystem = {
     return clamp((d - reach) / v, 0, mt);
   },
 
+  /**
+   * 파고드는 공격의 예상 접촉을 지금 거리와 플레이어 속도로 다시 잰다. 예비동작을 시작할 때 한 번만 재면,
+   * 플레이어가 마주 달려올 때 섬광과 접촉이 거의 붙는다(전력 질주 앞에서 돌격은 0.00초였다).
+   * - 섬광은 앞당기기만 하고 늦추지 않는다.
+   * - 접촉까지 FLASH_LEAD가 남지 않으면 예비동작을 늘려 간격을 지킨다. 섬광 뒤에도 예비동작 안에서는 같은 약속을 지킨다.
+   * - contactAt·contactDelay·flashAt은 늘 함께 바뀐다.
+   */
+  _retime(e, a, p) {
+    const active = e.atkPhase === 'active';
+    const mt = a.move.t || a.active, v = a.move.dist / Math.max(1e-3, mt);
+    const reach = (a.tags.includes('charge') ? e.radius + 0.5 : a.range * e.scale) + PLAYER_R;
+    const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d = hyp(dx, dz), gap = d - reach;
+    const c = p.vel && p.state !== 'dodge' && d > 1e-3 ? clamp((p.vel.x * dx + p.vel.z * dz) / d, -CLOSE_MAX, CLOSE_MAX) : 0; // 다가오는 속도(+)
+    const left = active ? 0 : Math.max(0, e.windup - e.atkT), rel = Math.max(0.5, v + c);
+    let t = left + clamp((gap - c * left) / rel, 0, active ? Math.max(0, mt - e.atkT) : mt);
+    if (!active && a.tells.flash) {
+      const need = e.flashDone ? FLASH_LEAD - (e.atkT - e.flashAt) : FLASH_LEAD;
+      if (t < need) {
+        const l2 = gap - c * need <= 0 ? need : Math.min(need, (need * rel - gap) / Math.max(0.5, rel - c));
+        if (l2 > left) { e.windup = e.atkT + l2; t = need; }
+      }
+    }
+    const now = active ? e.windup + e.atkT : e.atkT;
+    e.contactAt = this.time + t;
+    e.contactDelay = Math.max(0, now + t - e.windup);
+    if (!e.flashDone) e.flashAt = Math.max(0, Math.min(e.flashAt, now + t - FLASH_LEAD));
+  },
+
   _endAttack(e) {
     const a = e.attack;
     e.cooldowns[a.id] = a.cooldown || 0;
@@ -2444,9 +2476,10 @@ export const enemiesSystem = {
     out.face = null; out.turn = def.turn; out.speed = 0; out.opts = null;
     if (!a) { this._go(e, 'strafe'); return out; }
     e.atkT += dt;
+    if (a.move.dist >= LUNGE_DIST && !a.feint && p && (e.atkPhase === 'windup' || (e.atkPhase === 'active' && !e.flashDone && !e.atkHit))) this._retime(e, a, p);
     const wu = e.windup;
     if (e.atkPhase === 'windup') {
-      e.atkK = clamp(e.atkT / wu, 0, 1);
+      e.atkK = Math.max(e.atkK, clamp(e.atkT / wu, 0, 1)); // 예비동작이 늘어나도 자세가 되감기지 않는다
       const late = e.atkT > wu - 0.25;
       out.face = a.tags.includes('aoe') ? null : toP;
       out.turn = def.backward ? 9 : def.turn * (late ? 0.25 : 0.7);
@@ -2458,7 +2491,7 @@ export const enemiesSystem = {
       } else _des.set(0, 0, 0);
       if (a.feint && e.atkT >= wu * TACTICS.feintAt) { this._cancelFeint(e, a); return out; }
       if (a.tells.redGrain) e.fx.red = Math.min(1, e.atkK * 1.6);
-      if (a.tells.flash && !e.flashDone && e.atkT >= (e.flashAt ?? wu - FLASH_LEAD)) { e.flashDone = true; e.fx.flash = 1; this._snd('tellFlash', e, 0.8); }
+      if (a.tells.flash && !e.flashDone && e.atkT >= (e.flashAt ?? wu - FLASH_LEAD)) { e.flashDone = true; e.flashAt = e.atkT; e.fx.flash = 1; this._snd('tellFlash', e, 0.8); }
       if (e.atkT >= wu) {
         e.atkPhase = 'active'; e.atkT = 0; e.atkK = 0;
         if (a.tags.includes('emerge')) { e.hidden = false; e.pos.x = e.atkOrigin.x; e.pos.z = e.atkOrigin.z; e.yOff = -0.9; this.game.fx?.emit?.(_v.set(e.pos.x, e.pos.y + 0.2, e.pos.z), 16, '#5a3e2c', 3, 4, 0.9); this.game.rig?.shake?.(0.08, 0.2); }
