@@ -240,7 +240,7 @@ section('mace');
   ok(m.names('player:attack').length === 3 && r.length === 1 && r[0].dmg === Math.round(ap * 0.4 * (r[0].back ? 1.5 : 1)), `the ring hits what the blow missed: 0.4 x AP, poise 18 (${r.length ? r[0].dmg : 'none'} of AP ${ap})`);
   ok(front.hits.length === 3 && front.hits[2].poiseDmg === 30 && !front.hits.some((h) => h.poiseDmg === 18), 'the target of the blow is not hit twice');
   ok(!far.hits.length, 'the ring stops at 1.6 m');
-  ok(m.names('player:swing').length === 3 && m.sounds.some(([n]) => n === 'groundSlam'), 'the ring is heard');
+  ok(m.names('player:swing').length === 3 && m.sounds.filter(([n]) => n === 'groundSlam').length === 1, 'the ring goes out once');
   { const own = { id: 'b' }, a = foe(0, 1.6, { id: 'b.arm', owner: own }), b = foe(1.2, 0.9, { id: 'b.leg', owner: own, radius: 0.3 }), c = foe(-1.75, 0.4); three('mace', [a, b, c]);
     ok(a.hits.concat(b.hits).some((h) => h.poiseDmg === 30) && !a.hits.concat(b.hits).some((h) => h.poiseDmg === 18) && c.hits.some((h) => h.poiseDmg === 18), 'a boss hit by the blow is not hit again by the ring through another part'); }
   const p2 = [foe(0, 1.6), foe(1.75, 0.4)]; three('pipe', p2);
