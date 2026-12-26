@@ -502,6 +502,8 @@ for (const mode of ['open', 'story']) {
   ok(seen.join() === (mode === 'open' ? '220,264,317' : '220,220,220'), `${mode}: poise per break ${seen.join()}`);
   W0.S.abort('test'); W0.S.start('scale', { short: true });
   ok(b.poiseMax === 220, `${mode}: a new fight starts from 220 again`);
+  W0.run(1); b.applyHit({ dmg: 0, poiseDmg: 220, kind: 'heavy', bossReduced: true });
+  ok(b.broken && b.poiseMax === (mode === 'open' ? 264 : 220), `${mode}: the count of breaks starts again too (${b.poiseMax})`);
   release(W0.S);
 }
 for (const mode of ['open', 'story']) {
