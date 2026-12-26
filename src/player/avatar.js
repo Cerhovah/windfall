@@ -198,13 +198,13 @@ const ATK = {
   // ---- 창: 뒷손으로 미는 짧은 찌르기, 몸째 길게 뻗는 찌르기, 자루째 휩쓸기
   jab: [attackSet({
     wind: { spine: [0.06, -0.55, 0], chest: [0, -0.3, 0], shR: [0.45, 0, -0.3], elR: [-1.55, 0, 0], shL: [-1.0, 0, 0.1], elL: [-0.5, 0, 0], hipL: [-0.42, 0, 0.05], knL: [0.4, 0, 0], hipR: [0.34, 0, -0.06], knR: [0.36, 0, 0], dy: -0.08, sq: 0.94 },
-    strike: { spine: [0.24, -0.05, 0], chest: [0.08, 0.05, 0], shR: [-1.1, 0, 0.15], elR: [-0.45, 0, 0], shL: [-1.35, 0, -0.1], elL: [-0.15, 0, 0], hipL: [-0.68, 0, 0.05], knL: [0.55, 0, 0], hipR: [0.5, 0, -0.06], knR: [0.14, 0, 0], dy: -0.11, sq: 1.05 },
-    follow: { spine: [0.18, -0.2, 0], chest: [0.06, -0.05, 0], shR: [-0.6, 0, 0], elR: [-0.95, 0, 0], shL: [-1.2, 0, 0], elL: [-0.3, 0, 0], hipL: [-0.58, 0, 0.05], knL: [0.5, 0, 0], hipR: [0.44, 0, -0.06], knR: [0.18, 0, 0], dy: -0.1 },
+    strike: { spine: [0.24, -0.25, 0], chest: [0.08, -0.05, 0], shR: [-1.0, 0, 0.38], elR: [-0.6, 0, 0], shL: [-1.35, 0, -0.1], elL: [-0.15, 0, 0], hipL: [-0.68, 0, 0.05], knL: [0.55, 0, 0], hipR: [0.5, 0, -0.06], knR: [0.14, 0, 0], dy: -0.11, sq: 1.05 },
+    follow: { spine: [0.18, -0.32, 0], chest: [0.06, -0.1, 0], shR: [-0.6, 0, 0.2], elR: [-0.95, 0, 0], shL: [-1.2, 0, 0], elL: [-0.3, 0, 0], hipL: [-0.58, 0, 0.05], knL: [0.5, 0, 0], hipR: [0.44, 0, -0.06], knR: [0.18, 0, 0], dy: -0.1 },
   })],
   pierce: [attackSet({
     wind: { spine: [0.1, -0.75, 0], chest: [0, -0.4, 0], shR: [0.85, 0, -0.35], elR: [-1.6, 0, 0], shL: [-1.1, 0, 0.3], elL: [-0.4, 0, 0], hipL: [-0.55, 0, 0.06], knL: [0.7, 0, 0], hipR: [0.35, 0, -0.08], knR: [0.75, 0, 0], dy: -0.2, sq: 0.9 },
-    strike: { spine: [0.55, 0.15, 0], chest: [0.16, 0.12, 0], neck: [-0.15, 0, 0], shR: [-1.75, 0, 0.12], elR: [-0.06, 0, 0], shL: [-1.5, 0, 0], elL: [-0.3, 0, 0], hipL: [-1.1, 0, 0.05], knL: [0.95, 0, 0], hipR: [0.8, 0, -0.06], knR: [0.06, 0, 0], dy: -0.27, sq: 1.08 },
-    follow: { spine: [0.48, 0.05, 0], chest: [0.14, 0.05, 0], neck: [-0.1, 0, 0], shR: [-1.5, 0, 0.1], elR: [-0.3, 0, 0], shL: [-1.4, 0, 0], elL: [-0.35, 0, 0], hipL: [-1.0, 0, 0.05], knL: [0.9, 0, 0], hipR: [0.7, 0, -0.06], knR: [0.1, 0, 0], dy: -0.25 },
+    strike: { spine: [0.55, -0.12, 0], chest: [0.16, 0, 0], neck: [-0.15, 0.1, 0], shR: [-1.5, 0, 0.42], elR: [-0.4, 0, 0], shL: [-1.5, 0, 0], elL: [-0.3, 0, 0], hipL: [-1.1, 0, 0.05], knL: [0.95, 0, 0], hipR: [0.8, 0, -0.06], knR: [0.06, 0, 0], dy: -0.27, sq: 1.08 },
+    follow: { spine: [0.48, -0.15, 0], chest: [0.14, 0, 0], neck: [-0.1, 0.1, 0], shR: [-1.3, 0, 0.38], elR: [-0.55, 0, 0], shL: [-1.4, 0, 0], elL: [-0.35, 0, 0], hipL: [-1.0, 0, 0.05], knL: [0.9, 0, 0], hipR: [0.7, 0, -0.06], knR: [0.1, 0, 0], dy: -0.25 },
   })],
   sweep: [attackSet({
     wind: { spine: [0.05, -0.9, 0], chest: [0, -0.45, 0], shR: [-0.5, 0, -0.9], elR: [-0.7, 0, 0], shL: [-1.2, 0, -0.55], elL: [-0.7, 0, 0], ...SET_BACK, dy: -0.1, sq: 0.93 },
@@ -214,8 +214,8 @@ const ATK = {
   // ---- 대검: 어깨에서 허리로 돌려 휘두르고, 어깨 너머에서 몸째 내리친다
   heave: [attackSet({
     wind: { spine: [0.02, -0.95, 0.08], chest: [-0.02, -0.45, 0], shR: [-0.55, 0, -1.05], elR: [-0.75, 0, 0], shL: [-1.15, 0, -0.55], elL: [-0.7, 0, 0], hipL: [-0.45, 0, 0.12], knL: [0.55, 0, 0], hipR: [0.2, 0, -0.14], knR: [0.55, 0, 0], dy: -0.14, sq: 0.91 },
-    strike: { spine: [0.32, 0.75, -0.06], chest: [0.1, 0.4, 0], shR: [-1.35, 0, 0.45], elR: [-0.12, 0, 0], shL: [-1.2, 0, 0.7], elL: [-0.35, 0, 0], hipL: [-0.75, 0, 0.12], knL: [0.75, 0, 0], hipR: [0.55, 0, -0.14], knR: [0.2, 0, 0], dy: -0.2, sq: 1.07 },
-    follow: { spine: [0.36, 1.15, -0.08], chest: [0.12, 0.5, 0], shR: [-1.0, 0, 0.95], elR: [-0.35, 0, 0], shL: [-0.7, 0, 1.05], elL: [-0.6, 0, 0], hipL: [-0.7, 0, 0.12], knL: [0.72, 0, 0], hipR: [0.5, 0, -0.14], knR: [0.22, 0, 0], dy: -0.18 },
+    strike: { spine: [0.32, 0.45, -0.06], chest: [0.1, 0.2, 0], shR: [-1.2, 0, 0.62], elR: [-0.6, 0, 0], shL: [-1.2, 0, 0.7], elL: [-0.35, 0, 0], hipL: [-0.75, 0, 0.12], knL: [0.75, 0, 0], hipR: [0.55, 0, -0.14], knR: [0.2, 0, 0], dy: -0.2, sq: 1.07 },
+    follow: { spine: [0.36, 0.95, -0.08], chest: [0.12, 0.35, 0], shR: [-1.0, 0, 0.95], elR: [-0.6, 0, 0], shL: [-0.7, 0, 1.05], elL: [-0.6, 0, 0], hipL: [-0.7, 0, 0.12], knL: [0.72, 0, 0], hipR: [0.5, 0, -0.14], knR: [0.22, 0, 0], dy: -0.18 },
   })],
   slam: [attackSet({
     wind: { spine: [-0.34, -0.25, 0], chest: [-0.2, -0.1, 0], neck: [0.1, 0, 0], shR: [-2.7, 0, -0.35], elR: [-1.7, 0, 0], shL: [-2.45, 0, -0.1], elL: [-1.6, 0, 0], hipL: [-0.65, 0, 0.05], knL: [0.55, 0, 0], hipR: [0.3, 0, -0.08], knR: [0.3, 0, 0], dy: 0.02, sq: 0.9 },
@@ -316,11 +316,13 @@ const PLUNGE_LAND = pose({ spine: [0.72, 0, 0], chest: [0.22, 0, 0], neck: [0.05
 
 // ---- 무기별 서 있는 자세. stand/ready(조준 고정)/run(달릴 때 섞는다), armL·armR: 걸을 때 팔이 흔들리는 정도,
 // dirs: 무기 방향(avatar 기준), off: 왼손 칼 방향, grip: 왼손이 잡는 자루 위치(잡은 곳에서 무기 방향으로 m, 두손 무기), hold: 그 자세에서도 왼손이 자루를 잡는가
+const LANCE_READY = pose({ spine: [0.14, -0.5, 0], chest: [0.02, -0.15, 0], neck: [0.1, 0.55, 0], shR: [0.5, 0, -0.3], elR: [-1.5, 0, 0], shL: [-1.05, 0, 0], elL: [-0.5, 0, 0], hipL: [-0.5, 0, 0.08], knL: [0.5, 0, 0], hipR: [0.32, 0, -0.1], knR: [0.4, 0, 0], dy: -0.11 }, STAND);
+const HEFT_READY = pose({ spine: [0.16, -0.3, 0], neck: [0.1, 0.25, 0], shR: [-0.5, 0, 0.1], elR: [-0.95, 0, 0], shL: [-0.7, 0, -0.35], elL: [-0.95, 0, 0], hipL: [-0.4, 0, 0.12], knL: [0.5, 0, 0], hipR: [0.2, 0, -0.14], knR: [0.42, 0, 0], dy: -0.1 }, STAND);
 const STANCE = {
   plain: { stand: STAND, ready: READY, armL: 1, armR: 0.45, dirs: { idle: CARRY.idle, walk: CARRY.idle, run: CARRY.run, ready: CARRY.ready } },
-  staff: { stand: STAND, ready: READY, armL: 1, armR: 0.3, grip: 0.55, dirs: { idle: CARRY.staff, walk: CARRY.staff, run: [-0.08, 0.38, -0.92], ready: [0.16, 0.12, 0.98] }, holdReady: true },
+  staff: { stand: STAND, ready: LANCE_READY, armL: 1, armR: 0.3, grip: 0.55, dirs: { idle: CARRY.staff, walk: CARRY.staff, run: [-0.08, 0.38, -0.92], ready: [0.16, 0.12, 0.98] }, holdReady: true },
   haft: {
-    stand: pose({ shR: [-0.1, 0, -0.16], elR: [-0.5, 0, 0], hipL: [-0.08, 0, 0.06], hipR: [0.02, 0, -0.06] }, STAND), ready: READY, armL: 0.9, armR: 0.35, grip: 0.42,
+    stand: pose({ shR: [-0.1, 0, -0.16], elR: [-0.5, 0, 0], hipL: [-0.08, 0, 0.06], hipR: [0.02, 0, -0.06] }, STAND), ready: HEFT_READY, armL: 0.9, armR: 0.35, grip: 0.42,
     dirs: { idle: [-0.12, -0.74, 0.66], walk: [-0.1, -0.7, 0.7], run: CARRY.run, ready: [0.2, 0.35, 0.92] }, holdReady: true,
   },
   dual: {
@@ -332,12 +334,12 @@ const STANCE = {
   },
   lance: {
     stand: pose({ spine: [0.05, -0.28, 0], neck: [0.2, 0.22, 0], shR: [0.3, 0, -0.22], elR: [-1.3, 0, 0], shL: [-0.85, 0, -0.1], elL: [-0.7, 0, 0], hipL: [-0.18, 0, 0.06], knL: [0.2, 0, 0], hipR: [0.12, 0, -0.08], knR: [0.14, 0, 0], dy: -0.02 }, STAND),
-    ready: pose({ spine: [0.14, -0.5, 0], chest: [0.02, -0.15, 0], neck: [0.1, 0.55, 0], shR: [0.5, 0, -0.3], elR: [-1.5, 0, 0], shL: [-1.05, 0, 0], elL: [-0.5, 0, 0], hipL: [-0.5, 0, 0.08], knL: [0.5, 0, 0], hipR: [0.32, 0, -0.1], knR: [0.4, 0, 0], dy: -0.11 }, STAND),
+    ready: LANCE_READY,
     armL: 0.12, armR: 0.12, grip: 0.62, hold: true, dirs: { idle: [0.16, 0.36, 0.92], walk: [0.14, 0.3, 0.94], run: [0.12, 0.16, 0.98], ready: [0.05, 0.05, 1] }, holdReady: true,
   },
   heft: {
     stand: pose({ spine: [-0.02, 0.12, -0.03], neck: [0.2, -0.08, 0.03], shR: [-0.5, 0, -0.1], elR: [-2.15, 0, 0], shL: [0.02, 0, 0.16], elL: [-0.3, 0, 0], hipL: [-0.12, 0, 0.09], knL: [0.14, 0, 0], hipR: [0.03, 0, -0.08], knR: [0.05, 0, 0], dy: -0.01 }, STAND),
-    ready: pose({ spine: [0.16, -0.3, 0], neck: [0.1, 0.25, 0], shR: [-0.5, 0, -0.25], elR: [-0.95, 0, 0], shL: [-0.7, 0, -0.35], elL: [-0.95, 0, 0], hipL: [-0.4, 0, 0.12], knL: [0.5, 0, 0], hipR: [0.2, 0, -0.14], knR: [0.42, 0, 0], dy: -0.1 }, STAND),
+    ready: HEFT_READY,
     armL: 1, armR: 0.06, grip: -0.2, dirs: { idle: [-0.2, 0.5, -0.84], walk: [-0.2, 0.5, -0.84], run: [-0.16, 0.42, -0.89], ready: [-0.3, 0.3, 0.9] }, holdReady: true,
   },
   smash: {
@@ -1024,12 +1026,19 @@ export class Avatar {
 
   /** Left hand onto the shaft, `off` metres from the right hand along the weapon (two-bone IK), blended in by k. */
   _gripLeft(off, k) {
-    const sh = this.bones[J.shL], el = this.bones[J.elL], L1 = 0.28, L2 = 0.3;
-    _v1.set(0, off, 0).applyMatrix4(this.handSocket.matrixWorld);           // grip point, world
-    _v1.applyMatrix4(_mInv.copy(sh.parent.matrixWorld).invert()).sub(sh.position); // from the shoulder, in the chest's frame
+    const sh = this.bones[J.shL], el = this.bones[J.elL], L1 = 0.28, L2 = 0.315, R = L1 + L2 - 0.01;
+    _mInv.copy(sh.parent.matrixWorld).invert().multiply(this.handSocket.matrixWorld); // right hand and shaft in the chest's frame
+    _v2.setFromMatrixPosition(_mInv).sub(sh.position);
+    _v5.setFromMatrixColumn(_mInv, 1).normalize();
+    // slide along the shaft to a point the arm can reach (near side of `off`, never on top of the right hand)
+    const b = _v2.dot(_v5), q = b * b - _v2.lengthSq() + R * R;
+    let s0 = off;
+    if (q <= 0) s0 = -b; else { const r = Math.sqrt(q); s0 = clamp(off, -b - r, -b + r); }
+    if (off > 0) s0 = Math.max(0.16, s0); else s0 = Math.min(-0.1, Math.max(off - 0.12, s0));
+    _v1.copy(_v2).addScaledVector(_v5, s0);
     const d = _v1.length();
     if (!(d > 1e-3)) return;
-    const l = clamp(d, 0.12, L1 + L2 - 0.02);
+    const l = clamp(d, 0.12, R);
     _v1.multiplyScalar(1 / d);
     const c = clamp((L1 * L1 + l * l - L2 * L2) / (2 * L1 * l), -1, 1), s = Math.sqrt(1 - c * c);
     _v2.set(0.75, -0.65, -0.1).addScaledVector(_v1, -(_v1.x * 0.75 - _v1.y * 0.65 - _v1.z * 0.1));  // elbow out and down

@@ -87,6 +87,22 @@ section('tip clearance (m above the ground, lowest over 2 s)');
   ok(v.y - v.z * Math.tan(0.45) > 0.05, `facing a 26 deg slope the tip stays above it (${(v.y - v.z * Math.tan(0.45)).toFixed(2)} m)`);
 }
 
+// ---------------------------------------------------------------- 1b. two-handed carries: the left hand really is on the shaft
+{
+  const lh = new THREE.Vector3(), rh = new THREE.Vector3(), d = new THREE.Vector3(), bad = [];
+  for (const [id, gaits] of [['spear', ['idle', 'walk', 'run', 'locked']], ['harpoon', ['locked']], ['greatsword', ['locked']], ['axe', ['locked']]]) for (const g of gaits) {
+    const m = mk(id), { w, game } = m, av = new Avatar(m.scene); game.avatar = av; fx.init(game); game.sys.weaponFx = fx;
+    w.speed = g === 'walk' ? 2.2 : g === 'run' ? 6.8 : 0; w.state = w.speed ? 'move' : 'idle'; if (g === 'locked') w.lockTarget = foe(0, 5);
+    let gap = 0;
+    for (let i = 0; i < 150; i++) {
+      fx.update(1 / 60, game); av.update(1 / 60, w, 0); if (i < 60) continue;
+      av.offHandSocket.getWorldPosition(lh); av.handSocket.getWorldPosition(rh); d.copy(fx.tipWorld(d)).sub(rh).normalize(); lh.sub(rh); gap = Math.max(gap, lh.addScaledVector(d, -lh.dot(d)).length());
+    }
+    if (!(gap <= 0.1)) bad.push(`${id} ${g} ${gap.toFixed(2)}`);
+  }
+  ok(!bad.length, 'left hand within 0.1 m of the shaft: ' + bad.join(', '));
+}
+
 // ---------------------------------------------------------------- 2. signatures
 section('signatures');
 {
@@ -328,7 +344,7 @@ section('plunge');
     const e = m.names('player:plunge')[0], h = near1.hits[0], mul = 1.4 + 0.12 * 10;
     ok(near(fold, 0.15, 0.02) && near(vMax, 24), `folds for 0.15 s, falls at 24 m/s (${fold.toFixed(2)} s, ${vMax.toFixed(1)} m/s)`);
     ok(e && near(e.height, 10, 0.02) && e.hits === 1, `event player:plunge { height ${e?.height.toFixed(1)}, hits ${e?.hits} }`);
-    ok(h && h.kind === 'plunge' && h.dmg === Math.round(combatSystem.weaponAP() * mul * (h.back ? 1.5 : 1)) && near(h.poiseDmg, 54, 0.1), `x${mul} and poise 54 from 10 m (${h?.dmg}, ${h?.poiseDmg})`);
+    ok(h && h.kind === 'plunge' && h.dmg === Math.round(combatSystem.weaponAP() * mul * (h.back ? 1.5 : 1)) && near(h.poiseDmg, 54, 0.1), `x${mul.toFixed(2)} and poise 54 from 10 m (${h?.dmg}, ${h?.poiseDmg})`);
     ok(near1.hits.length === 1 && !out.hits.length && !high.hits.length, 'hits once, inside 1.8 m, on its own level');
     let rec = 0; m.step(1, () => { if (m.w.state !== 'attack') return false; rec += DT; }); ok(near(rec, 0.55, 0.02) && m.w.hp === m.w.hpMax, `recovery 0.55 s (${rec.toFixed(2)}), no fall damage from a plunge that began slow`);
     ok(m.names('player:land').length === 1 && !m.names('player:swing').length, 'one landing, no extra swing');
@@ -384,6 +400,17 @@ section('camera');
     return rig.camera.position.distanceTo(new THREE.Vector3(0, 61.55, 0));
   };
   const a = back(false, false), b = back(false, true), c = back(true, true);
+  // glide on another heading than the walking view, then plunge: the view must not swing back
+  const swing = (mode) => {
+    const m = mk('pipe', { mode }), rig = new CameraRig(new THREE.PerspectiveCamera(58, 1.6, 0.1, 500)), w = m.w;
+    w.pos.set(0, 200, 0); w.yaw = 0; rig.snap(w); rig.freeYaw = 0; w.setState('air'); w.airTime = 0.3; w.startGlide(); w.wing.yaw = w.yaw = 1.6; w.wing.vel.set(8, -2, 0);
+    for (let i = 0; i < 240; i++) { w.step(DT); w.step(DT); rig.update(1 / 60, w, { x: 0, y: 0 }); }
+    const y0 = rig.viewYaw(); w.setState('air'); w.vel.set(0, -24, 0); if (mode === 'open') w.plunge = { phase: 'drop', t: 0, y0: 200, vy0: 0, steer: 3, target: null };
+    let worst = 0; for (let i = 0; i < 40; i++) { rig.update(1 / 60, w, { x: 0, y: 0 }); worst = Math.max(worst, Math.abs(Math.atan2(Math.sin(rig.viewYaw() - y0), Math.cos(rig.viewYaw() - y0)))); }
+    return { worst, turned: Math.abs(y0) };
+  };
+  const o = swing('open'), st = swing('story');
+  ok(o.turned > 0.8 && o.worst < 0.15, `glide into plunge keeps the heading of the view (turned ${o.turned.toFixed(2)}, swings ${o.worst.toFixed(2)} rad; story mode as before ${st.worst.toFixed(2)})`);
   ok(near(b - a, 0.6, 0.05) && near(c, a, 0.02), `pulls back 0.6 m in a plunge, not with comfort on (${a.toFixed(2)} / ${b.toFixed(2)} / ${c.toFixed(2)} m)`);
 }
 
