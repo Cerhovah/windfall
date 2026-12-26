@@ -499,6 +499,13 @@ void main(){
   gl_FragColor = vec4(uColor * (0.85 + 0.15 * n), a);
 }`;
 
+function fogMaterial(low = 0.2) {
+  return new THREE.ShaderMaterial({
+    vertexShader: FOG_VS, fragmentShader: FOG_FS, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uColor: { value: new THREE.Color('#d9d6cf') }, uLow: { value: low } },
+  });
+}
+
 class FogWall {
   constructor(sys, arena) {
     this.sys = sys; this.arena = arena;
@@ -514,10 +521,7 @@ class FogWall {
     this.base = mn - 1.5;
     this.h = (mx - mn) + BOSS_COMMON.fogWallHeight;
     const geo = new THREE.CylinderGeometry(arena.r, arena.r, this.h, 72, 1, true);
-    this.mat = new THREE.ShaderMaterial({
-      vertexShader: FOG_VS, fragmentShader: FOG_FS, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uColor: { value: new THREE.Color('#d9d6cf') }, uLow: { value: Math.min(0.2, 2.5 / this.h) } },
-    });
+    this.mat = fogMaterial(Math.min(0.2, 2.5 / this.h));
     this.mesh = new THREE.Mesh(geo, this.mat);
     this.mesh.position.set(arena.x, this.base + this.h / 2, arena.z);
     this.mesh.visible = false; this.mesh.renderOrder = 3;
@@ -612,7 +616,8 @@ class BossBase {
   atk(id) { return this.def.attacks[id]; }
 
   // ---- lifecycle
-  ensureBuilt() {
+  /** 메시만 만든다(미리 데우기에서도 부른다). 자리에 놓거나 충돌체를 거는 일은 처음 보일 때(ensureBuilt) 한다. */
+  buildMeshes() {
     if (this.root) return;
     this.root = new THREE.Group();
     this.root.name = this.id;
@@ -620,6 +625,13 @@ class BossBase {
     this.game.scene.add(this.root);
     this.mesh = this.root;
     this.root.visible = false;
+  }
+  /** 처음 보이는 단계. 메시가 미리 만들어져 있었더라도(prewarm) 여기까지 와야 '나온' 보스로 친다(_shown). */
+  ensureBuilt() {
+    this.buildMeshes();
+    if (this._shown) return;
+    this._shown = true;
+    this.onFirstShown();
     this.placeAtSpawn();
   }
   /** 보스 몸 재질: 인물 보조광·테두리(world/restore.js patchCharacter)를 얹어 어두운 땅에서도 윤곽이 보인다. */
@@ -676,7 +688,7 @@ class BossBase {
     this.alive = false;
     this.resetStats();
     this.state = this.dead ? 'dead' : 'dormant';
-    if (this.root) this.placeAtSpawn();
+    if (this._shown) this.placeAtSpawn();
     this.onReset();
   }
   defeat(outcome = 'killed') {
@@ -953,6 +965,8 @@ class BossBase {
 
   // ---- hooks (subclasses override)
   build() { }
+  looseMeshes() { return []; } // root 밖에 따로 붙는 메시(표식·물결·바닥…): 미리 데우기가 함께 그린다
+  onFirstShown() { } // 물리 충돌체처럼 싸움터에 실제로 놓이는 것
   placeAtSpawn() { const A = this.A; this.pos.set(A.x, this.sys.groundY(A.x, A.z, A.y), A.z); }
   onResetStats() { }
   onBegin() { }
@@ -1053,6 +1067,7 @@ class ScaleBoss extends BossBase {
     this.marker.rotation.x = Math.PI; this.marker.visible = false;
     this.game.scene.add(this.marker);
   }
+  looseMeshes() { return [this.marker]; }
   onResetStats() {
     this.weigh = null; this.quota = null; this.weighT = 6; this.discT = 4; this.lean = 0; this.twist = 0; this.twistGoal = 0;
     if (this.marker) this.marker.visible = false;
@@ -1552,6 +1567,7 @@ class NeulbomBoss extends BossBase {
       this.colliders.push(c);
     }
   }
+  looseMeshes() { return [this.wave, this.spout, this.surgeMesh, ...this.clouds.map((c) => c.mesh)]; }
   _addColliders() { if (this._colAdded) return; for (const c of this.colliders) physics.addCollider(c); this._colAdded = true; this._syncColliders(); }
   _removeColliders() { if (!this._colAdded) return; for (const c of this.colliders) physics.removeCollider(c); this._colAdded = false; }
   _syncColliders() {
@@ -2489,19 +2505,19 @@ class RootBoss extends BossBase {
     this.game.scene.add(this.floorMesh);
     this.panelIndex = new Map();
     tmp.forEach((t, k) => {
-      const c = physics.addCollider({ type: 'box', x: t.x, y: A.y - F.thickness / 2, z: t.z, hx: P / 2, hy: F.thickness / 2, hz: P / 2, surface: 'stone', tag: 'root.panel' });
+      const c = { type: 'box', x: t.x, y: A.y - F.thickness / 2, z: t.z, hx: P / 2, hy: F.thickness / 2, hz: P / 2, surface: 'stone', tag: 'root.panel' }; // 물리에는 onFirstShown에서 건다
       const shade = 0.78 + Math.random() * 0.18;
       const pnl = { ...t, k, c, cy: c.y, state: 'up', t: 0, ang: 0, drop: 0, tint: 0, shade };
       this.panels.push(pnl);
       this.panelIndex.set(t.i * 1000 + t.j, pnl);
       this.floorMesh.setColorAt(k, _col.setRGB(shade, shade * 0.98, shade * 0.95));
     });
-    this.catchFloor = physics.addCollider({ type: 'cyl', x: A.x, z: A.z, r: A.r + 3, y0: A.y - F.drop - 1, y1: A.y - F.drop, surface: 'stone', tag: 'root.catch' });
+    this.catchFloor = { type: 'cyl', x: A.x, z: A.z, r: A.r + 3, y0: A.y - F.drop - 1, y1: A.y - F.drop, surface: 'stone', tag: 'root.catch' };
     const pit = new THREE.Mesh(new THREE.CircleGeometry(A.r + 3, 40), new THREE.MeshLambertMaterial({ color: '#3d3a42' })); // 바닥 아래 구덩이: 판보다 어둡되 검게 뭉개지지 않게
     pit.rotation.x = -Math.PI / 2; pit.position.set(A.x, A.y - F.drop + 0.01, A.z);
     this.game.scene.add(pit);
     this.pit = pit;
-    this.floorBuilt = true;
+    this.floorMesh.visible = pit.visible = false; // 보이기는 update가 정한다
     this._writeFloor();
     // cores (P2)
     const C = this.def.cores;
@@ -2535,6 +2551,12 @@ class RootBoss extends BossBase {
     this.shieldMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.56, 0.04), new THREE.MeshLambertMaterial({ color: COL.amber, emissive: new THREE.Color(COL.amber).multiplyScalar(0.35), transparent: true, opacity: 0.85 }), S.max);
     this.shieldMesh.count = 0; this.shieldMesh.frustumCulled = false;
     this.game.scene.add(this.shieldMesh);
+  }
+  looseMeshes() { return [this.floorMesh, this.pit, this.shieldMesh, ...this.tentacles.map((t) => t.mesh)]; }
+  onFirstShown() {
+    for (const q of this.panels) physics.addCollider(q.c);
+    physics.addCollider(this.catchFloor);
+    this.floorBuilt = true;
   }
   _makeCore(i, group, crystal, cm) {
     const owner = this, C = this.def.cores;
@@ -3086,22 +3108,25 @@ export const bossesSystem = {
     if (!show) { if (m) m.visible = false; return; }
     const c = this.challengePos(id);
     if (!c) return;
-    if (!m) {
-      m = this._marks[id] = new THREE.Group();
-      const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.5, 1.5, 6), patchCharacter(lambert('#8a8378'), { rim: 1.0, key: 'boss' }));
-      stone.position.y = 0.75;
-      const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), new THREE.MeshBasicMaterial({ color: '#ff5a3c', fog: false }));
-      flame.position.y = 2.05;
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 9, 5, 1, true), new THREE.MeshBasicMaterial({ color: '#ff5a3c', transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-      beam.position.y = 6.6;
-      m.add(stone, flame, beam);
-      m.userData.flame = flame;
-      this.game.scene.add(m);
-    }
+    if (!m) m = this._buildMark(id);
     m.visible = true;
     m.position.set(c.x, c.y, c.z);
     const f = m.userData.flame;
     f.rotation.y = time * 1.4; f.position.y = 2.05 + Math.sin(time * 2.2) * 0.08;
+  },
+  _buildMark(id) {
+    const m = this._marks[id] = new THREE.Group();
+    const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.5, 1.5, 6), patchCharacter(lambert('#8a8378'), { rim: 1.0, key: 'boss' }));
+    stone.position.y = 0.75;
+    const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), new THREE.MeshBasicMaterial({ color: '#ff5a3c', fog: false }));
+    flame.position.y = 2.05;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 9, 5, 1, true), new THREE.MeshBasicMaterial({ color: '#ff5a3c', transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    beam.position.y = 6.6;
+    m.add(stone, flame, beam);
+    m.userData.flame = flame;
+    this.game.scene.add(m);
+    m.visible = false;
+    return m;
   },
   open(id) { this.game.setFlag(`boss.${id}.open`, true); },
   isOpen(id) {
@@ -3152,7 +3177,7 @@ export const bossesSystem = {
       try { info = this.game.sys.abyss?.arena?.(d.floor); } catch (_) { info = null; }
       if (info && Number.isFinite(info.y)) a = { x: info.x ?? d.x, y: info.y, z: info.z ?? d.z, r: info.r ?? d.r, interior: true };
       else a = { x: d.x, y: d.y, z: d.z, r: d.r, interior: true };
-      if (this.bosses.root?.root) a.final = true;
+      if (this.bosses.root?._shown) a.final = true;
     } else {
       const th = terrainHeight(d.x, d.z);
       const y = physics.groundAt(d.x, d.z, th + 3, 0.5).y;
@@ -3556,6 +3581,51 @@ export const bossesSystem = {
     } else B.sub.style.display = 'none';
   },
 
+  // ---------------------------------------------------------------- first show / prewarm
+  /** 보스가 처음 보이는 단계: 자리에 놓고 싸움터 충돌체를 걸며, 내부 싸움터는 그 자리로 굳힌다. 쓰러뜨린 보스는 주검으로 놓는다. */
+  _firstShow(b) {
+    b.ensureBuilt();
+    const A = this.arenaOf(b.bossId);
+    if (A?.interior) A.final = true;
+    if (b.state === 'dead' && b.onShowDead) b.onShowDead();
+  }, // _shown을 세우는 곳은 BossBase.ensureBuilt 하나다. prewarm은 메시만 만들고 여기를 부르지 않는다.
+  /**
+   * 불러오는 화면 뒤에서 보스 메시·셰이더를 미리 만든다(처음 다가갈 때의 끊김 방지). 상태·플래그·저장·이벤트·물리는 건드리지 않고
+   * '나온' 것으로 치지도 않는다. 돌려주는 함수를 부르면 보이기 상태가 원래대로 돌아간다(그 사이에 한 번 그리면 GPU에 올라간다).
+   */
+  prewarm() {
+    if (this._warm) return this._warm; // 아직 되돌리지 않은 미리 데우기가 있으면 그것을 돌려준다
+    // 자리 계산값은 남기지 않는다: 실제로 처음 쓸 때 그때의 모드·땅으로 다시 구한다
+    const keep = this._arenaMode === undefined;
+    const objs = [];
+    for (const id of BOSS_ORDER) {
+      const b = this.bosses[id];
+      b.buildMeshes();
+      objs.push(b.root, ...b.looseMeshes().filter(Boolean));
+      objs.push(this._marks[id] || this._buildMark(id));
+    }
+    if (keep) { this._arenaMode = undefined; this._arena = {}; this._chal = {}; }
+    // 안개 벽: 벽은 자리마다 처음 쓸 때 만들지만 셰이더는 같다
+    if (!this._fogWarm) { this._fogWarm = new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), fogMaterial()); this._fogWarm.visible = false; this.game.scene.add(this._fogWarm); }
+    objs.push(this._fogWarm, this.paper.mesh, this.blades.mesh, this.letters.mesh);
+    // 바닥 예고: 투명도가 든 정점색 도형이 한 번 그려져야 그 셰이더가 생긴다
+    const dc = this.decals.items[0];
+    if (!dc.alive && !dc.mesh.geometry.attributes.position) { dc.mesh.geometry.dispose(); dc.mesh.geometry = this.decals._geometry({ kind: 'circle', x: 0, z: 0, y: 0, r: 0.5 }); }
+    objs.push(dc.mesh);
+    // 글자 탄막(뿌리 3단계): 그림이 붙은 재질로도 한 번 그린다
+    const lm = this.letters.mesh.material, tex = docTexture(), swap = !lm.map && !!tex;
+    const was = [];
+    for (const o of objs) o.traverse((n) => { was.push([n, n.visible, n.frustumCulled]); n.visible = true; n.frustumCulled = false; });
+    if (swap) { lm.map = tex; lm.needsUpdate = true; }
+    const restore = () => {
+      if (this._warm !== restore) return;
+      this._warm = null;
+      for (const [n, v, f] of was) { n.visible = v; n.frustumCulled = f; }
+      if (swap && lm.map === tex) { lm.map = null; lm.needsUpdate = true; }
+    };
+    return (this._warm = restore);
+  },
+
   // ---------------------------------------------------------------- loop
   /** 자유 탐험: 창(책·쉼터 메뉴·상점)이나 대화가 열려 있는 동안 보스전은 멈춘다. */
   _held(game) { return isOpen(game) && (!!game.ui?.modalOpen || game.player?.lockReason === 'dialog'); },
@@ -3564,7 +3634,7 @@ export const bossesSystem = {
     if (this._held(game)) return;
     for (const id of BOSS_ORDER) {
       const b = this.bosses[id];
-      if (b.root || b.state !== 'dormant') b.fixedStep(dt);
+      if (b._shown || b.state !== 'dormant') b.fixedStep(dt);
     }
     this.paper.fixed(dt, p); this.blades.fixed(dt, p); this.letters.fixed(dt, p);
     if (this._burn) {
@@ -3624,9 +3694,9 @@ export const bossesSystem = {
       const relevant = b.fighting || b.state === 'dying' || open || persistent || (id === 'minkyu' && b.state === 'dead' && d < 60 && b.root?.visible);
       const near = A.interior ? d < 260 && p.pos.y < -500 : d < 340;
       // the B4 panel floor is arena geometry: build it as soon as the player is down in the abyss
-      if (A.interior && !b.root && p.pos.y < -500 && d < 420) { b.ensureBuilt(); this._arena[id].final = true; }
+      if (A.interior && !b._shown && p.pos.y < -500 && d < 420) this._firstShow(b);
       if (relevant && near) {
-        if (!b.root) { b.ensureBuilt(); if (id === 'root') { this._arena.root.final = true; } if (b.state === 'dead' && b.onShowDead) b.onShowDead(); }
+        if (!b._shown) this._firstShow(b);
         if (id === 'neulbom' && (open || persistent) && !b._colAdded) { b.placeAtSpawn(); b._addColliders(); }
         b.root.visible = true;
         b.updateVisual(vdt);
@@ -3702,7 +3772,7 @@ export const bossesSystem = {
     const nb = this.bosses.neulbom;
     if (game.flag('boss.neulbom.dead')) {
       nb.choice = game.flag('boss.neulbom.choice') || null;
-      if (nb.root) nb.onShowDead();
+      if (nb._shown) nb.onShowDead();
       if (!nb.choice) this.pendingChoice = { id: 'neulbom', pos: new THREE.Vector3(BOSSES.neulbom.arena.x, 0, BOSSES.neulbom.arena.z), options: BOSSES.neulbom.choice.options.map((o) => ({ ...o })), prompt: BOSSES.neulbom.choice.prompt };
     }
   },
