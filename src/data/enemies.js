@@ -272,7 +272,7 @@ export const RANGED = {
   hunter: fillAttack({ id: 'h_throw', windup: 0.7, active: 0.1, recovery: 0.6, dmg: 16, poiseDmg: 10, armor: 0, range: 16, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'throw', minRange: 6, reach: 16, cooldown: 5.5, proj: { speed: 14, look: 'iron', r: 0.2, life: 1.6, lead: 0.75 } }),
   crab: fillAttack({ id: 'spit', windup: 0.8, active: 0.12, recovery: 0.7, dmg: 11, poiseDmg: 8, armor: 0, range: 11, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'spit', minRange: 5, reach: 11, cooldown: 6.5, proj: { speed: 9, look: 'brine', r: 0.26, life: 2, lead: 0.6, arc: 14 } }),
 };
-/** 되돌려 보낸 투사체: 원래 피해의 1.5배, 강인도 피해 34(게는 뒤집힌다) */
+/** 되돌려 보낸 투사체: 원래 피해의 1.5배, 강인도 피해 34 */
 export const REFLECT = { dmgMul: 1.5, poiseDmg: 34 };
 
 /**

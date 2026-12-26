@@ -2778,7 +2778,11 @@ export const enemiesSystem = {
     } else if (r === 'hit' && a.pull && e && e.attack === a) { e.landed = true; this._startPull(e, a); }
     return r;
   },
-  _shotWall(it) { this.game.fx?.emit?.(_v.copy(it.p), it.look === 'brine' ? 10 : 6, it.look === 'brine' ? '#cfd6c8' : '#8d8577', 1.8, 1.2, 0.4); this._snd(it.look === 'brine' ? 'wetDrag' : 'thud', it, 0.5); },
+  _shotWall(it) {
+    const wet = it.look === 'brine';
+    this.game.fx?.emit?.(_v.copy(it.p), wet ? 10 : 6, wet ? '#cfd6c8' : '#8d8577', 1.8, 1.2, 0.4);
+    this._snd(wet ? 'wetDrag' : 'thud', it, 0.5);
+  },
   /** 튕겨낸 투사체가 쏜 적에게 돌아왔다 */
   _shotBack(it, e) {
     const p = this.game.player, l = it.v.length() || 1;

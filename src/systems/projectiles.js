@@ -16,7 +16,7 @@ const LOOK = {
   brine: { s: [0.2, 0.17, 0.24], wash: 1, spin: 5 },
   chain: { s: [0.1, 0.1, 0.34], wash: 0, spin: 0 },
 };
-const LINK = [0.045, 0.045, 0.15], DOT = [0.13, 0.06, 0.13];
+const LINK = [0.045, 0.045, 0.15];
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _s = new THREE.Vector3();
@@ -148,11 +148,17 @@ export class ShotPool {
     _q.setFromUnitVectors(Z, _a.copy(_b).divideScalar(len));
     for (let i = 0; i < k; i++) { const t = (i + 0.5) / k; this._put(_a.set(ax + _b.x * t, ay + _b.y * t - Math.sin(t * Math.PI) * 0.12, az + _b.z * t), _q, LINK[0], LINK[1], Math.max(LINK[2], len / k * 0.42), 0, 0.06, 0); }
   }
-  /** 반지름 r의 바닥 고리(붉은 점). ground(x, z) → 바닥 높이 */
+  /** 반지름 r의 바닥 고리: 땅을 따라 누운 붉은 토막들. ground(x, z) → 바닥 높이. k 0~1: 차오르는 정도 */
   ring(x, z, r, k, ground, dots = 16) {
-    const n = Math.min(dots, this.max - this.n);
-    _q.identity();
-    for (let i = 0; i < n; i++) { const a = (i / n) * TAU, px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r; this._put(_a.set(px, ground(px, pz) + 0.05, pz), _q, DOT[0] * (0.6 + 0.9 * k), DOT[1], DOT[2] * (0.6 + 0.9 * k), 1, 0.12 + 0.2 * k, 0); }
+    const n = Math.min(dots, this.max - this.n), h = (Math.PI / dots) * 0.72, w = 0.06 + 0.07 * k;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU, ax = x + Math.sin(a - h) * r, az = z + Math.cos(a - h) * r, bx = x + Math.sin(a + h) * r, bz = z + Math.cos(a + h) * r;
+      const ay = ground(ax, az), by = ground(bx, bz);
+      _b.set(bx - ax, by - ay, bz - az);
+      const len = _b.length() || 1;
+      _q.setFromUnitVectors(Z, _b.divideScalar(len));
+      this._put(_a.set((ax + bx) / 2, Math.max((ay + by) / 2, ground(x + Math.sin(a) * r, z + Math.cos(a) * r)) + 0.06, (az + bz) / 2), _q, w, 0.05, len / 2, 1.65, 0, 0);
+    }
   }
   end() {
     const m = this.mesh;
