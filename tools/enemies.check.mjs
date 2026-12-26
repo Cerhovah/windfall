@@ -1379,7 +1379,7 @@ section('비탈 조향 (지형 bake)');
     return { n, steep };
   };
   const s3 = climb(3), s8 = climb(8);
-  console.log(`  25 m 오르막 도달: 속도 3 → ${s3.n}/${cases.length}, 속도 8 → ${s8.n}/${cases.length} (고치기 전 속도 8은 3할 아래)`);
+  console.log(`  25 m 오르막 도달: 속도 3 → ${s3.n}/${cases.length}, 속도 8 → ${s8.n}/${cases.length} (고치기 전 속도 8은 3할 남짓)`);
   ok(s3.n >= cases.length * 0.9 && s8.n >= cases.length * 0.9, '33~40° 비탈: 속도 3·8 모두 9할 넘게 닿는다');
   ok(s3.steep === 0 && s8.steep === 0, '오르는 동안 45°를 넘는 곳에 서지 않는다');
   // 막는 것은 그대로 막는다

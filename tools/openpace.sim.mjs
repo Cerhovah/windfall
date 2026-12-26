@@ -92,7 +92,7 @@ export const IDLE = (mode, foes) => ({ mode, foes, hp: 100, hit: 1, dmg: 0, flas
 /** 권장 레벨 3의 보통 플레이어: 체력 108, 0.8초마다 28(쇠파이프 +0, 근력 11), 닿는 공격의 35%를 맞는다, 병 3개 */
 export const CAMP = (mode) => ({ mode, level: 3, foes: [['chaff', 4], ['unripe', 1], ['unripe', 1, { affixes: ['volatile'], levelMul: 1.25, leader: true, hpx: mode === 'open' ? POI_RULES.campEliteHp : 1 }]], hpx: mode === 'open' ? POI_RULES.campHp : 1, hp: 108, hit: 0.35, dmg: 28, flasks: 3, max: 240 });
 
-/** 다섯 시드 평균(초 / 최대 체력 대비 비율). 지형을 굽지 않은 평지에서 잰 값이라 다른 검사는 이 파일을 따로 띄워(--json) 읽는다. */
+/** 스무 시드 평균(초 / 최대 체력 대비 비율). 지형을 굽지 않은 평지에서 잰 값이라 다른 검사는 이 파일을 따로 띄워(--json) 읽는다. */
 export function summary() {
   const out = {};
   for (const mode of ['story', 'open']) {
