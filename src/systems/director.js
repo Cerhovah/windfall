@@ -317,8 +317,8 @@ export const directorSystem = {
    * sec초 동안 새 적을 보내지 않는다(증원·매복·절정 무리·호출). 공격권·틈·긴장도 계산은 그대로다. 이미 더 길게 멈춰 있으면 그대로 둔다.
    * 다른 시스템이 자기 무리를 내보낼 때 부른다(길 위의 사건). 저장하지 않는다.
    */
-  hold(sec) { const c = this.core; if (sec > 0) c.holdT = Math.max(c.holdT, +sec); return c.holdT; },
-  get holding() { return this.core.holdT > 0; },
+  hold(sec) { const c = this.core; if (!c) return 0; if (sec > 0) c.holdT = Math.max(c.holdT, +sec); return c.holdT; },
+  get holding() { return this.core?.holdT > 0; },
 
   // ---------------------------------------------------------------- 갱신
   update(dt, game) {

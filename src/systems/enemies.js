@@ -1726,6 +1726,33 @@ export const enemiesSystem = {
     this.shots.hide();
   },
 
+  /**
+   * 첫 만남에서 멈칫하지 않게, 적의 모든 메시를 한 번 그릴 수 있는 상태로 만든다(셰이더·지오메트리·텍스처 올리기). 돌려받은 함수로 되돌린다.
+   * 쓰지 않던 메시는 크기 0인 인스턴스 하나, 점은 검은색 하나라 화면에는 아무것도 보이지 않는다. 이미 그려지던 것은 건드리지 않는다.
+   * 적·상태·사건·저장은 바꾸지 않는다. 되돌리기 전에 다시 부르면 같은 함수를 준다. 두 모드 공용.
+   */
+  prewarm() {
+    if (!this.rigs) return null;
+    if (this._prewarmed) return this._prewarmed;
+    const undo = [];
+    const mesh = (m) => {
+      if (!m || (m.visible && m.count > 0)) return;
+      const a = m.instanceMatrix.array, old = a.slice(0, 16), count = m.count, visible = m.visible;
+      a.fill(0, 0, 16); m.count = 1; m.visible = true; m.instanceMatrix.needsUpdate = true;
+      undo.push(() => { a.set(old, 0); m.count = count; m.visible = visible; m.instanceMatrix.needsUpdate = true; });
+    };
+    const points = (P) => {
+      if (P.pts.visible) return;
+      const old = P.col.slice(0, 3), n = P.g.drawRange.count;
+      P.col.fill(0, 0, 3); P.g.setDrawRange(0, 1); P.pts.visible = true; P.g.attributes.color.needsUpdate = true;
+      undo.push(() => { P.col.set(old, 0); P.g.setDrawRange(0, n); P.pts.visible = false; P.g.attributes.color.needsUpdate = true; });
+    };
+    for (const k in this.rigs) this.rigs[k].meshes.forEach(mesh);
+    for (const m of [this.tagMesh, this.crackMesh, this.moundMesh, this.eTag?.mesh, this.shots.mesh]) mesh(m);
+    for (const P of [this.glints, this.glows, this.auras, this.markPts]) points(P);
+    return (this._prewarmed = () => { this._prewarmed = null; while (undo.length) undo.pop()(); });
+  },
+
   _schedule(p, dt) {
     const aw = this._awake;
     aw.length = 0;
