@@ -247,18 +247,101 @@ export function resolveKind(kind) {
 }
 
 // index attacks by id and fill derived fields
+function fillAttack(a) {
+  a.tells = a.tells || {};
+  a.move = a.move || { dist: 0, t: 0.1 };
+  a.tags = a.tags || [];
+  a.reach = a.reach ?? (a.range + (a.move.dist || 0) * 0.7);
+  a.minRange = a.minRange ?? 0;
+  a.cooldown = a.cooldown ?? 0;
+  a.weight = a.weight ?? 1;
+  return a;
+}
 for (const def of Object.values(ENEMIES)) {
   def.attackById = {};
-  for (const a of def.attacks) {
-    a.tells = a.tells || {};
-    a.move = a.move || { dist: 0, t: 0.1 };
-    a.tags = a.tags || [];
-    a.reach = a.reach ?? (a.range + (a.move.dist || 0) * 0.7);
-    a.minRange = a.minRange ?? 0;
-    a.cooldown = a.cooldown ?? 0;
-    a.weight = a.weight ?? 1;
-    def.attackById[a.id] = a;
-  }
+  for (const a of def.attacks) def.attackById[fillAttack(a).id] = a;
+}
+
+// ---------------------------------------------------------------- 원거리 공격 · 숨은 우두머리(자유 탐험 전용)
+/**
+ * 원거리 공격. def.attacks에는 넣지 않는다: 이야기 모드의 공격 선택(pickAttack)이 달라지면 안 된다. enemies._tryShot만 읽는다.
+ * proj: {speed(m/s), look, r(반지름), life(초), lead(플레이어 움직임을 얼마나 앞서 겨누는가), arc(중력 m/s², 있으면 포물선)}
+ * 규칙: 튕겨낼 수 있다 · 무리에 쏘는 이는 하나 · 공격권을 쓴다 · 플레이어가 몰린 동안에는 쏘지 않는다 · 쏘기 0.4초 전에 소리가 난다.
+ */
+export const RANGED = {
+  hunter: fillAttack({ id: 'h_throw', windup: 0.7, active: 0.1, recovery: 0.6, dmg: 16, poiseDmg: 10, armor: 0, range: 16, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'throw', minRange: 6, reach: 16, cooldown: 5.5, proj: { speed: 14, look: 'iron', r: 0.2, life: 1.6, lead: 0.75 } }),
+  crab: fillAttack({ id: 'spit', windup: 0.8, active: 0.12, recovery: 0.7, dmg: 11, poiseDmg: 8, armor: 0, range: 11, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'spit', minRange: 5, reach: 11, cooldown: 6.5, proj: { speed: 9, look: 'brine', r: 0.26, life: 2, lead: 0.6, arc: 14 } }),
+};
+/** 되돌려 보낸 투사체: 원래 피해의 1.5배, 강인도 피해 34(게는 뒤집힌다) */
+export const REFLECT = { dmgMul: 1.5, poiseDmg: 34 };
+
+/**
+ * 숨은 우두머리의 고유 공격. enemies.spawn(kind, x, z, {signature: 탐험 장소 id})로 고른다. 모르는 id나 종류가 다르면 무시한다(지금까지와 같다).
+ * 개체마다 공격 목록을 따로 든다(e.attacks·e.attackById). 체력이 절반이 되면 한 번 포효하고 list2로 바뀐다:
+ * 고유 공격의 가중치 두 배, 재사용 간격 0.8배, 그리고 phase2의 이어지는 동작이 붙는다.
+ * live: 이동이 짧아도 접촉 시각을 매 프레임 다시 잰다. missNext: 빗나갔을 때 이어지는 공격.
+ */
+export const SIG_PHASE = { at: 0.5, roar: 1.0, cdMul: 0.8, weightMul: 2 };
+export const SIGNATURES = {
+  boss01: {
+    kind: 'shell', main: 'sig_adv1', // 밀고 들어오는 삼연격
+    attacks: [
+      { id: 'sig_adv1', windup: 0.7, active: 0.18, recovery: 0.2, dmg: 17, poiseDmg: 14, armor: 24, range: 2.2, arc: 140, unparryable: false, tells: flash, move: { dist: 1.7, t: 0.18 }, live: true, tags: ['weapon', 'sig'], pose: 'sweep', next: 'sig_adv2', reach: 4.6, weight: 3.4, cooldown: 7 },
+      { id: 'sig_adv2', windup: 0.5, active: 0.18, recovery: 0.25, dmg: 17, poiseDmg: 14, armor: 24, range: 2.2, arc: 140, unparryable: false, tells: flash, move: { dist: 1.7, t: 0.18 }, live: true, tags: ['weapon', 'sig'], pose: 'sweep', mirror: true, next: 'sig_adv3', reach: 5, followOnly: true },
+      { id: 'sig_adv3', windup: 0.8, active: 0.18, recovery: 1.1, dmg: 26, poiseDmg: 30, armor: 30, range: 2.3, arc: 60, unparryable: false, tells: flash, move: { dist: 2.0, t: 0.18 }, live: true, tags: ['weapon', 'sig'], pose: 'overhead', reach: 5, followOnly: true, knockdown: true },
+      { id: 'sig_adv4', windup: 0.6, active: 0.18, recovery: 1.0, dmg: 18, poiseDmg: 15, armor: 24, range: 2.5, arc: 300, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.18 }, tags: ['weapon', 'sig'], pose: 'sweep', reach: 5, followOnly: true },
+    ],
+    phase2: { sig_adv3: { recovery: 0.3, next: 'sig_adv4' } },
+  },
+  boss02: {
+    kind: 'crab', main: 'sig_rush', // 옆으로 8 m 돌진. 벽에 부딪히면 뒤집힌다
+    attacks: [
+      { id: 'sig_rush', windup: 0.9, active: 1.0, recovery: 0.9, dmg: 22, poiseDmg: 26, armor: 60, range: 1.4, arc: 160, unparryable: false, tells: flash, move: { dist: 8, t: 1.0 }, crash: true, tags: ['charge', 'sig'], pose: 'rush', minRange: 2.6, reach: 9, weight: 5, cooldown: 7, knockdown: true },
+      { id: 'sig_rush2', windup: 0.75, active: 1.0, recovery: 1.1, dmg: 22, poiseDmg: 26, armor: 60, range: 1.4, arc: 160, unparryable: false, tells: flash, move: { dist: 8, t: 1.0 }, crash: true, tags: ['charge', 'sig'], pose: 'rush', reach: 12, followOnly: true, knockdown: true },
+    ],
+    phase2: { sig_rush: { recovery: 0.35, next: 'sig_rush2' } },
+  },
+  boss03: {
+    kind: 'hunter', main: 'sig_chain', // 느린 사슬: 맞으면 끌려간다
+    attacks: [
+      { id: 'sig_chain', windup: 1.0, active: 0.6, recovery: 0.35, dmg: 14, poiseDmg: 14, armor: 14, range: 8, arc: 30, unparryable: false, tells: flash, tags: ['ranged', 'sig'], pose: 'throw', minRange: 2.6, reach: 8, weight: 3.4, cooldown: 8, next: 'h_light1', needHit: true, proj: { speed: 15, look: 'chain', r: 0.3, life: 0.58, lead: 0.5 }, pull: { to: 2.0, t: 0.45 } },
+      { id: 'sig_chain2', windup: 0.7, active: 0.6, recovery: 0.5, dmg: 14, poiseDmg: 14, armor: 14, range: 8, arc: 30, unparryable: false, tells: flash, tags: ['ranged', 'sig'], pose: 'throw', reach: 9, followOnly: true, next: 'h_light1', needHit: true, proj: { speed: 15, look: 'chain', r: 0.3, life: 0.58, lead: 0.5 }, pull: { to: 2.0, t: 0.45 } },
+    ],
+    phase2: { sig_chain: { missNext: 'sig_chain2' } },
+  },
+  boss04: {
+    kind: 'deer', main: 'sig_stomp', // 붉은 발구름 고리 5 m
+    attacks: [
+      { id: 'sig_stomp', windup: 1.0, active: 0.15, recovery: 0.95, dmg: 24, poiseDmg: 34, armor: 40, range: 5, aoeR: 5, arc: 360, unparryable: true, tells: red, tags: ['ring', 'sig'], pose: 'stomp', reach: 5.4, weight: 3, cooldown: 7, knockdown: true },
+      { id: 'sig_stomp2', windup: 1.0, active: 0.15, recovery: 1.1, dmg: 24, poiseDmg: 34, armor: 40, range: 5, aoeR: 5, arc: 360, unparryable: true, tells: red, tags: ['ring', 'sig'], pose: 'stomp', reach: 9, followOnly: true, knockdown: true },
+    ],
+    phase2: { sig_stomp: { recovery: 0.3, next: 'sig_stomp2' } },
+  },
+  boss05: {
+    kind: 'wolf', main: 'sig_howl', // 울부짖고 두 번 뛰어든다
+    attacks: [
+      { id: 'sig_howl', windup: 1.1, active: 0.32, recovery: 0.25, dmg: 18, poiseDmg: 16, armor: 20, range: 1.5, arc: 90, unparryable: false, tells: flash, move: { dist: 4.6, t: 0.32 }, tags: ['leap', 'sig'], pose: 'howl', howl: 'wolfHowl', minRange: 1.5, reach: 7, weight: 3, cooldown: 8, next: 'sig_leap2' },
+      { id: 'sig_leap2', windup: 0.6, active: 0.32, recovery: 0.8, dmg: 18, poiseDmg: 16, armor: 10, range: 1.5, arc: 90, unparryable: false, tells: flash, move: { dist: 4.6, t: 0.32 }, tags: ['leap', 'sig'], pose: 'pounce', reach: 8, followOnly: true },
+      { id: 'sig_leap3', windup: 0.75, active: 0.32, recovery: 1.0, dmg: 20, poiseDmg: 20, armor: 10, range: 1.6, arc: 90, unparryable: false, tells: flash, move: { dist: 4.6, t: 0.32 }, tags: ['leap', 'sig'], pose: 'pounce', reach: 8, followOnly: true, knockdown: true },
+    ],
+    phase2: { sig_leap2: { recovery: 0.3, next: 'sig_leap3' } },
+  },
+  boss06: {
+    kind: 'reaper', main: 'sig_pull', // 등불로 끌어당기고 벤다
+    attacks: [
+      { id: 'sig_pull', windup: 1.0, active: 0.25, recovery: 0.3, dmg: 6, poiseDmg: 14, armor: 60, range: 9, arc: 360, unparryable: true, tells: red, tags: ['draw', 'sig'], pose: 'lantern', drawR: 9, pull: { to: 3.0, t: 0.5 }, minRange: 3.2, reach: 9, weight: 3, cooldown: 9, next: 'sig_sweep', needHit: true },
+      { id: 'sig_sweep', windup: 0.75, active: 0.16, recovery: 0.9, dmg: 34, poiseDmg: 26, armor: 40, range: 3.3, arc: 170, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.16 }, tags: ['weapon', 'sig'], pose: 'sweep', followOnly: true, reach: 5 },
+    ],
+    phase2: { sig_sweep: { recovery: 0.3, next: 'scythe2' } },
+  },
+};
+for (const S of Object.values(SIGNATURES)) {
+  const base = ENEMIES[S.kind].attacks;
+  S.attacks.forEach(fillAttack);
+  S.list = base.concat(S.attacks);
+  S.list2 = base.concat(S.attacks.map((a) => ({ ...a, ...(S.phase2[a.id] || null), weight: a.weight * SIG_PHASE.weightMul })));
+  S.byId = {}; for (const a of S.list) S.byId[a.id] = a;
+  S.byId2 = {}; for (const a of S.list2) S.byId2[a.id] = a;
 }
 
 /** 껍데기 병사 이름표(먼저 떨어진 낙과들). 마지막 줄은 사냥꾼의 단맛패 표식. */

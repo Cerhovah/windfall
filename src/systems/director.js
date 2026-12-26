@@ -69,7 +69,7 @@ export class DirectorCore {
     this.diff = 0; this.neutral = false;
     this.fightT = 0; this.calmT = 0; this.sinceRest = 0; // 새 게임·불러오기 직후에는 조용한 시간을 처음부터 센다
     this.cycle = 0; this.cycleBudget = 1; this.restBudget = 2;
-    this.reinforceCd = 0; this.ambushT = 0;
+    this.reinforceCd = 0; this.ambushT = 0; this.holdT = 0;
     this.peakWave = false; this.peakWaveT = 0;
     this.stats = { peaks: 0, reliefs: 0, reinforce: 0, ambush: 0, calls: 0, peakWaves: 0, spawned: 0, refunded: 0 };
     this._in = null; this.changed = false;
@@ -107,6 +107,7 @@ export class DirectorCore {
     this.sinceRest += dt;
     if (inCombat) { this.fightT += dt; this.calmT = 0; } else { this.calmT += dt; if (this.calmT > 4) this.fightT = 0; }
     if (this.reinforceCd > 0) this.reinforceCd -= dt;
+    if (this.holdT > 0) this.holdT = Math.max(0, this.holdT - dt);
 
     const hp = clamp(inp.hpPct ?? 1, 0, 1);
     const fm = Math.max(1, inp.flaskMax || 1), fl = clamp((inp.flasks ?? fm) / fm, 0, 1);
@@ -190,7 +191,7 @@ export class DirectorCore {
 
   _canPressure() {
     const i = this._in;
-    return !!i && !this.neutral && this.phase === 'buildup' && !this.struggling && this.cycleBudget > 0 && (i.aggro || 0) < DIRECTOR.maxAggro;
+    return !!i && !this.neutral && !(this.holdT > 0) && this.phase === 'buildup' && !this.struggling && this.cycleBudget > 0 && (i.aggro || 0) < DIRECTOR.maxAggro;
   }
   /** 교전 중 증원(잘 싸우는데 적이 얼마 안 남았을 때). 반환: 부를 수(0이면 없음) */
   wantReinforce() {
@@ -203,7 +204,7 @@ export class DirectorCore {
   /** 절정의 내용을 지금 보낼 것인가(잘 싸우는 플레이어의 절정에서 한 번). 반환: null | {elite, n} */
   wantPeakWave(chapter = 1, rng = Math.random) {
     const i = this._in;
-    if (!this.peakWave || this.neutral || this.phase !== 'peak' || this.struggling || !i || i.aggro <= 0) return null;
+    if (!this.peakWave || this.neutral || this.holdT > 0 || this.phase !== 'peak' || this.struggling || !i || i.aggro <= 0) return null;
     const room = DIRECTOR.maxAggro - (i.aggro || 0);
     if (room <= 0) return null;
     const elite = chapter >= ELITE.minChapter && rng() < DIRECTOR.peakEliteChance;
@@ -267,8 +268,11 @@ export const directorSystem = {
   name: 'director',
   DIRECTOR,
   needLand: true,
+  /** 마지막 매복이 나온 때(game.time 초). 아직 없으면 -Infinity: game.time - lastAmbushAt 이 늘 뜻이 통한다. 저장하지 않는다. */
+  lastAmbushAt: -Infinity,
 
   init(game) {
+    this.lastAmbushAt = -Infinity;
     this.game = game;
     this.core = new DirectorCore();
     this.rng = Math.random;
@@ -309,6 +313,12 @@ export const directorSystem = {
   /** 지금 호출이 끝까지 가면 올 수 */
   callCount() { return this.core.wantCall(); },
   debug() { return this.core.debug(); },
+  /**
+   * sec초 동안 새 적을 보내지 않는다(증원·매복·절정 무리·호출). 공격권·틈·긴장도 계산은 그대로다. 이미 더 길게 멈춰 있으면 그대로 둔다.
+   * 다른 시스템이 자기 무리를 내보낼 때 부른다(길 위의 사건). 저장하지 않는다.
+   */
+  hold(sec) { const c = this.core; if (sec > 0) c.holdT = Math.max(c.holdT, +sec); return c.holdT; },
+  get holding() { return this.core.holdT > 0; },
 
   // ---------------------------------------------------------------- 갱신
   update(dt, game) {
@@ -491,6 +501,7 @@ export const directorSystem = {
     const g = this.game;
     _pos.x = cx / made; _pos.z = cz / made; _pos.y = terrainHeight(_pos.x, _pos.z);
     const pos = { x: _pos.x, y: _pos.y, z: _pos.z };
+    if (why === 'ambush') this.lastAmbushAt = g.time ?? 0;
     if (why === 'ambush') g.events?.emit('director:ambush', { pos, n: made, kind });
     else g.events?.emit('director:reinforce', { pos, n: made, kind, why, elite: !!elite });
   },
@@ -543,7 +554,7 @@ export const directorSystem = {
   },
 
   // ---------------------------------------------------------------- 저장(최근 사망의 여운만)
-  onNewGame(state) { this.core.reset(); for (const s of this._sent) s.e = null; if (state) state.director = { deathHeat: 0 }; },
-  onLoad(state) { this.core.reset(); for (const s of this._sent) s.e = null; this.core.deathHeat = clamp(+state?.director?.deathHeat || 0, 0, 1); },
+  onNewGame(state) { this.core.reset(); this.lastAmbushAt = -Infinity; for (const s of this._sent) s.e = null; if (state) state.director = { deathHeat: 0 }; },
+  onLoad(state) { this.core.reset(); this.lastAmbushAt = -Infinity; for (const s of this._sent) s.e = null; this.core.deathHeat = clamp(+state?.director?.deathHeat || 0, 0, 1); },
   onSave(state) { if (state) state.director = { deathHeat: Math.round(this.core.deathHeat * 100) / 100 }; },
 };
