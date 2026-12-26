@@ -512,10 +512,12 @@ class FogWall {
     this.colliders = [];
     this.alpha = 0; this.target = 0;
     // sample the ring to fit the cylinder over uneven ground
+    // 자유 탐험의 내부 싸움터(뿌리): 벽은 바깥을 걷는 동안 처음 만들어지는데, 그때 재면 깊은목 위쪽 산의 높이가 나와 벽이 땅 위에 선다. 바닥 높이를 그대로 쓴다
+    const flat = arena.interior && isOpen(sys.game);
     let mn = Infinity, mx = -Infinity;
     for (let i = 0; i < 48; i++) {
       const a = (i / 48) * TAU;
-      const y = sys.groundY(arena.x + Math.sin(a) * arena.r, arena.z + Math.cos(a) * arena.r, arena.y);
+      const y = flat ? arena.y : sys.groundY(arena.x + Math.sin(a) * arena.r, arena.z + Math.cos(a) * arena.r, arena.y);
       mn = Math.min(mn, y); mx = Math.max(mx, y);
     }
     this.base = mn - 1.5;
@@ -3180,7 +3182,7 @@ export const bossesSystem = {
     const mode = isOpen(this.game) ? 'open' : 'story';
     if (this._arenaMode !== mode) {
       this._arenaMode = mode; this._arena = {}; this._chal = {};
-      for (const k of Object.keys(this.walls || {})) { const w = this.walls[k]; w.open(0); w.mesh.parent?.remove(w.mesh); w.mesh.geometry.dispose(); w.mat.dispose(); delete this.walls[k]; }
+      for (const k of Object.keys(this.walls || {})) this._dropWall(k);
     }
     const d = mode === 'open' && !B0.arena.interior && B0.open?.arena ? B0.open.arena : B0.arena;
     let a = this._arena[id];
@@ -3198,9 +3200,16 @@ export const bossesSystem = {
       const y = guess ? th : physics.groundAt(d.x, d.z, th + 3, 0.5).y;
       a = { x: d.x, y, z: d.z, r: d.r, interior: false };
       if (guess) a.guess = true;
+      else if (this._arena[id]?.guess) { this._dropWall(id); delete this._chal?.[id]; } // 어림한 높이로 세운 벽·표식 자리도 다시 만든다
     }
     this._arena[id] = a;
     return a;
+  },
+  _dropWall(id) {
+    const w = this.walls?.[id];
+    if (!w) return;
+    w.open(0); w.mesh.parent?.remove(w.mesh); w.mesh.geometry.dispose(); w.mat.dispose();
+    delete this.walls[id];
   },
   choose(id, option) {
     const b = this.bosses[id];

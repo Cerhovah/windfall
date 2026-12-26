@@ -542,6 +542,38 @@ for (const mode of ['open', 'story']) {
   release(S);
 }
 
+{ // fog walls: every wall is built on the first outdoor frame, long before the player stands in that arena
+  const W0 = world({ level: 17 }), { S, w, g } = W0;
+  const stands = (id, y, label) => { const q = S.walls[id]; ok(q && q.base <= y && q.base > y - 6 && q.base + q.h > y + 8, `${label}: the ${id} wall goes from ${q?.base.toFixed(1)} to ${(q?.base + q?.h).toFixed(1)}, its floor is at ${y.toFixed(1)}`); };
+  physics.interior = false; w.teleport(-280, undefined, 345, 0); S.update(1 / 60, g);
+  for (const id of BOSS_ORDER) stands(id, S.arenaOf(id).y, 'built outdoors');
+  const b = W0.enter('root'); W0.run(2, () => { w.hp = w.hpMax; });
+  const q = S.walls.root, half = q.h / 2;
+  ok(b.fighting && q.closed && q.mesh.visible && Math.abs(q.mesh.position.y - b.pos.y) < half, `root fight after walking in from outdoors: the wall stands around the player (mesh ${q.mesh.position.y.toFixed(1)}, floor ${b.pos.y.toFixed(1)})`);
+  release(S);
+  // built from a guessed height inside the abyss: built again once the player is outside
+  const W1 = world(); physics.interior = true; W1.w.teleport(5, -1780, -293, 0); W1.S.update(1 / 60, W1.g);
+  const old = W1.S.walls.scale, mark = W1.S.challengePos('scale');
+  physics.interior = false; W1.w.teleport(-280, undefined, 345, 0); W1.S.update(1 / 60, W1.g);
+  ok(old && W1.S.walls.scale !== old && !W1.g.scene.children.includes(old.mesh) && W1.S.challengePos('scale') !== mark, 'wall and challenge mark from inside the abyss are measured again outside');
+  release(W1.S);
+}
+
+{ // the trunk is wide (radius 3.6) and a weapon is swung at chest height: standing next to it must be enough, as with the first boss
+  const reach = (id) => {
+    const W0 = world({ level: 17, weapon: 'pipe' }), b = W0.enter(id), { w } = W0; b.think = () => {};
+    let far = 0;
+    for (let d = 0.3; d < 4.5; d += 0.3) {
+      w.teleport(b.pos.x, b.pos.y + 0.05, b.pos.z - b.radius - d, 0); w.setState('idle'); w.attack = null; w.combo = 0; w.comboT = 0; w.stamina = 100; w.hp = w.hpMax;
+      b.hp = b.hpMax; b.poise = 0; b.broken = false; w.input.camYaw = 0; w.input.attackLPressed = true;
+      W0.run(0.9, () => { w.input.attackLPressed = false; }); if (b.hp < b.hpMax) far = d;
+    }
+    release(W0.S); return far;
+  };
+  const a = reach('scale'), r = reach('root');
+  ok(a > 2.5 && r >= a - 0.35, `pipe reach from the surface: root trunk ${r.toFixed(1)} m, first boss ${a.toFixed(1)} m`);
+}
+
 section('open world: kill times (bot)');
 // full: never hurt and always in reach, spends every bit of stamina. Otherwise it swings `burst` times, steps back for `rest`
 // seconds, leaves tentacle circles, rolls away from projectiles, walks from core to core and executes on breaks.
