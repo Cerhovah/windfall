@@ -113,22 +113,40 @@ export class Game {
   prewarm() {
     const r = this.renderer, scene = this.scene, cam = this.camera;
     if (!r?.render || !scene || !cam || this.glLost) return false;
-    const undo = [];
+    const undo = [], t0 = performance.now();
     try {
       for (const s of this.systems) if (typeof s.prewarm === 'function') {
         try { const back = s.prewarm(this); if (typeof back === 'function') undo.push(back); } catch (e) { console.error('[prewarm]', s.name, e); }
       }
+      // the avatar finishes two materials on its first update (weapon light, wing-membrane normals): do that before the shaders are made, not after
+      try {
+        this.avatar?.update?.(0, this.player, 0);
+        const wing = this.avatar?.membrane?.geometry;
+        if (wing && !wing.attributes.normal) wing.computeVertexNormals();
+      } catch (e) { console.error('[prewarm avatar]', e); }
       const fog = scene.fog;
       undo.push(() => { scene.fog = fog; });
       undo.push(revealAll(scene));
       if (r.getViewport && r.setViewport) { const vp = r.getViewport(new THREE.Vector4()); undo.push(() => r.setViewport(vp)); r.setViewport(0, 0, 16, 9); }
+      // compile first: every program is queued before the first one is waited for, so the driver links them side by side
       if (!fog?.isFog) scene.fog = new THREE.Fog(0x9a978d, 18, 175);
+      r.compile?.(scene, cam);
       r.render(scene, cam);
+      // below ground: the outdoor world never draws there, so it needs no second set of programs
+      const below = scene.children.filter((o) => !o.isLight && !OUTDOOR_ONLY.test(o.name));
+      for (const o of scene.children) if (!o.isLight && OUTDOOR_ONLY.test(o.name)) { const v = o.visible; o.visible = false; undo.push(() => { o.visible = v; }); }
+      // the shadow pass does not read the fog: once was enough
+      const sm = r.shadowMap;
+      if (sm) { const auto = sm.autoUpdate; sm.autoUpdate = false; undo.push(() => { sm.autoUpdate = auto; }); }
       scene.fog = new THREE.FogExp2(0x16151b, 0.045);
+      for (const o of below) r.compile?.(o, cam, scene);
       r.render(scene, cam);
       return true;
     } catch (e) { console.error('[prewarm]', e); return false; }
-    finally { while (undo.length) { try { undo.pop()(); } catch (e) { console.error('[prewarm undo]', e); } } }
+    finally {
+      while (undo.length) { try { undo.pop()(); } catch (e) { console.error('[prewarm undo]', e); } }
+      this.prewarmMs = Math.round(performance.now() - t0); // dev: how long the loading screen waited for it
+    }
   }
 
   /** The graphics driver can take the context away (sleep, driver update, too many tabs): wait with a message instead of a black screen. */
@@ -317,18 +335,18 @@ export class Game {
     return ok;
   }
 
-  /** Nothing is going on that a save must not freeze: no death rewind (it would store the corpse spot with 1 HP) and, in the open world, no boss fight (a reload would start inside the arena). */
-  _canAutosave() {
+  /** What no unasked save may freeze: the death rewind (it would store the corpse spot with 1 HP) and, in the open world, a boss fight (a reload would start inside the arena). */
+  _saveHolds() {
     let rewinding = false;
     try { rewinding = !!this.sys.regression?.isRewinding?.(); } catch (_) { /* ignore */ }
-    const bossFight = this.state?.mode === 'open' && !!this.sys.bosses?.active;
-    return !rewinding && !bossFight && this.player.state !== 'dead';
+    return { rewinding, bossFight: this.state?.mode === 'open' && !!this.sys.bosses?.active, dead: this.player.state === 'dead' };
   }
 
   /** The tab goes to the background or closes: save now, under the autosave rules and never mid-cutscene or mid-descent. At most once per 5 s. */
   saveOnHide() {
     if (this.mode !== 'play' && this.mode !== 'paused') return false; // 'paused' = a menu over a running game
-    if (this.cutsceneDepth > 0 || this.sys.abyss?.busy || !this._canAutosave()) return false;
+    const { rewinding, bossFight, dead } = this._saveHolds();
+    if (rewinding || bossFight || dead || this.cutsceneDepth > 0 || this.sys.abyss?.busy) return false;
     const now = performance.now();
     if (now - this._hideSaveAt < 5000) return false;
     this._hideSaveAt = now;
@@ -410,7 +428,8 @@ export class Game {
       this._interactables();
       this._autosaveT += rawDt;
       if (this._autosaveT > 60 && this.mode === 'play') {
-        if (this._canAutosave()) { this._autosaveT = 0; this.save(); } // held back by a fight: fires right after
+        const { rewinding, bossFight, dead } = this._saveHolds();
+        if (!rewinding && !bossFight && !dead) { this._autosaveT = 0; this.save(); } // held back: it fires right after
       }
     }
 
@@ -587,6 +606,9 @@ export class Game {
   groundHeight(x, z) { return height(x, z); }
 }
 
+/** Scene children that are hidden while the player is in an interior (nature, villages and pois react to 'interior'). */
+const OUTDOOR_ONLY = /^(?:sky\.|terrain$|water\.sea$|nature|villages\.|poi-|throat$)/;
+
 /**
  * Make every object under `root` draw on the next render; returns the function that puts everything back.
  * Lights are the exception: a hidden one stays off, because the number of lights is part of every program key.
@@ -605,6 +627,7 @@ export function revealAll(root) {
   const walk = (o, shown) => {
     const on = shown && o.visible !== false;
     if (o.isLight) { if (!on) put(o, 'visible', false); } else {
+      if (o.name === 'terrain') return; // its hidden meshes are coarser or finer copies of what is on screen anyway
       put(o, 'visible', true);
       put(o, 'frustumCulled', false);
       if (o.isInstancedMesh && o.count === 0 && o.instanceMatrix?.count > 0) put(o, 'count', 1);
