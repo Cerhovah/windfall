@@ -102,7 +102,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .click-to-play { position: absolute; left: 50%; top: 55%; transform: translate(-50%, -50%); background: rgba(10, 10, 12, .86); color: var(--bone); border: 1px solid #4a4844; padding: 12px 26px; font-size: max(12px, calc(17px * var(--ts))); pointer-events: auto; cursor: pointer; display: none; }
 .click-to-play.show { display: block; }
 /* 온 화면 알림: 그래픽 장치가 끊겼을 때(#ui-notice), 손가락뿐인 기기에서 처음 열었을 때(#device-notice) */
-.wf-notice { position: fixed; inset: 0; z-index: 120; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; background: rgba(6, 6, 8, .9); color: var(--bone); font-size: 18px; line-height: 1.6; text-align: center; word-break: keep-all; pointer-events: auto; }
+.wf-notice { position: fixed; inset: 0; z-index: 120; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; background: rgba(6, 6, 8, .97); color: var(--bone); font-size: 18px; line-height: 1.6; text-align: center; word-break: keep-all; pointer-events: auto; }
 .wf-notice.show { display: flex; }
 .wf-notice .sub { font-size: 15px; color: var(--bone-soft); }
 .wf-notice .btn { margin-top: 10px; }
