@@ -156,6 +156,140 @@ water.setVisible(true);
 water.removePool(pool); ok(!water.pools.length, 'removePool');
 ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRefl.value === 0.25, 'black sea #1d2126, reflection 0.25');
 
+// ---- open-world look: colour grade, clearer sky, bosses at night. The story keeps every value of 79f175d.
+{
+  const { openGrade, gradedAlbedo, charLight, landLight, BOSS_RIM, RESTORE_GLSL, patchCharacter } = await import('../src/world/restore.js');
+  const { terrainColor } = await import('../src/world/terrain.js');
+  const { natureMaterial } = await import('../src/world/vegetation.js');
+  const arr = (c) => [c.r, c.g, c.b];
+  /** A fresh sky at a place and hour, stepped long enough for the fight blend to settle. */
+  const at = (o) => {
+    const scene = new THREE.Scene(), s = new SKY.Sky(scene, {});
+    s.bindGame({ state: { mode: o.mode, ledger: { clock: 0 } }, mode: o.screen || 'play', player: { lantern: !!o.lamp }, sys: { bosses: { active: o.fight ? {} : null } } });
+    s.gray = o.gray ?? 1; s.day = 1; s.dim = o.dim ?? 0; s.weatherFogMul = o.wf ?? 1; s.paused = !o.dt;
+    if (o.tint) s.extraFogColor = new THREE.Color(o.tint);
+    if (o.interior) s.setInterior(true);
+    s.setTime(o.h);
+    const f = new THREE.Vector3(o.x ?? -300, 100, o.z ?? 330);
+    for (let i = 0; i < (o.n ?? 60); i++) s.update(o.dt ?? 0.1, cam, f);
+    return { s, scene };
+  };
+
+  // story: one hash per case over fog, lights, sky colours and the character/landmark light, recorded from 79f175d
+  const GOLD = '17rxamp 1f9qh0p 1qopeeq 90ja7t rq9kws xoa4o5 n6ee8n 1sbuy6s uzbbel 1c2wmow zt14eo uzelt 1da3f0m 1suaqbj q90z7q l0fcpr yszcc8 1ix806f mhov51 td5gun 1nozrqz ffjvh9 hm51g1 trnc8z 1sqe3hf 2igv4q 9wd8rv 10yfyd4 1yog80r joz6gf 1wq297h 1sjjaso z7tsss 1m702pk ts2x0m 1519lp0'.split(' ');
+  const snap = (mode, screen) => {
+    const out = [];
+    for (const h of [2, 5, 9, 12, 18.4, 23]) for (const [x, z] of [[-300, 330], [-520, -200], [0, 200]]) for (const q of [0, 1]) {
+      const { s, scene } = at({ mode, screen, h, x, z, lamp: q, fight: q, gray: q ? 0.2 : 1, dim: q * 0.3, dt: 0.4, n: 2 });
+      const U = s.uniforms;
+      const v = [scene.fog.near, scene.fog.far, ...arr(scene.fog.color), s.sun.intensity, ...arr(s.sun.color), s.hemi.intensity, ...arr(s.hemi.color), ...arr(s.hemi.groundColor),
+        ...arr(U.uTop.value), ...arr(U.uBottom.value), U.uGray.value, U.uNight.value, charLight.uCharFill.value, charLight.uPlantFill.value, ...arr(charLight.uCharRim.value), landLight.uLandFill.value, ...arr(landLight.uLandLift.value)];
+      let hash = 0x811c9dc5;
+      for (const ch of v.map((n) => n.toPrecision(7)).join()) hash = Math.imul(hash ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+      const G = openGrade.uGrade.value;
+      out.push({ name: `${h}h at ${x},${z}${q ? ' (lantern, fight)' : ''}`, hash: hash.toString(36), off: [G.x, G.y, G.z, G.w, openGrade.uGradeLift.value, ...arr(charLight.uBossRim.value)].every((n) => n === 0) && charLight.uBossFill.value === charLight.uCharFill.value });
+    }
+    return out;
+  };
+  snap('story').forEach((r, i) => { ok(r.hash === GOLD[i], `story sky changed: ${r.name}`); ok(r.off, `story grade is identity, no boss outline: ${r.name}`); });
+  snap('open', 'title').forEach((r) => ok(r.off, `title screen is not graded: ${r.name}`));
+  ok(snap('open').filter((r, i) => r.hash !== GOLD[i]).length > 20, 'the open world looks different');
+  at({ mode: 'open', h: 12, interior: true });
+  ok(openGrade.uGrade.value.w === 0 && openGrade.uGradeLift.value === 0 && charLight.uBossRim.value.g === 0, 'interiors are not graded');
+
+  // identity values change nothing, bit for bit
+  const zero = { uGrade: { value: new THREE.Vector4(0, 0, 0, 0) }, uGradeLift: { value: 0 } };
+  const c0 = arr(new THREE.Color('#33503a')), h0 = arr(new THREE.Color('#4f8a5a'));
+  ok([[0, 0, 0], [0.3, 0.6, 0.2]].every((mk) => gradedAlbedo(c0, h0, mk, zero).every((v, i) => v === gradedAlbedo(c0, h0, mk, null)[i])), 'grade identity');
+
+  // shader wiring: own uniforms next to RESTORE_GLSL (shared with the sea), new cache keys, order rsApply -> rsGrade
+  ok(!/uGrade/.test(RESTORE_GLSL), 'RESTORE_GLSL carries no grade uniform');
+  ok(sh.uniforms.uGrade === openGrade.uGrade && sh.uniforms.uGradeLift === openGrade.uGradeLift, 'patched materials share the grade uniforms');
+  ok(sh.fragmentShader.indexOf('= rsApply(') > 0 && sh.fragmentShader.indexOf('= rsGrade(') > sh.fragmentShader.indexOf('= rsApply('), 'grade runs after the world-state formula');
+  ok(m.customProgramCacheKey().startsWith('restore3-'), 'restore cache key bumped');
+  ok(natureMaterial().customProgramCacheKey() === 'nature-v4', 'nature cache key bumped');
+  ok(water.uniforms.uGrade === openGrade.uGrade && water.uniforms.uGradeLift === openGrade.uGradeLift && /rsGrade\(mix\(deepC/.test(water.mesh.material.fragmentShader), 'the sea is graded with the same uniforms');
+
+  // the look itself: per region at noon
+  const PLACES = [[-300, 330], [640, 700], [600, -300], [-600, -300], [0, -720], [0, 60]];
+  const mapBefore = PLACES.map(([x, z]) => terrainColor(x, z, height(x, z), 1, new THREE.Color()).getHexString()).join();
+  const looks = PLACES.map(([x, z]) => {
+    const { s, scene } = at({ mode: 'open', h: 12, x, z }), g = openGrade.uGrade.value;
+    const st = at({ mode: 'story', h: 12, x, z });
+    at({ mode: 'open', h: 12, x, z });
+    return { g: g.clone(), lift: openGrade.uGradeLift.value, far: scene.fog.far, storyFar: st.scene.fog.far, dome: s.uniforms.uGray.value, gray: s.gray };
+  });
+  looks.forEach((L, r) => {
+    ok(L.g.w >= 0.15 && L.g.w <= 0.25, `region ${r}: saturation +${(L.g.w * 100).toFixed(0)} %`);
+    ok([L.g.x, L.g.y, L.g.z].every((t) => Math.abs(t) <= 0.07), `region ${r}: small tint`);
+    ok(L.dome === SKY.OPEN_GRAY && L.gray === 1, `region ${r}: clearer dome, sky.gray untouched (physics.calm reads it)`);
+    ok(L.far > L.storyFar * 1.1, `region ${r}: clearer day view ${L.far.toFixed(0)} m (story ${L.storyFar.toFixed(0)} m)`);
+  });
+  ok(new Set(looks.map((L) => [L.g.x, L.g.y, L.g.z].map((t) => t.toFixed(3)).join())).size === 6, 'every region has its own tint');
+  ok(PLACES.map(([x, z]) => terrainColor(x, z, height(x, z), 1, new THREE.Color()).getHexString()).join() === mapBefore, 'the map palette is not graded');
+
+  // on-screen model: Lambert light, ACES at exposure 0.92, sRGB, then fog in display space (three.js order)
+  const step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const enc = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055), dec = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const shown = (c) => {
+    const [r, g, b] = c.map((v) => v * 0.92 / 0.6);
+    const q = [0.59719 * r + 0.35458 * g + 0.04823 * b, 0.076 * r + 0.90834 * g + 0.01566 * b, 0.0284 * r + 0.13383 * g + 0.83777 * b].map((v) => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081));
+    return [1.60475 * q[0] - 0.53108 * q[1] - 0.07367 * q[2], -0.10208 * q[0] + 1.10813 * q[1] - 0.00605 * q[2], -0.00327 * q[0] - 0.07276 * q[1] + 1.07602 * q[2]].map((v) => enc(Math.min(1, Math.max(0, v))));
+  };
+  const light = (s, up, ndl) => arr(s.hemi.color).map((v, i) => (arr(s.hemi.groundColor)[i] * (1 - up) + v * up) * s.hemi.intensity / Math.PI + arr(s.sun.color)[i] * s.sun.intensity / Math.PI * ndl);
+  const lum255 = (d) => (d[0] * 0.2126 + d[1] * 0.7152 + d[2] * 0.0722) * 255;
+
+  // near-black ground at 10:00 (flat, in the shade, up close): the forest, the rim and their dark paving are readable in the open world
+  for (const [name, x, z] of [['forest', -520, -200], ['rim', 0, 200]]) for (const paving of [false, true]) {
+    const alb = arr(paving ? new THREE.Color('#2e2b33') : terrainColor(x + 14, z, height(x + 14, z), 1, new THREE.Color()));
+    const lit = (mode) => { const { s } = at({ mode, h: 10, x, z }), L = light(s, 1, 0); return lum255(shown(gradedAlbedo(alb, alb, [0, 0, 0]).map((v, i) => v * (L[i] + (paving ? landLight.uLandFill.value : 0))))); };
+    const a = lit('story'), b = lit('open');
+    ok(b >= 28 && b > a * 1.8 && b < 120, `${name} ${paving ? 'paving' : 'ground'} in the shade at 10:00: ${a.toFixed(0)} -> ${b.toFixed(0)}`);
+  }
+  // a lit beacon (mask G, sky.gray towards 0) is still a clear improvement: warmer, not darker, close to the step in the story (at least 75 %), and a longer view
+  REGIONS.forEach((R, r) => {
+    const [x, z] = PLACES[r], alb = arr(new THREE.Color(R.palette.low));
+    const shot = (mode, lit) => { const { s, scene } = at({ mode, h: 12, x, z, gray: 1 - lit }); const L = light(s, 1, 0.4); return { d: shown(gradedAlbedo(alb, alb, [0, lit, 0]).map((v, i) => v * L[i])), far: scene.fog.far, dome: s.uniforms.uGray.value }; };
+    const off = shot('open', 0), on = shot('open', 1), delta = (p, q) => Math.hypot(...p.d.map((v, i) => (v - q.d[i]) * 255));
+    const dO = delta(on, off), dS = delta(shot('story', 1), shot('story', 0));
+    ok(lum255(on.d) > lum255(off.d) && on.d[0] - off.d[0] > (on.d[2] - off.d[2]) + 0.02 && dO > 12 && dO > dS * 0.75, `region ${r}: beacon warms the ground ${off.d.map((v) => (v * 255) | 0)} -> ${on.d.map((v) => (v * 255) | 0)} (step ${dO.toFixed(0)}, story ${dS.toFixed(0)})`);
+    ok(on.far > off.far * 1.1 && on.dome < off.dome, `region ${r}: beacon clears the sky (${off.far.toFixed(0)} -> ${on.far.toFixed(0)} m)`);
+  });
+
+  // bosses at night without the lantern: contrast of the body (mean over its round shape) against the fog behind it
+  const bossMat = patchCharacter(patchRestore(new THREE.MeshLambertMaterial()), { rim: 1.15, key: 'boss' }), mobMat = patchCharacter(new THREE.MeshLambertMaterial(), { key: 'npc' });
+  const comp = (mat) => { const o = { uniforms: {}, vertexShader: '#include <common>\n#include <project_vertex>', fragmentShader: '#include <common>\n#include <color_fragment>\n#include <emissivemap_fragment>\n#include <fog_fragment>' }; mat.onBeforeCompile(o); return o; };
+  const bs = comp(bossMat), ms = comp(mobMat);
+  ok(bs.uniforms.uCharFill === charLight.uBossFill && bs.uniforms.uBossRim === charLight.uBossRim && bs.fragmentShader.indexOf('+= uBossRim') > bs.fragmentShader.indexOf('#include <fog_fragment>'), 'boss materials: own fill, outline after the fog');
+  ok(ms.uniforms.uCharFill === charLight.uCharFill && !/uBossRim/.test(ms.fragmentShader), 'other characters keep the plain patch');
+  const Y = (d) => { const [r, g, b] = d.map((v) => dec(Math.min(1, v))); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const RIM_MEAN = 0.225; // mean over a sphere's visible face of f·(0.35 + 0.65 f), f = 1 - cos(view angle)
+  const contrast = (hex, d, o) => {
+    const { s, scene } = at({ h: 23, ...o }), alb = arr(new THREE.Color(hex)), L = light(s, 0.5, 0.35);
+    const body = shown(alb.map((v, i) => v * (L[i] + charLight.uBossFill.value) + arr(charLight.uCharRim.value)[i] * 1.15 * RIM_MEAN));
+    const fog = arr(scene.fog.color).map(enc), k = step(scene.fog.near, scene.fog.far, d);
+    const rim = (BOSS_RIM.base + (1 - BOSS_RIM.base) * RIM_MEAN) * (1 - step(BOSS_RIM.near, BOSS_RIM.far, d));
+    const px = body.map((v, i) => v + (fog[i] - v) * k + arr(charLight.uBossRim.value)[i] * rim), a = Y(px), b = Y(fog);
+    return { c: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), far: scene.fog.far };
+  };
+  const FOGS = [['clear', {}], ['forest', { x: -520, z: -200 }], ['dense', { x: -520, z: -200, wf: 2.4, dim: 0.25, tint: '#5f6a6c' }]];
+  const row = [];
+  for (const [name, f] of FOGS) {
+    const F = contrast('#5a625e', 30, { mode: 'open', fight: true, ...f }), D = contrast('#5a625e', 30, { mode: 'open', ...f }), S = contrast('#5a625e', 30, { mode: 'story', fight: true, ...f });
+    row.push(`${name} fight ${F.c.toFixed(2)} / dormant ${D.c.toFixed(2)} (story fight ${S.c.toFixed(2)})`);
+    ok(F.c >= 1.2, `boss at 30 m in a night fight, ${name} fog: contrast ${F.c.toFixed(2)}`);
+    ok(D.c >= 1.1, `dormant boss at 30 m at night, ${name} fog: contrast ${D.c.toFixed(2)}`);
+    ok(contrast('#3a3640', 30, { mode: 'open', fight: true, ...f }).c >= 1.1, `ink parts at 30 m, ${name} fog`);
+    ok(F.far >= 59 && F.far < 75, `night fight sight ${F.far.toFixed(0)} m, ${name} fog`);
+    ok(D.far < 31, `night sight outside a fight stays short: ${D.far.toFixed(0)} m, ${name} fog`);
+  }
+  console.log('boss contrast at 30 m, 23:00, no lantern: ' + row.join(' · '));
+  at({ mode: 'open', h: 23 });
+  ok(near(charLight.uBossFill.value, 0.22, 1e-6) && near(charLight.uCharFill.value, 0.13, 1e-6), 'dormant boss fill 0.22 at night, other characters 0.13');
+  at({ mode: 'open', h: 12, fight: true });
+  ok(charLight.uBossRim.value.g === 0, 'no after-fog outline by day');
+}
+
 // ---- open world: roads, reachability, POI table (docs/OPEN_WORLD_CONTENT.md)
 {
   const { POIS, POI_TYPES, POI_PAD, SIGNPOSTS, WAYSTONES, poiPayout } = await import('../src/data/pois.js');

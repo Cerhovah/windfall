@@ -27,6 +27,12 @@ let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('  FAIL', m); } };
 const same = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 const LIMIT = 5; // ms
+/**
+ * Run f and return its cost in ms: the wall clock, unless other processes took the core away in between. The thread's CPU
+ * time is only counted in 4 ms ticks, so "CPU + 4" is the upper bound that never flatters a step.
+ */
+const cpu = process.threadCpuUsage ? () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; } : () => Infinity;
+const cost = (f) => { const c = cpu(), t = performance.now(); f(); const wall = performance.now() - t, used = cpu() - c; return used >= 0 ? Math.min(wall, used + 4) : wall; };
 
 // ---------------------------------------------------------------- terrain: identical geometry
 /** Reference chunk (the plain one-pass builder the sliced one replaced). */
@@ -122,9 +128,8 @@ function glide(T, sliced) {
   for (let f = 0; f < FRAMES; f++) {
     const [x, z] = at(f / 60 * SPEED);
     camera.position.set(x, Math.max(0, height(x, z)) + 25, z);
-    const a = performance.now(); N.update(1 / 60, game);
-    const b = performance.now(); T.update(x, z);
-    tt[f] = performance.now() - b; tn[f] = b - a;
+    tn[f] = cost(() => N.update(1 / 60, game));
+    tt[f] = cost(() => T.update(x, z));
     regs.add(regionAt(x, z));
     if (f % 4) continue; // the two ring checks below cost more than the updates
     if (!coverComplete(x, z)) gap++;
@@ -148,7 +153,7 @@ line('terrain.update', before.tt); line('nature.update', before.tn);
 // when it was slow in every run of the same path.
 const min = { tt: null, tn: null };
 let runs = 0, last;
-for (; runs < 5; runs++) {
+for (; runs < 6; runs++) {
   last = glide(T, true);
   for (const k of ['tt', 'tn']) min[k] = min[k] ? min[k].map((v, i) => Math.min(v, last[k][i])) : last[k];
   ok(last.gap === 0, `ground cover complete inside ${VISIBLE} m on every frame (${last.gap} frames with a gap)`);
@@ -252,7 +257,7 @@ console.log(`  the finest LOD ring was complete to ${(230 - last.worst).toFixed(
     let bad = 0;
     for (let i = 0; RM.waves.length; i++) {
       const list = RM.waves.slice();
-      const t = performance.now(); RM.update(1 / 60); times.push(performance.now() - t);
+      times.push(cost(() => RM.update(1 / 60)));
       if (i % 40 === 20 && RM.waves.length === list.length && !same(chan(1), full(list, baseOf(1)))) bad++;
     }
     ok(!bad, `${name}: ${bad} sampled frames differ from the full update`);

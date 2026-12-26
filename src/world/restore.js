@@ -264,8 +264,43 @@ vec3 rsApply(vec3 c, vec3 harvestC, vec3 m, float strength) {
   return c;
 }`;
 
+// ------------------------------------------------------------------ open-world colour grade (자유 탐험 색 보정)
+// A second, separate step after rsApply: a little more saturation, a small tint of the region around the player and a
+// lift for near-black albedos. The sky writes the uniforms every frame from data/regions.js `openLook`. Every value is an
+// offset, so all zeros = exactly the ungraded colour: that is the story mode, the title screen and the interiors.
+// Harvested ground (mask R) is already bright and saturated and gets no extra saturation. Map renderers read
+// terrainColor() directly and stay ungraded. Materials outside patchRestore are not graded.
+//   uGrade     = (tint r, g, b) - 1, saturation - 1
+//   uGradeLift = extra gain of a black albedo; fades out towards linear luminance 0.2
+export const openGrade = { uGrade: { value: new THREE.Vector4(0, 0, 0, 0) }, uGradeLift: { value: 0 } };
+export const GRADE_GLSL = `
+uniform vec4 uGrade;
+uniform float uGradeLift;
+vec3 rsGrade(vec3 c, float harvest, float strength) {
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  vec3 g = max(c + (c - vec3(l)) * (uGrade.a * strength * (1.0 - harvest)), vec3(0.0));
+  return g * (vec3(1.0) + uGrade.rgb * strength) * (1.0 + uGradeLift * strength * (1.0 - smoothstep(0.0, 0.2, l)));
+}`;
+
 /**
- * Patch a built-in material (Lambert/Standard/Phong/Basic) with the RGBA world-state formula.
+ * CPU twin of the two GLSL steps above (tools/world.check.mjs): the albedo a patched material ends up with.
+ * c, harvestC: linear [r,g,b]; m: [R,G,B] mask; grade: openGrade-like uniforms (null = rsApply only).
+ */
+export function gradedAlbedo(c, harvestC, m, grade = openGrade) {
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), lum = (q) => q[0] * 0.299 + q[1] * 0.587 + q[2] * 0.114;
+  let o = mix(c, harvestC, m[0]);
+  o = mix(o, [o[0] * 1.25 + 0.03, o[1] * 0.95 + 0.03, o[2] * 0.75 + 0.03], m[1]);
+  let l = lum(o);
+  o = mix(o, [l * 0.95, l * 0.92, l], m[2] * 0.6);
+  if (!grade) return o;
+  const g = grade.uGrade.value, t = [g.x, g.y, g.z], k = grade.uGradeLift.value;
+  l = lum(o);
+  const u = Math.min(1, l / 0.2), dark = 1 - u * u * (3 - 2 * u);
+  return o.map((v, i) => Math.max(0, v + (v - l) * g.w * (1 - m[0])) * (1 + t[i]) * (1 + k * dark));
+}
+
+/**
+ * Patch a built-in material (Lambert/Standard/Phong/Basic) with the RGBA world-state formula and the open-world grade.
  * opts.strength (0..1) scales the effect (sky elements, glass use less).
  * opts.harvestAttr: the geometry carries a `colorHarvest` vertex attribute (terrain) used as the R target
  * instead of pastelize(c).
@@ -278,6 +313,7 @@ export function patchRestore(material, opts = {}) {
     if (prev) prev(shader, renderer);
     for (const k of ['uRestoreMask', 'uHarvestGlobal', 'uEmberGlobal', 'uBlightGlobal', 'uWorldHalf']) shader.uniforms[k] = restoreMask.uniforms[k];
     shader.uniforms.uRestoreStrength = { value: strength };
+    shader.uniforms.uGrade = openGrade.uGrade; shader.uniforms.uGradeLift = openGrade.uGradeLift;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
       varying vec2 vRestoreXZ;
@@ -297,15 +333,17 @@ export function patchRestore(material, opts = {}) {
       varying vec2 vRestoreXZ;
       ${harvestAttr ? 'varying vec3 vHarvestColor;' : ''}
       uniform float uRestoreStrength;
-      ${RESTORE_GLSL}`)
+      ${RESTORE_GLSL}
+      ${GRADE_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       {
         vec3 rsM = rsMask(vRestoreXZ);
         vec3 rsH = ${harvestAttr ? 'vHarvestColor' : 'rsPastel(diffuseColor.rgb)'};
         diffuseColor.rgb = rsApply(diffuseColor.rgb, rsH, rsM, uRestoreStrength);
+        diffuseColor.rgb = rsGrade(diffuseColor.rgb, rsM.r, uRestoreStrength);
       }`);
   };
-  material.customProgramCacheKey = () => 'restore2-' + strength + (harvestAttr ? 'H' : '') + (material.type || '');
+  material.customProgramCacheKey = () => 'restore3-' + strength + (harvestAttr ? 'H' : '') + (material.type || '');
   material.needsUpdate = true;
   return material;
 }
@@ -317,21 +355,29 @@ export function patchRestore(material, opts = {}) {
 //   uCharFill  = fraction of the albedo added as self light (day 0.30, night 0.13, lantern lifts it)
 //   uCharRim   = rim colour x strength (day: pale warm, night: moon blue, lantern: ember)
 // uPlantFill: the same clock-driven fill for thin upright plants (vegetation.js). It does not take the boss-fight lift.
-export const charLight = { uCharFill: { value: 0.3 }, uCharRim: { value: new THREE.Color(0.2, 0.19, 0.17) }, uPlantFill: { value: 0.3 } };
+// Boss bodies (opts.key 'boss') read their own fill (uBossFill: at night brighter than uCharFill in the open world, equal to
+// it in the story) and get uBossRim: an outline added AFTER the fog, in display space, so the shape survives the night fog
+// that swallows the lit colour completely. The sky keeps it black by day, indoors and in the story.
+export const charLight = {
+  uCharFill: { value: 0.3 }, uCharRim: { value: new THREE.Color(0.2, 0.19, 0.17) }, uPlantFill: { value: 0.3 },
+  uBossFill: { value: 0.3 }, uBossRim: { value: new THREE.Color(0, 0, 0) },
+};
+export const BOSS_RIM = { base: 0.3, near: 70, far: 120 }; // share of the outline on faces turned to the camera; fades out over near..far m
 
 /**
  * Add the character fill + rim to a Lambert material. Composes with an earlier onBeforeCompile (enemy fx, restore).
- * opts.rim (default 1) scales the rim, opts.fill (default 1) the fill, opts.key = extra cache key.
+ * opts.rim (default 1) scales the rim, opts.fill (default 1) the fill, opts.key = extra cache key ('boss' also adds the
+ * after-fog outline, see charLight.uBossRim).
  * opts.eliteExpr: GLSL float expression (0..1) that switches the rim to the elite accent colour (enemies).
  * opts.occlude: also fade the parts that hide the player from the camera (patchOccluder; large bosses).
  */
 export function patchCharacter(material, opts = {}) {
-  const rim = opts.rim ?? 1, fill = opts.fill ?? 1, elite = opts.eliteExpr || '';
+  const rim = opts.rim ?? 1, fill = opts.fill ?? 1, elite = opts.eliteExpr || '', boss = opts.key === 'boss';
   const prev = material.onBeforeCompile;
   const prevKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
     if (prev) prev(shader, renderer);
-    shader.uniforms.uCharFill = charLight.uCharFill;
+    shader.uniforms.uCharFill = boss ? charLight.uBossFill : charLight.uCharFill;
     shader.uniforms.uCharRim = charLight.uCharRim;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uCharFill;\nuniform vec3 uCharRim;')
@@ -343,6 +389,16 @@ export function patchCharacter(material, opts = {}) {
   ${elite ? `chCol = mix(chCol, vec3(0.95, 0.62, 0.20) * (0.55 + 2.0 * uCharFill), ${elite});
   chRim = mix(chRim, max(chRim, 0.10 + 0.55 * chF), ${elite});` : ''}
   totalEmissiveRadiance += diffuseColor.rgb * (uCharFill * ${fill.toFixed(2)}) + chCol * chRim;
+}`);
+    if (!boss) return;
+    shader.uniforms.uBossRim = charLight.uBossRim;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uBossRim;')
+      .replace('#include <fog_fragment>', `#include <fog_fragment>
+{
+  float brF = 1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0);
+  float brK = ${BOSS_RIM.base.toFixed(2)} + ${(1 - BOSS_RIM.base).toFixed(2)} * brF * (0.35 + 0.65 * brF);
+  gl_FragColor.rgb += uBossRim * (brK * (1.0 - smoothstep(${BOSS_RIM.near.toFixed(1)}, ${BOSS_RIM.far.toFixed(1)}, vViewPosition.z)));
 }`);
   };
   material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + `|char${rim}:${fill}:${elite ? 'E' : ''}:${opts.key || ''}`;

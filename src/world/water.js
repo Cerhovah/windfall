@@ -5,7 +5,7 @@
 //      addPool(x,y,z,r,opts) small reflective basin planes (소금 대야 / 진짜 상태), removePool(mesh), setVisible(v).
 import * as THREE from 'three';
 import { macroData, HALF } from './heightfield.js';
-import { restoreMask, RESTORE_GLSL } from './restore.js';
+import { restoreMask, openGrade, RESTORE_GLSL, GRADE_GLSL } from './restore.js';
 
 const WAVE_GLSL = `
 float seaWave(vec2 p, float t) {
@@ -40,6 +40,7 @@ uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFoam; uniform vec3 uSky
 uniform vec3 uHarvestDeep; uniform vec3 uHarvestShallow; uniform float uRefl;
 varying vec3 vWorld; varying float vSurge;
 ${RESTORE_GLSL}
+${GRADE_GLSL}
 float hsh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hsh(i), hsh(i + vec2(1, 0)), f.x), mix(hsh(i + vec2(0, 1)), hsh(i + vec2(1, 1)), f.x), f.y); }
@@ -53,7 +54,7 @@ void main() {
   vec3 m = rsMask(vWorld.xz);
   vec3 deepC = mix(uDeep, uHarvestDeep, m.r);
   vec3 shalC = mix(uShallow, uHarvestShallow, m.r);
-  vec3 col = mix(deepC, shalC, shallow);
+  vec3 col = rsGrade(mix(deepC, shalC, shallow), m.r, 1.0); // open-world grade: the water body only, not the sky, the glint or the foam
   vec3 viewDir = normalize(cameraPosition - vWorld);
   float fres = pow(1.0 - max(viewDir.y, 0.0), 3.0);
   col = mix(col, uSky, fres * uRefl);
@@ -130,6 +131,7 @@ export class Water {
       uSurge: { value: new THREE.Vector4(0, 0, 1, 0) },
     }]);
     for (const k of ['uRestoreMask', 'uHarvestGlobal', 'uEmberGlobal', 'uBlightGlobal', 'uWorldHalf']) this.uniforms[k] = restoreMask.uniforms[k];
+    this.uniforms.uGrade = openGrade.uGrade; this.uniforms.uGradeLift = openGrade.uGradeLift; // shared: the sky writes them
     const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, fog: true, depthWrite: true });
     // concentric grid: dense near center
     const geo = new THREE.PlaneGeometry(6000, 6000, 160, 160);

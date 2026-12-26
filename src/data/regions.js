@@ -2,12 +2,15 @@
 // Ids, keys and centers keep the old order (region blending code is unchanged); names, palettes and fog are new.
 // palette        = the dark world the terrain normally shows. Each region keeps one clear hue (채도 20–45%):
 //                  들판 황록 · 해안 소금 청회 · 쇠울음골 녹슨 적갈 · 숲 짙은 녹 · 고원 찬 청백 · 깊은목 검보라.
+// openLook       = 자유 탐험(open)에서만 쓰는 밝기·색 보정. 플레이어가 있는 곳의 지역 비율로 섞어 sky.js가 읽는다:
+//                  tint 색 곱 · sat 채도 더하기 · lift 어두운 표면 들어올리기 · hemi 낮 하늘빛 더하기 · land 건물 보조광(낮).
 // harvestPalette = Tailwind Post's original pastel colors, kept verbatim: only harvested land (restore R) uses it.
 export const REGIONS = [
   {
     id: 0, key: 'dandelion', name: '낙과 들판', oldName: '민들레 언덕', center: [-480, 480], radius: 380,
     palette: { low: '#5d5a4c', high: '#8f8856', accent: '#e0d8b8', rock: '#59534a', sand: '#9c9478' }, // low는 검사 고정값: 들판의 황록은 terrain.js TINT가 더한다
     harvestPalette: { low: '#6cc24a', high: '#a6e06a', accent: '#ffe066', rock: '#a89f8c', sand: '#efe0a8' },
+    openLook: { tint: [0.98, 1.04, 0.98], sat: 0.18, lift: 0.35, hemi: 0.06, land: 0.08 },
     fog: '#a5a08c', harvestFog: '#cfe8f5', fogMul: 1.0, weather: { type: 'ashRain', chance: 0.3 }, levelMul: 1.0,
     music: 'C', bellKey: 'bell.1',
   },
@@ -15,6 +18,7 @@ export const REGIONS = [
     id: 1, key: 'coast', name: '소금무덤 해안', oldName: '소금빛 해안', center: [560, 560], radius: 380,
     palette: { low: '#9aa29c', high: '#788a80', accent: '#e4e4da', rock: '#596062', sand: '#bab6a4' },
     harvestPalette: { low: '#efe9da', high: '#d9e6c4', accent: '#5fd0c8', rock: '#b8ada0', sand: '#f4f1ea' },
+    openLook: { tint: [0.96, 1.02, 1.04], sat: 0.24, lift: 0.5, hemi: 0.12, land: 0.1 },
     fog: '#93a2a2', harvestFog: '#d6f0f2', fogMul: 1.15, weather: { type: 'seaFog', chance: 0.5 }, levelMul: 1.25,
     music: 'D', bellKey: 'bell.2',
   },
@@ -22,6 +26,7 @@ export const REGIONS = [
     id: 2, key: 'canyon', name: '쇠울음골', oldName: '붉은바위 협곡', center: [600, -300], radius: 360,
     palette: { low: '#76513c', high: '#8e563c', accent: '#b06e42', rock: '#4a352c', sand: '#987254' },
     harvestPalette: { low: '#e0884e', high: '#d9643a', accent: '#f2a65a', rock: '#a9502f', sand: '#efb47a' },
+    openLook: { tint: [1.05, 0.99, 0.94], sat: 0.18, lift: 0.4, hemi: 0.12, land: 0.1 },
     fog: '#9c8270', harvestFog: '#f5dcc4', fogMul: 0.95, weather: { type: 'gust', chance: 0.4 }, levelMul: 1.6,
     music: 'Am', bellKey: 'bell.3',
   },
@@ -29,6 +34,7 @@ export const REGIONS = [
     id: 3, key: 'forest', name: '젖은 성소 숲', oldName: '안개버섯 숲', center: [-600, -300], radius: 360,
     palette: { low: '#33503a', high: '#3e6146', accent: '#70a074', rock: '#3d3f4a', sand: '#4f5c40' },
     harvestPalette: { low: '#4f8a5a', high: '#3f7a56', accent: '#9be3c2', rock: '#6a6478', sand: '#7a8a5a' },
+    openLook: { tint: [0.98, 1.03, 0.99], sat: 0.16, lift: 1.8, hemi: 1.0, land: 0.35 },
     fog: '#5c7066', harvestFog: '#c9d8e8', fogMul: 1.6, weather: { type: 'thickFog', chance: 0.7 }, levelMul: 1.9,
     music: 'F', bellKey: 'bell.4',
   },
@@ -36,6 +42,7 @@ export const REGIONS = [
     id: 4, key: 'snow', name: '재눈 고원', oldName: '서리등 설원', center: [0, -720], radius: 300,
     palette: { low: '#9aa1ac', high: '#b8bec8', accent: '#7b90ac', rock: '#5e6876', sand: '#a6abb4' },
     harvestPalette: { low: '#eef5ff', high: '#ffffff', accent: '#8ec9ff', rock: '#8f98a8', sand: '#dfe8f2' },
+    openLook: { tint: [0.97, 1.0, 1.04], sat: 0.25, lift: 0.3, hemi: 0.05, land: 0.1 },
     fog: '#a9b0bb', harvestFog: '#e4eefa', fogMul: 1.2, weather: { type: 'ashSnow', chance: 1.0 }, levelMul: 2.2,
     music: 'Em', bellKey: 'bell.5',
   },
@@ -43,6 +50,7 @@ export const REGIONS = [
     id: 5, key: 'peak', name: '깊은목', oldName: '솔바람 봉우리', center: [0, 0], radius: 180,
     palette: { low: '#342f3a', high: '#473f4c', accent: '#8a5cff', rock: '#27232b', sand: '#554c54' },
     harvestPalette: { low: '#8cbf6a', high: '#b9b0c9', accent: '#c9b8ff', rock: '#a59cb4', sand: '#d8d0c0' },
+    openLook: { tint: [1.03, 0.97, 1.07], sat: 0.25, lift: 1.7, hemi: 0.9, land: 0.35 },
     fog: '#403a4a', harvestFog: '#e6e0f5', fogMul: 1.3, weather: { type: 'still', chance: 1.0 }, levelMul: 2.6,
     music: 'C', bellKey: 'bell.final',
   },

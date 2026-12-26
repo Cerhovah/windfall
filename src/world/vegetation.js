@@ -214,7 +214,7 @@ uniform float uCharFill;`)
   patchRestore(mat);
   // all nature materials share one shader variant (uniforms differ), but must not share a program
   // with plain patched materials, whose onBeforeCompile differs.
-  mat.customProgramCacheKey = () => 'nature-v3';
+  mat.customProgramCacheKey = () => 'nature-v4';
   return mat;
 }
 
