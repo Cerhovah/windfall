@@ -18,6 +18,8 @@ import * as BL from '../world/buildings.js';
 import { patchRestore, patchLandmark } from '../world/restore.js';
 import { height } from '../world/heightfield.js';
 
+/** 자유 탐험에서 화덕 둘레 돌바닥을 밝히는 배율(원래 색은 한낮에도 거의 검게 보인다). 그 밖의 마을은 그대로다. */
+const PLAZA_GAIN_OPEN = { yeommak: 2.2, iki: 3 };
 const V3 = (o) => (o ? new THREE.Vector3(o.x, o.y, o.z) : null);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const TAU = Math.PI * 2;
@@ -185,6 +187,7 @@ export const villagesSystem = {
     this._lightT = 0; this._entryT = 0; this._lightsDirty = true;
     this._interior = false;
     this.clusters = [];
+    this._plazas = [];
     this.emitters = [];
     this.cats = []; this.chickens = []; this.cloths = [];
     this.anchors = [];
@@ -299,7 +302,9 @@ export const villagesSystem = {
 
     // --- plaza (빈울 keeps its pale flagstones; native plazas are beaten earth and slag)
     const plazaHex = key === 'binul' ? '#d9cdb8' : key === 'soeul' ? '#8a6652' : key === 'iki' ? '#38423a' : key === 'bingmak' ? '#7d7f82' : '#6a665c';
+    const pv0 = B.vertexCount;
     BL.buildPlaza(B, V.plaza.x, height(V.plaza.x, V.plaza.z), V.plaza.z, V.plaza.r, plazaHex);
+    if (PLAZA_GAIN_OPEN[key]) this._plazas.push({ cluster: cl, from: pv0, to: B.vertexCount, gain: PLAZA_GAIN_OPEN[key], base: null });
 
     // --- landmarks
     for (const lm of V.landmarks) {
@@ -1038,8 +1043,21 @@ export const villagesSystem = {
     }
     this._lightsDirty = true;
   },
-  onNewGame(state, game) { this._resetSession(game); },
-  onLoad(state, game) { this._resetSession(game); },
+  onNewGame(state, game) { this._resetSession(game); this._plazaLook(state?.mode === 'open'); },
+  onLoad(state, game) { this._resetSession(game); this._plazaLook(state?.mode === 'open'); },
+  /** 자유 탐험: 화덕을 둘러싼 돌바닥의 꼭짓점 색만 밝힌다(이야기 모드로 돌아가면 원래 색). 메시와 재질은 그대로라 드로콜이 늘지 않는다. */
+  _plazaLook(open) {
+    if (!!this._plazaOpen === open) return;
+    this._plazaOpen = open;
+    for (const P of this._plazas || []) {
+      const col = P.cluster.mesh?.geometry?.attributes?.color;
+      if (!col) continue;
+      const a = P.from * 3, b = P.to * 3, arr = col.array;
+      if (!P.base) P.base = arr.slice(a, b);
+      for (let i = a; i < b; i++) arr[i] = P.base[i - a] * (open ? P.gain : 1);
+      col.needsUpdate = true;
+    }
+  },
 
   // ================================================================ public API
   /** Resolve an old Tailwind key (sallang, mulbi, guriul, mossnest, gimseorim) to the new one. */

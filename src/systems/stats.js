@@ -22,14 +22,14 @@ export const STAT_DESC = {
   dex: '가벼운 무기의 피해가 오른다. 최대 기력 +2, 기력 회복 +1.4%',
   vit: '최대 체력 +8, 방어 +2, 덜 휘청인다',
   sen: '무기 기술과 계약 기술의 피해 +4%(20을 넘으면 +2%)',
-  wil: '병 회복량 +5%, 부적 효과와 숫돌 시간 +4%, 막기 기력 소모 −1.5%(20을 넘으면 절반). 20이 되면 계약 위반 한 번을 넘긴다',
+  wil: '병 회복량 +6%, 부적 효과와 숫돌 시간 +5%, 막기 기력 소모 −2%(20을 넘으면 절반). 20이 되면 계약 위반 한 번을 넘긴다',
 };
 // ---- 자유 탐험의 감응·의지. 이야기 모드의 식은 그대로다(감응 0.04씩 끝까지, 의지는 당도와 금기만).
 /** 이 값까지는 1점이 온전한 1점, 그 위로는 절반 */
 export const OPEN_STAT_SOFT = 20;
 export const OPEN_SEN_SKILL = 0.04;
 /** 의지 1점(10 기준)이 더하는 몫. 의지 10점이 근력 10점과 비슷한 값이 되게 맞췄다(tools/economy.sim.mjs). */
-export const OPEN_WIL = { flask: 0.05, proc: 0.04, guard: 0.015 };
+export const OPEN_WIL = { flask: 0.06, proc: 0.05, guard: 0.02 };
 export function openStatPoints(v) { return Math.min(OPEN_STAT_SOFT, v) - 10 + 0.5 * Math.max(0, v - OPEN_STAT_SOFT); }
 /** 능력치 다시 나누기(자유 탐험, 화덕): 처음 한 번은 값이 없고, 그 뒤로는 은화 30 + 10 × 레벨 */
 export function respecCost(level = 1, times = 0) { return times > 0 ? 30 + 10 * Math.max(1, level | 0) : 0; }

@@ -12,9 +12,11 @@
 //   fastTravel(id), discover(id) / visit(id), unlock(id), isUnlocked(id), isVisited(id), nearSite(pos, r),
 //   placePlayer(id) (handles interior), enterSpace(site) + spawnFor(site) (used by regression before revive),
 //   mapPoints(), restoreHearthBackup(), hasHearthBackup(), openMenu(id)
+//   자유 탐험: rest(id, {until: 'morning'|'dusk'}), waitInfo(until), travelSpots(), fastTravelTo(point)
 //
 // 자유 탐험(state.mode 'open'): 화·신뢰 조건이 없다. 쉼터는 가까이(DISCOVER_R) 가면 불이 켜지고(발견 = 개방),
-// 발견한 쉼터끼리 빠른 이동한다. 메뉴는 쉬기 / 레벨 업 / 계약 / (마을 화덕) 밥·상점·대장간 / 특기 / 무기 기술 / 제작 / 빠른 이동.
+// 발견한 쉼터끼리 빠른 이동한다(발견한 전망 지점으로도 간다: pois.travelPoints). 메뉴는 쉬기 / 시간 보내기 / 레벨 업 / 계약 /
+// (화덕) 밥·흉터 치유·능력치 다시 나누기·상점·대장간 / 특기 / 무기 기술 / 제작 / 빠른 이동.
 // 마름 상점(최대 체력 결제)·이송 요청·소금 의식·하솔과 대화는 이야기 전용이라 나오지 않는다. 화폐는 은화 하나다.
 import * as THREE from 'three';
 import { height } from '../world/heightfield.js';
@@ -23,6 +25,7 @@ import { ARENAS } from '../data/landmarks.js';
 import { josa } from '../data/npcs.js';
 import { FLOORS, floorBase, infoK } from './abyss.js';
 import { isOpen } from './progress.js';
+import { patchLandmark } from '../world/restore.js';
 import {
   GeoBuilder, GlowField, Motes, Timeline, flatMat, injectStyle, HAS_DOM,
   maleumStack, byStage, hasolWhisper, sfx, addSugar, addClock, trustOf, saltOf, spendSalt,
@@ -34,8 +37,18 @@ const siteFloorY = (S) => S.floorY ?? interiorY(S.interior);
 const ch = (g) => g.state.chapter || 1;
 /** 자유 탐험: 이 거리 안으로 들어오면 쉼터가 켜진다(발견). 높이 차는 DISCOVER_DY 안. */
 export const DISCOVER_R = 28, DISCOVER_DY = 14;
-/** 화덕 id → 상점의 마을 키(items.shopList). 자유 탐험에서는 이끼사원 화덕에서도 상점이 열린다. */
-const SHOP_VILLAGE_OPEN = { yeommak: 'yeommak', smithy: 'soeul', moss: 'iki', lighthouse: 'yeommak' };
+/** 화덕 id → 상점의 마을 키(items.shopList). 자유 탐험에서는 이끼사원과 빙막 화덕에서도 상점이 열린다. */
+export const SHOP_VILLAGE_OPEN = { yeommak: 'yeommak', smithy: 'soeul', moss: 'iki', icecamp: 'bingmak', lighthouse: 'yeommak' };
+/** 자유 탐험에서 무기를 강화할 수 있는 화덕(빈울은 우체국 옆 작업대, screens._registerShops). */
+export const SMITH_SITES_OPEN = ['smithy', 'moss', 'icecamp'];
+/** 시간 보내기: 어느 시각까지 쉬는가 */
+export const REST_UNTIL = { morning: { hour: 7, name: '아침', label: '아침까지 쉬기' }, dusk: { hour: 18, name: '해 질 녘', label: '해 질 녘까지 쉬기' } };
+/** 지금(day일 hours시)부터 다음 hour시까지: { hours 걸리는 시간, day 그때의 날짜 }. 30분 안쪽이면 다음 날로 넘긴다. */
+export function untilHour(hours, day, hour) {
+  let d = hour - hours, nd = day;
+  if (d < 0.5) { d += 24; nd += 1; }
+  return { hours: d, day: nd };
+}
 
 /** GDD 14.3. unlock(g) -> bool. food = native meal served at the hearth. */
 export const SITES = [
@@ -103,6 +116,8 @@ const HASOL_LINES = [
 ];
 const HEARTH_KEY = (slot) => `windfall.hearth.v1.slot${slot}`;
 const C = { plate: '#c9ccd0', plate2: '#aeb3ba', post: '#9aa0a8', dark: '#3a3d42', core: '#7d8794', stone: '#55504a', stone2: '#46423d', log: '#3b3029', char: '#1f1b18', iron: '#2f2c2a', cloth: '#5b4a3c' };
+/** 자유 탐험의 화덕 색: 같은 모양을 낮과 밤 모두 알아보게 밝힌 것(이야기 모드는 C 그대로). */
+const C_OPEN = { ...C, stone: '#948a7c', stone2: '#7d766b', log: '#80603f', char: '#3a322c', iron: '#6f6a66', cloth: '#8a7058' };
 
 function buildLamp(b, e, x, y, z, yaw) {
   const cs = Math.cos(yaw), sn = Math.sin(yaw);
@@ -125,7 +140,7 @@ function buildLamp(b, e, x, y, z, yaw) {
   return { glow: [ax, y + 2.3, az] };
 }
 
-function buildHearth(b, x, y, z, yaw, rnd, fallen) {
+function buildHearth(b, x, y, z, yaw, rnd, fallen, C) {
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2;
     b.ball(0.32 + rnd() * 0.12, i % 2 ? C.stone : C.stone2, x + Math.sin(a) * 1.05, y + 0.16, z + Math.cos(a) * 1.05, 0, 1.2, 0.7, 1);
@@ -159,9 +174,10 @@ export const restSitesSystem = {
     this.timeline = new Timeline();
     this.menu = null;
     this.resting = false;
-    const rnd = (() => { let s = 1234; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+    const rng = () => { let s = 1234; return () => ((s = (s * 16807) % 2147483647) / 2147483647); };
+    const rnd = rng(), rndO = rng();
 
-    const lampB = new GeoBuilder(71), lampE = new GeoBuilder(72), hearthB = new GeoBuilder(73);
+    const lampB = new GeoBuilder(71), lampE = new GeoBuilder(72), hearthB = new GeoBuilder(73), hearthO = new GeoBuilder(73);
     const glow = [], embers = [];
     for (const S of SITES) {
       if (S.interior != null) S.y = siteFloorY(S);
@@ -183,7 +199,8 @@ export const restSitesSystem = {
         glow.push({ x: r.glow[0], y: r.glow[1], z: r.glow[2], color: '#cfe3ff', size: 1.8, flicker: 0.06 });
         glow.push({ x: S.x, y: S.y + 0.4, z: S.z, color: '#9fb6d8', size: 6.5, flicker: 0.04 });
       } else {
-        buildHearth(hearthB, S.x, S.y, S.z, S.yaw, rnd, !!S.fallen);
+        buildHearth(hearthB, S.x, S.y, S.z, S.yaw, rnd, !!S.fallen, C);
+        buildHearth(hearthO, S.x, S.y, S.z, S.yaw, rndO, !!S.fallen, C_OPEN);
         glow.push({ x: S.x, y: S.y + 0.45, z: S.z, color: '#ff7a2a', size: 2.4, flicker: 0.4 });
         glow.push({ x: S.x, y: S.y + 0.9, z: S.z, color: '#ff8a3a', size: 8, flicker: 0.18 });
         S.emberIdx = embers.length;
@@ -193,6 +210,11 @@ export const restSitesSystem = {
     this.lampMesh = new THREE.Mesh(lampB.build(), flatMat({ restore: true, strength: 0.4 }));
     this.lampCore = new THREE.Mesh(lampE.build(), new THREE.MeshBasicMaterial({ vertexColors: true }));
     this.hearthMesh = new THREE.Mesh(hearthB.build(), flatMat({ restore: true }));
+    // 화덕의 두 모습(색과 밤 보조광만 다르다). 메시는 하나이고 모드에 따라 갈아 끼우므로 드로콜은 그대로다.
+    this._hearthLook = {
+      story: { geometry: this.hearthMesh.geometry, material: this.hearthMesh.material },
+      open: { geometry: hearthO.build(), material: patchLandmark(flatMat({ restore: true }), { fill: 1.4, lift: 1 }) },
+    };
     for (const m of [this.lampMesh, this.lampCore, this.hearthMesh]) { m.frustumCulled = false; game.scene.add(m); }
     this.lampMesh.castShadow = this.hearthMesh.castShadow = true;
     this.glow = new GlowField(game.scene, glow, { fade: [70, 190], dayMul: 0.5 });
@@ -319,14 +341,31 @@ export const restSitesSystem = {
     return sp;
   },
 
+  /**
+   * 시간 보내기(자유 탐험). until 'morning' | 'dusk' → { ok, reason: null|'story'|'fight'|'blood', hour, day, hours(걸리는 시간), next(다음 날인가) }.
+   * 핏빛 달이 뜬 밤과 보스전 중에는 시간을 넘길 수 없다.
+   */
+  waitInfo(until) {
+    const g = this.game, U = REST_UNTIL[until], sky = g.sky;
+    if (!U || !sky) return { ok: false, reason: 'story' };
+    const day = sky.day ?? 1, T = untilHour(sky.hours ?? 12, day, U.hour);
+    const reason = !isOpen(g) ? 'story' : g.sys.bosses?.active ? 'fight' : sky.bloodMoon ? 'blood' : null;
+    return { ok: !reason, reason, hour: U.hour, day: T.day, hours: T.hours, next: T.day > day };
+  },
+
+  /** 쉬기. opts.until 'morning' | 'dusk'(자유 탐험)이면 쉰 뒤 그 시각이 된다. 'rest' 이벤트는 어느 쪽이든 한 번뿐이다. */
   async rest(id, opts = {}) {
     const g = this.game, S = this.site(id);
     if (!S || this.resting) return false;
+    const wait = opts.until ? this.waitInfo(opts.until) : null;
+    if (wait && !wait.ok) { if (wait.reason === 'blood') g.ui?.subtitle?.('핏빛 달이 뜬 밤에는 잠들 수 없다.', 3); return false; }
     if (g.sys.bosses?.active && !opts.force) { g.ui?.subtitle?.(isOpen(g) ? '보스와 싸우는 중에는 쉴 수 없다.' : '지금은 앉을 수 없다. 무언가 아직 이쪽을 보고 있다.', 3); return false; }
     this.resting = true;
     try {
       this.discover(S.id);
       if (!opts.instant) await g.ui?.fade?.(true, true);
+      // 시각은 적이 돌아오기 전에 넘긴다(밤에만 나오는 적과 날마다 돌아오는 것들이 새 시각을 본다). day를 함께 넘겨야 날짜가 실제로 간다.
+      if (wait) { const w = this.waitInfo(opts.until); g.sky.setTime(w.hour, { day: w.day }); }
       const p = g.player;
       p.hp = p.hpMax; p.stamina = p.staminaMax; p.exhaustT = 0;
       g.events.emit('player:heal', { n: p.hpMax });
@@ -336,7 +375,10 @@ export const restSitesSystem = {
       g.events.emit('rest', { site: S.id, kind: S.kind });
       sfx(g, S.kind === 'lamp' ? 'maleumChime' : 'fireCrackle', { stage: st.sys?.stage ?? 1, volume: 0.7 });
       if (!opts.instant) { await this.timeline.wait(0.5); g.ui?.fade?.(false, true); }
-      if (isOpen(g)) { if (st.rest.rests === 1) g.ui?.toast?.('쉬었다. 체력과 병이 찼고, 쓰러뜨린 적이 돌아왔다.', '', 4200); }
+      if (isOpen(g)) {
+        if (wait) g.ui?.toast?.(`${REST_UNTIL[opts.until].name}이 되었다. ${g.sky.day}일째. 체력과 병이 찼고, 쓰러뜨린 적이 돌아왔다.`, '', 4200);
+        else if (st.rest.rests === 1) g.ui?.toast?.('쉬었다. 체력과 병이 찼고, 쓰러뜨린 적이 돌아왔다.', '', 4200);
+      }
       else if (st.rest.rests === 1) {
         maleumStack(g, [
           byStage(g, ['[안내] 휴식이 완료되었습니다.', '[통지] 휴식 완료.', '[수확] 쉬어라. 익는다.']),
@@ -360,6 +402,58 @@ export const restSitesSystem = {
       // 자유 탐험: 던전 안 쉼터에서 지상으로 나오면 되살아나는 곳도 지상으로 옮긴다
       if (isOpen(g) && S.interior == null && this.lastSite()?.interior != null && g.state.rest) g.state.rest.last = S.id;
       g.events.emit('fasttravel', { site: S.id });
+      await this.timeline.wait(0.4);
+      g.ui?.fade?.(false, true);
+    } finally { this.resting = false; }
+    return true;
+  },
+
+  /** 쉼터가 아닌 빠른 이동 자리(자유 탐험): 발견한 전망 지점 [{id, name, x, z}]. 자료는 pois.travelPoints()가 준다(없으면 빈 배열). */
+  travelSpots() {
+    const g = this.game;
+    if (!isOpen(g)) return [];
+    let list = null;
+    try { list = g.sys.pois?.travelPoints?.() || null; } catch (_) { list = null; }
+    return Array.isArray(list) ? list.filter((p) => p && p.id != null && Number.isFinite(p.x) && Number.isFinite(p.z)) : [];
+  },
+  /** 표지나 바위 위가 아니라 그 옆의 평평한 땅을 고른다. */
+  _standNear(x, z) {
+    const ph = this.game.physics, hc = height(x, z);
+    let best = null, bs = Infinity;
+    for (const r of [2.6, 4]) for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2, px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r, ht = height(px, pz);
+      const y = ph.groundAt(px, pz, Math.max(ht, 0) + 1.5, 0.5).y;
+      if (!Number.isFinite(y)) continue;
+      const slope = Math.abs(height(px + 1, pz) - height(px - 1, pz)) + Math.abs(height(px, pz + 1) - height(px, pz - 1));
+      const s = Math.abs(ht - hc) + Math.abs(y - ht) * 4 + slope * 1.5 + (ht < 0.2 ? 50 : 0) + r * 0.1;
+      if (s < bs) { bs = s; best = { x: px, y: y + 0.05, z: pz }; }
+    }
+    return best || { x, y: Math.max(hc, 0) + 0.05, z };
+  },
+  /** 발견한 전망 지점으로 빠른 이동. point: travelSpots()의 항목이나 그 id. 막는 조건은 fastTravel과 같다. 'rest' 이벤트는 내지 않는다. */
+  async fastTravelTo(point) {
+    const g = this.game, id = point && typeof point === 'object' ? point.id : point;
+    const P = this.travelSpots().find((p) => p.id === id);
+    if (!P || this.resting) return false;
+    if (g.sys.bosses?.active) { g.ui?.toast?.('보스와 싸우는 중에는 빠른 이동을 할 수 없다.', '', 3000); return false; }
+    this.resting = true;
+    try {
+      await g.ui?.fade?.(true, true);
+      this.enterSpace(SITES[0]); // 던전 안이었다면 지상으로 나온다
+      const s = this._standNear(P.x, P.z);
+      g.player.teleport(s.x, s.y, s.z, Math.atan2(P.x - s.x, P.z - s.z));
+      g.rig?.snap?.(g.player);
+      // 던전에서 나왔으면 되살아나는 곳도 지상으로(이 자리에서 가장 가까운 발견한 쉼터)
+      if (g.state.rest && this.lastSite()?.interior != null) {
+        let near = null, nd = Infinity;
+        for (const S of SITES) {
+          if (S.interior != null || !this.isUnlocked(S) || !this.isVisited(S.id)) continue;
+          const d = Math.hypot(S.x - P.x, S.z - P.z);
+          if (d < nd) { nd = d; near = S; }
+        }
+        g.state.rest.last = (near || SITES[0]).id;
+      }
+      g.events.emit('fasttravel', { site: null, poi: P.id });
       await this.timeline.wait(0.4);
       g.ui?.fade?.(false, true);
     } finally { this.resting = false; }
@@ -518,6 +612,7 @@ export const restSitesSystem = {
   _renderMainOpen(items, fight) {
     const M = this.menu, g = this.game, S = M.S, st = g.state, lamp = S.kind === 'lamp';
     const ST = g.sys.stats;
+    items.push(this._btn('시간 보내기', fight ? '' : '아침이나 해 질 녘까지', () => this._renderWait(), fight));
     if (ST?.openLevelUp) {
       const can = !!ST.canLevelUp?.();
       const need = ST.need?.() ?? 0, xp = Math.round(st.essence || 0);
@@ -532,8 +627,12 @@ export const restSitesSystem = {
       const ate = st.rest.meals?.[S.id] === day;
       items.push(this._btn(ate ? `밥 — ${S.food} (먹었다)` : (M.confirmEat ? `그래도 먹는다 — ${S.food}` : `밥 — ${S.food}`), '체력 25%', () => this._eat(), ate));
       if (ST?.healScar) items.push(this._btn('흉터 치유', '은화 5', () => this._healScar(), saltOf(g) < 5));
+      if (ST?.respecInfo && ST.respec) {
+        const R = ST.respecInfo();
+        items.push(this._btn(M.confirmRespec ? `그래도 다시 나눈다 — ${R.points}점` : '능력치 다시 나누기', R.reason === 'none' ? '올린 능력치가 없다' : R.cost ? `은화 ${R.cost}` : '처음 한 번은 무료', () => this._respec(), !R.can));
+      }
       const SC = g.sys.screens;
-      if (S.id === 'smithy' && SC?.openSmith) items.push(this._btn('대장간', '은화로 강화', () => this._handOff(() => SC.openSmith())));
+      if (SMITH_SITES_OPEN.includes(S.id) && SC?.openSmith) items.push(this._btn('대장간', '은화로 강화', () => this._handOff(() => SC.openSmith())));
       const shopVillage = SHOP_VILLAGE_OPEN[S.id];
       if (shopVillage && SC?.openShop) items.push(this._btn('상점', `은화 ${Math.round(st.salt || 0).toLocaleString()}`, () => this._handOff(() => SC.openShop('native', { village: shopVillage }))));
     }
@@ -549,7 +648,7 @@ export const restSitesSystem = {
       if (!M.confirmCycle) { M.confirmCycle = true; M.note.textContent = '레벨과 장비는 처음으로 돌아간다. 부적과 그 단계, 사냥 기록, 특성은 남는다. 적의 체력과 공격이 1.4배가 되고, 조각이 더 많이 나오고, 보스마다 새 전설 부적이나 전설의 다음 단계를 준다.'; this._renderMain(); return; }
       this._handOff(() => g.sys.loot.startNextCycle());
     }, fight));
-    const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length;
+    const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length + this.travelSpots().length;
     items.push(this._btn('빠른 이동', fight ? '보스전 중에는 이동할 수 없다' : ftN ? `${ftN}곳` : '다른 쉼터를 아직 발견하지 못했다', () => this._renderTravel(), !ftN || fight));
     items.push(this._btn('떠나기', '', () => M.close()));
     M.list.replaceChildren(...items);
@@ -589,6 +688,40 @@ export const restSitesSystem = {
     M.list.replaceChildren(...items);
   },
 
+  /** 시간 보내기: 아침까지 / 해 질 녘까지. 쉬기와 똑같이 차고 돌아온다. */
+  _renderWait() {
+    const M = this.menu;
+    if (!M) return;
+    const items = [];
+    let blood = false;
+    for (const [k, U] of Object.entries(REST_UNTIL)) {
+      const w = this.waitInfo(k);
+      if (w.reason === 'blood') { blood = true; continue; }
+      items.push(this._btn(M.confirmRest ? `그래도 ${U.label.replace('쉬기', '쉰다')}` : U.label, `${w.next ? '다음 날 ' : ''}${U.hour}시 · ${Math.max(1, Math.round(w.hours))}시간`, () => this._doRest(k), !w.ok));
+    }
+    items.push(this._btn('돌아가기', '', () => { M.confirmRest = false; M.note.textContent = ''; this._renderMain(); }));
+    M.list.replaceChildren(...items);
+    if (blood) M.note.textContent = '핏빛 달이 떠 있다. 이 밤이 지나야 시간을 보낼 수 있다. 그냥 쉬는 것은 된다.';
+    else if (!M.confirmRest) M.note.textContent = '쉬기와 같다. 체력과 병이 차고, 쓰러뜨린 적이 돌아온다.';
+  },
+
+  /** 능력치 다시 나누기(화덕). 한 번 더 눌러 확정하면 점수를 돌려받고 능력치 화면이 열린다. */
+  _respec() {
+    const M = this.menu, g = this.game, ST = g.sys.stats;
+    if (!M || !ST?.respec) return;
+    const R = ST.respecInfo();
+    if (!M.confirmRespec) {
+      M.confirmRespec = true;
+      this._renderMain();
+      M.note.textContent = `올린 능력치 ${R.points}점을 모두 돌려받아 처음부터 다시 나눈다. ${R.cost ? `은화 ${R.cost}이 든다.` : '이번은 무료다. 다음부터는 은화가 든다.'} 레벨과 특기는 그대로다.`;
+      return;
+    }
+    const r = ST.respec();
+    if (!r?.ok) { M.confirmRespec = false; M.note.textContent = r?.reason === 'salt' ? '은화가 모자라다.' : '돌려받을 능력치가 없다.'; this._renderMain(); return; }
+    const S = M.S;
+    this._handOff(() => ST.openLevelUp({ onClose: () => { if (!this.menu && g.mode === 'play' && this._here(S)) this.openMenu(S.id); } }));
+  },
+
   /** contracts.wouldViolate(action) -> god id | null (taboo pre-check), with contracts.warn(god). */
   _taboo(action) {
     const C = this.game.sys.contracts;
@@ -607,6 +740,9 @@ export const restSitesSystem = {
       if (x.id === M.S.id || !this.isUnlocked(x) || !this.isVisited(x.id)) continue;
       items.push(this._btn(x.name, x.kind === 'lamp' ? '쉼터 · 흰 등' : '쉼터 · 화덕', () => { M.close(); this.fastTravel(x.id); }));
     }
+    const spots = this.travelSpots();
+    if (spots.length) items.push(h('div.sec', {}, '전망 지점'));
+    for (const p of spots) items.push(this._btn(p.name || '전망 지점', '전망 지점', () => { M.close(); this.fastTravelTo(p); }));
     items.push(this._btn('돌아가기', '', () => this._renderMain()));
     M.list.replaceChildren(...items);
   },
@@ -675,18 +811,18 @@ export const restSitesSystem = {
     try { fn(); } catch (e) { console.error('[restSites]', e); }
   },
 
-  async _doRest() {
+  async _doRest(until = null) {
     const M = this.menu;
     if (!M) return;
     if (M.S.kind === 'lamp' && !M.confirmRest && this._taboo('restLamp')) {
       M.confirmRest = true;
       M.note.textContent = '계약의 금기가 손목을 조인다. 흰 등 아래에서 쉬면 금기를 어기게 된다.';
-      this._renderMain();
+      if (until) this._renderWait(); else this._renderMain();
       return;
     }
     const id = M.S.id;
     M.close();
-    await this.rest(id);
+    await this.rest(id, until ? { until } : {});
   },
 
   _healScar() {
@@ -778,6 +914,8 @@ export const restSitesSystem = {
     if (!state.rest.last) state.rest.last = 'first';
     if (!state.rest.visited) state.rest.visited = [];
     this.menu = null; this.resting = false; this._dirty = true;
+    const L = this._hearthLook?.[state.mode === 'open' ? 'open' : 'story'];
+    if (L) { this.hearthMesh.geometry = L.geometry; this.hearthMesh.material = L.material; }
   },
 
   update(dt, game) {
