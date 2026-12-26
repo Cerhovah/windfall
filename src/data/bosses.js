@@ -35,7 +35,7 @@ export const BOSSES = {
     id: 'scale', name: "선별관 '저울'", short: '저울', epithet: '선별장', chapter: 2, quest: 'M03',
     arena: { x: -300, z: 330, r: 28 },
     // 자유 탐험: 첫 쉼터(-280, 345)와 선별장 문(-300, 300)이 안개 벽 안에 들지 않게 고원 서쪽으로 옮긴 작은 자리. mark = 도전 표식(자리 중심 기준).
-    open: { name: '저울', epithet: '낙과 들판', level: 5, hp: 1700, defense: 30, dmg: 0.6, hitCap: 30, fanOnce: true, arena: { x: -310, z: 326, r: 19 }, mark: [11, 7] },
+    open: { name: '저울', epithet: '낙과 들판', level: 5, hp: 1700, defense: 40, dmg: 0.6, hitCap: 30, fanOnce: true, arena: { x: -310, z: 326, r: 19 }, mark: [11, 7] },
     hp: 2400, poiseMax: 220, armor: 25, radius: 1.7, height: 4.4, essence: 600, rewardTrait: 'sorting_survivor', // 특성 '선별 생존자'
     walkSpeed: 1.9, turnRate: 1.6,
     phases: [{ id: 1, at: 1.0 }, { id: 2, at: 0.6 }],
@@ -182,8 +182,8 @@ export const BOSSES = {
     id: 'root', name: "마름의 심장 '뿌리'", short: '뿌리', epithet: '깊은목 B4', chapter: 10, quest: 'M22',
     // resolved at runtime from game.sys.abyss.arena(3) (B4 = abyss floor index 3); fallback mirrors abyss FLOORS[3] (GDD 14.4: y = -1000 - 260*3)
     arena: { x: 5, z: -293, r: 36, y: -1780, interior: true, floor: 3 },
-    // 자유 탐험: 단계별 체력 [창, 핵 합계(표시용), 잔향], 핵 하나의 체력, 3단계 글자 탄막(이야기 모드의 '태운 기억 수' 자리에 넣는 값)
-    open: { name: "깊은목의 '뿌리'", epithet: '깊은목 바닥', level: 17, phaseHp: [2800, 1640, 2400], coreHp: 410, defense: 0, dmg: 1.15, hitCap: 46, letters: 4, p2Hint: '핵 넷을 먼저 부숴야 한다 — 줄기는 그동안 다치지 않는다' },
+    // 자유 탐험: 단계별 체력 [창, 핵 합계(표시용), 잔향], 핵 하나의 체력, 무기가 닿는 판정 높이(줄기 판정은 끝이 둥근 긴 통이라 발치에서 1 m 넘게 물러난다: 바닥의 무기가 겉 판에 닿게 낮춘다), 3단계 글자 탄막(이야기 모드의 '태운 기억 수' 자리에 넣는 값)
+    open: { name: "깊은목의 '뿌리'", epithet: '깊은목 바닥', level: 17, phaseHp: [2800, 1640, 2400], coreHp: 410, defense: 0, hitHeight: 2.4, dmg: 1.15, hitCap: 46, letters: 4, p2Hint: '핵 넷을 먼저 부숴야 한다 — 줄기는 그동안 다치지 않는다' },
     hp: 2000, phaseHp: [2000, 2000, 1500], poiseMax: 260, armor: 999, radius: 3.6, height: 14, essence: 0,
     phases: [{ id: 1, name: '창' }, { id: 2, name: '무명' }, { id: 3, name: '잔향' }],
     cooldown: { min: 1.2, max: 2.0 },

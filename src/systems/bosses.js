@@ -661,6 +661,7 @@ class BossBase {
     this.hpMul = cm; this.cycMul = cm * (T?.dmg ?? 1);
     this.name = (this.bossId !== 'mumyeong' && T?.name) || this.def.name;
     this.hpMax = Math.round((T?.hp ?? this.def.hp) * cm); this.hp = this.hpMax;
+    this.hitHeight = T?.hitHeight; // combat이 읽는 무기 판정 높이(없으면 height)
     this.poiseMax = this._poise0 = Math.round(this.def.poiseMax * cm);
     this.poise = 0; this.broken = false; this.phase = 1;
     this.windupMul = 1; this.dmgMul = 1;
@@ -2553,6 +2554,18 @@ class RootBoss extends BossBase {
     this.game.scene.add(this.shieldMesh);
   }
   looseMeshes() { return [this.floorMesh, this.pit, this.shieldMesh, ...this.tentacles.map((t) => t.mesh)]; }
+  /** 판·핵은 싸움터 좌표로 만든다. 미리 만든 뒤에 깊은목이 다른 자리를 알려 주었으면, 처음 보이기 전에 그 자리로 다시 만든다. */
+  buildMeshes() {
+    const A = this.A, at = [A.x, A.y, A.z, A.r].join();
+    if (this.root && !this._shown && this._builtAt !== at) {
+      for (const o of [this.root, ...this.looseMeshes()]) { o.parent?.remove(o); o.traverse((n) => n.geometry?.dispose()); }
+      for (const m of this.mats) m.dispose();
+      this.mats.length = this.flashMats.length = this.panels.length = this.cores.length = this.tentacles.length = 0;
+      this.root = this.mesh = null;
+    }
+    if (!this.root) this._builtAt = at;
+    super.buildMeshes();
+  }
   onFirstShown() {
     for (const q of this.panels) physics.addCollider(q.c);
     physics.addCollider(this.catchFloor);
@@ -3171,7 +3184,7 @@ export const bossesSystem = {
     }
     const d = mode === 'open' && !B0.arena.interior && B0.open?.arena ? B0.open.arena : B0.arena;
     let a = this._arena[id];
-    if (a && (a.final || !d.interior)) return a;
+    if (a && (a.final || (!d.interior && !(a.guess && !physics.interior)))) return a;
     if (d.interior) {
       let info = null;
       try { info = this.game.sys.abyss?.arena?.(d.floor); } catch (_) { info = null; }
@@ -3180,8 +3193,11 @@ export const bossesSystem = {
       if (this.bosses.root?._shown) a.final = true;
     } else {
       const th = terrainHeight(d.x, d.z);
-      const y = physics.groundAt(d.x, d.z, th + 3, 0.5).y;
+      // 자유 탐험: 깊은목 안에서는 물리 지면이 꺼져 있어(-99999) 땅 높이로 어림하고, 밖으로 나온 뒤에 다시 잰다
+      const guess = mode === 'open' && physics.interior;
+      const y = guess ? th : physics.groundAt(d.x, d.z, th + 3, 0.5).y;
       a = { x: d.x, y, z: d.z, r: d.r, interior: false };
+      if (guess) a.guess = true;
     }
     this._arena[id] = a;
     return a;

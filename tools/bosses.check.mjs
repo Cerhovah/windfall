@@ -3,6 +3,8 @@
 // 2) headless sim with the real Walker + physics: gate trigger, fog wall colliders, attacks reach the player,
 //    phase transitions (1.2 s invulnerable), retry without intro, every boss's ending (incl. B4's two endings,
 //    B6 with 무명 ally / enemy / absent, letter barrage = burned x 3, amber shields per kept memory).
+// 3) open world: defence and effective hp, plunge cap on every part, longer repeat breaks, core quiet time, challenge label,
+//    kill-time bot (real combat), prewarm leaves no trace (same snapshots with and without it, alive / dead / loaded).
 import './_seed.mjs'; // seeded Math.random: must stay the first import
 import * as THREE from 'three';
 import { BOSSES, BOSS_ORDER, BOSS_COMMON, harvestProgressStep, letterCount, phaseForFraction, stageText } from '../src/data/bosses.js';
@@ -349,5 +351,338 @@ section('next cycle scaling');
 }
 
 ok(!Object.values(B.bosses).some((b) => !finite(b)), 'all bosses finite after sims');
+
+// ------------------------------------------------------------------ 3. open world (P5)
+// A fresh system per case (Object.create + init) with the real Walker and the real combat system.
+section('open world: values');
+const { combatSystem } = await import('../src/systems/combat.js');
+const { WEAPONS } = await import('../src/data/weapons.js');
+const inPhysics = (c) => physics.moving.includes(c) || [...physics.static.values()].some((a) => a.includes(c));
+// panels, whale and fog-wall colliders of one system leave the shared physics world
+function release(S) {
+  for (const b of Object.values(S.bosses)) b._removeColliders?.();
+  for (const q of S.bosses.root.panels) if (q.c._cells) physics.removeCollider(q.c);
+  if (S.bosses.root.catchFloor?._cells) physics.removeCollider(S.bosses.root.catchFloor);
+  for (const w of Object.values(S.walls)) w.open(0);
+  S.bosses.neulbom._removeUpdraft?.();
+  physics.interior = false;
+}
+if (B.active) B.abort('test');
+release(B);
+function world({ mode = 'open', level = 5, weapon = 'pipe', lv = 0, str = 12, dex = 10, abyss = null } = {}) {
+  const ev = new EventBus(), list = [], emitted = [];
+  const emit = ev.emit.bind(ev); ev.emit = (t, p) => { emitted.push(t); return emit(t, p); };
+  const g = {
+    THREE, events: ev, scene: new THREE.Scene(), physics, mode: 'play', cutsceneDepth: 0, hudVisible: true, settings: {}, saves: 0,
+    state: {
+      mode, ripen: level, flags: {}, sys: { stage: 1 }, origin: { nameLetters: ['정', '다', '온'], burnedLetters: [] }, stats: { str, dex, vit: 10 },
+      gear: { weapons: [{ id: weapon, lv }] }, skillPick: { [weapon]: 0 }, progress: { bosses: {} }, memories: {}, contracts: { slots: [] },
+    },
+    flag(k) { return this.state.flags[k]; }, setFlag(k, v = true) { this.state.flags[k] = v; },
+    rig: { playShot() {}, stopShot() {}, shake() {}, punchZoom() {}, kick() {} }, ui: { toast() {}, showBanner() {}, subtitle() {} }, audio: { sfx() {} }, hitstop() {}, save() { this.saves++; },
+    sys: {
+      items: { currentWeaponId: () => weapon },
+      stats: { derived: { hpMax: 1e6, staminaMax: 100, poise: 8, defense: 0, str, dex }, addEssence() {}, addSalt() {} },
+      enemies: {
+        register(e) { if (!list.includes(e)) list.push(e); }, unregister(e) { const i = list.indexOf(e); if (i >= 0) list.splice(i, 1); }, spawn() { return null; },
+        hittables: () => list.filter((e) => e.alive !== false), applyHit: (e, h) => e.applyHit(h),
+        findExecutable(p, yaw, range) { return list.find((e) => e.alive && e.broken && Math.hypot(e.pos.x - p.x, e.pos.z - p.z) - (e.radius || 0) < range) || null; },
+      },
+    },
+  };
+  if (abyss) g.sys.abyss = abyss;
+  const w = new Walker(ev); w.game = g; g.player = w;
+  const S = Object.create(B); S.active = null; S.pendingChoice = null; S._warm = null; S._fogWarm = null; S._arenaMode = undefined; S._evac = false;
+  S.init(g); g.sys.bosses = S;
+  combatSystem.init(g); g.sys.combat = combatSystem;
+  const run = (sec, each) => { const n = Math.round(sec / DT); for (let i = 0; i < n; i++) { w.step(DT); combatSystem.fixed(DT, g); S.fixed(DT, g); if (i % 2 === 0) S.update(DT * 2, g); if (each?.(i * DT) === true) return true; } return false; };
+  // puts the player at the rim of the arena and brings the boss to the fight state
+  const enter = (id) => {
+    const A = S.arenaOf(id); physics.interior = A.interior; S.bosses[id].ensureBuilt();
+    w.teleport(A.x, A.interior ? A.y + 0.05 : physics.groundAt(A.x, A.z - A.r + 3, 9999).y, A.z - A.r + 3, 0); w.hp = w.hpMax;
+    S.start(id, { short: true }); run(0.8); return S.bosses[id];
+  };
+  return { g, w, S, run, enter, emitted, list };
+}
+const targetsOf = (b) => [b, ...(b.plateParts || []), ...(b.parts || []).filter((p) => p.applyHit && p !== b), ...(b.cores || [])].filter((v, i, a) => a.indexOf(v) === i);
+
+{ // story values are the old ones; the open values follow the data and rise from boss to boss
+  const st = world({ mode: 'story' }), op = world();
+  const STORY = { scale: [2400, 220], neulbom: [3400, 300], minkyu: [2400, 200], root: [2000, 260] };
+  const eff = {};
+  for (const id of BOSS_ORDER) {
+    const b = st.S.bosses[id], o = op.S.bosses[id]; b.resetStats(); o.resetStats();
+    ok(b.hpMax === STORY[id][0] && b.poiseMax === STORY[id][1], `story ${id}: hp ${b.hpMax}, poise ${b.poiseMax}`);
+    ok(targetsOf(b).every((t) => t.defense === 0), `story ${id}: no defence on the boss or any part`);
+    ok(b.hitHeight == null, `story ${id}: weapon hit volume unchanged`);
+    const def = BOSSES[id].open.defense;
+    ok(targetsOf(o).every((t) => t.defense === def), `open ${id}: defence ${def} on the boss and every part`);
+    ok(o.poiseMax === STORY[id][1], `open ${id}: the first break needs the same poise`);
+    const mit = combatSystem._enemyMit(o, { kind: 'light' });
+    ok(Math.abs(mit - def / (def + 60)) < 1e-9, `open ${id}: combat reads the defence (${mit})`);
+    const pool = id === 'root' ? BOSSES.root.open.phaseHp[0] + BOSSES.root.cores.count * BOSSES.root.open.coreHp + BOSSES.root.open.phaseHp[2] : o.hpMax;
+    eff[id] = Math.round(pool / (1 - mit));
+  }
+  ok(st.S.bosses.root.def.phaseHp.join() === '2000,2000,1500' && st.S.bosses.root.cores.length === 0, 'story root phase pools');
+  st.S.bosses.root.buildMeshes(); st.S.bosses.root.resetStats();
+  ok(st.S.bosses.root.cores.length === 4 && st.S.bosses.root.cores.every((c) => c.hpMax === BOSSES.root.cores.hp && c.defense === 0), `story root cores: ${BOSSES.root.cores.hp} hp, defence 0`);
+  op.S.bosses.root.buildMeshes(); op.S.bosses.root.resetStats();
+  ok(op.S.bosses.root.cores.every((c) => c.hpMax === 410) && BOSSES.root.open.phaseHp[1] === 4 * 410, 'open root cores: 410 hp each, the bar shows their sum');
+  ok(BOSSES.scale.open.hp === 1700 && BOSSES.scale.open.hitCap === 30 && BOSSES.scale.open.defense >= 20 && BOSSES.scale.open.defense <= 40, `open scale: hp 1700, hitCap 30, defence ${BOSSES.scale.open.defense}`);
+  ok(eff.scale < eff.neulbom && eff.neulbom < eff.minkyu && eff.minkyu < eff.root && eff.root > 4 * 1700, 'effective hp rises: ' + JSON.stringify(eff));
+  console.log('  effective hp', JSON.stringify(eff));
+  release(st.S); release(op.S);
+}
+
+section('open world: plunge cap');
+{
+  const POISE = 60;
+  // the strongest plunge P3 can send: x3.2 of a late weapon, already reduced by combat (boss x0.85, defence)
+  const send = (o, mul) => { const ap = combatSystem.weaponAP(), d = o.defense; return ap * mul * 0.85 * (1 - d / (d + 60)); };
+  for (const id of BOSS_ORDER) {
+    const W0 = world({ level: 17, weapon: 'mace', lv: 4, str: 18 });
+    const b = W0.enter(id); if ('parryCd' in b) b.parryCd = 99;
+    if (id === 'root') { b.applyHit({ dmg: b.hp + 1, poiseDmg: 0, kind: 'heavy', bossReduced: true }); W0.run(1.6); ok(b.phase === 2 && b.state === 'fight', 'root P2 for the core plunges'); }
+    const list = targetsOf(b).filter((t) => t.alive !== false && !(id === 'root' && t === b));
+    ok(list.length >= { scale: 3, neulbom: 7, minkyu: 1, root: 4 }[id], `${id}: ${list.length} targets take the plunge`);
+    for (const t of list) for (const [label, dmg] of [['x3.2', send(t, 3.2)], ['absurd', 1e5]]) {
+      b.time += 2; b.hp = b.hpMax; b.poise = 0; b.broken = false; b.rollT = 0; if (t.owner && 'dead' in t) t.hp = t.hpMax;
+      const h0 = id === 'root' ? t.hp : b.hp;
+      const r = t.applyHit({ dmg, poiseDmg: POISE, kind: 'plunge', source: 'player', bossReduced: true });
+      const lost = h0 - (id === 'root' ? t.hp : b.hp), part = t === b || id === 'root' ? 1 : (t.dmgMul ?? 1) * (t.plungeMul ?? 1);
+      ok(lost > 0 && lost <= b.hpMax * 0.12 + 1e-6 && lost <= send(t, 2.0) * part + 1e-6 && Math.abs(r.dmg - lost) < 1e-6, `${id} ${t.partId || t.id} plunge ${label}: ${lost.toFixed(1)} of ${b.hpMax} (part x${part.toFixed(2)})`);
+    }
+    // a small plunge is not raised to the cap
+    { const t = list[0]; b.time += 2; b.hp = b.hpMax; if (id === 'root') t.hp = t.hpMax; const h0 = id === 'root' ? t.hp : b.hp; t.applyHit({ dmg: 10, poiseDmg: 0, kind: 'plunge', source: 'player', bossReduced: true }); ok(Math.abs(h0 - (id === 'root' ? t.hp : b.hp) - 10 * (t.dmgMul ?? 1) * (t.plungeMul ?? 1)) < 1e-6, `${id}: a weak plunge keeps its own damage`); }
+    // one plunge over several overlapping parts is still one blow (strongest part only), the next plunge counts again
+    if (id !== 'root' && list.length > 1) {
+      b.time += 2; b.hp = b.hpMax; b.poise = 0; b.broken = false;
+      const dmg = send(b, 2.0);
+      for (const t of list) t.applyHit({ dmg, poiseDmg: POISE, kind: 'plunge', source: 'player', bossReduced: true });
+      const one = b.hpMax - b.hp, best = Math.max(...list.map((t) => Math.min(b.hpMax * 0.12, dmg * (t.dmgMul ?? 1) * (t.plungeMul ?? 1))));
+      ok(Math.abs(one - best) < 1e-6 && b.poise <= POISE + 1e-6, `${id}: ${list.length} parts in one plunge take ${one.toFixed(0)} (best part ${best.toFixed(0)}), poise ${b.poise}`);
+      b.time += 1; const h1 = b.hp; list[0].applyHit({ dmg, poiseDmg: 0, kind: 'plunge', source: 'player', bossReduced: true });
+      ok(b.hp < h1, `${id}: the next plunge lands`);
+    }
+    release(W0.S);
+  }
+  // from full health to death with nothing but the strongest possible plunges
+  for (const id of BOSS_ORDER) {
+    const W0 = world({ level: 17, weapon: 'mace', lv: 4, str: 18 });
+    const b = W0.enter(id); let n = 0;
+    for (let i = 0; i < 200 && b.alive; i++) {
+      if ('parryCd' in b) { b.parryCd = 99; b.rollT = 0; }
+      const t = id === 'neulbom' ? b.parts.find((p) => p.partId === 'blowhole') : id === 'root' && b.phase === 2 ? b.cores.find((c) => c.alive) : b;
+      const r = t?.applyHit({ dmg: 1e5, poiseDmg: POISE, kind: 'plunge', source: 'player', bossReduced: true });
+      if (r && r.dmg > 0) n++;
+      W0.w.hp = W0.w.hpMax; W0.run(0.7);
+    }
+    ok(!b.alive && n >= 9, `${id}: ${n} plunges from full health to the end`);
+    release(W0.S);
+  }
+  { // story mode: no cap, no merging
+    const W0 = world({ mode: 'story', weapon: 'mace', lv: 4, str: 18 }); W0.g.setFlag('boss.neulbom.open', true);
+    const b = W0.enter('neulbom'), t = b.parts.find((p) => p.partId === 'blowhole'), mul = (t.dmgMul ?? 1) * t.plungeMul;
+    for (let i = 0; i < 2; i++) { const h0 = b.hp; t.applyHit({ dmg: 200, poiseDmg: 0, kind: 'plunge', bossReduced: true }); ok(Math.abs(h0 - b.hp - 200 * mul) < 1e-6 && 200 * mul > b.hpMax * 0.12, `story: blowhole plunge takes ${(h0 - b.hp).toFixed(0)} as before`); }
+    release(W0.S);
+  }
+}
+
+section('open world: repeated breaks, cores, label');
+for (const mode of ['open', 'story']) {
+  const W0 = world({ mode }); W0.g.setFlag('boss.scale.open', true);
+  const b = W0.enter('scale'), seen = [];
+  for (let k = 0; k < 3; k++) {
+    const need = b.poiseMax; seen.push(need);
+    b.applyHit({ dmg: 0, poiseDmg: need - 1, kind: 'heavy', bossReduced: true }); ok(!b.broken, `${mode}: ${need - 1} poise does not break it`);
+    b.applyHit({ dmg: 0, poiseDmg: 1, kind: 'heavy', bossReduced: true }); ok(b.broken, `${mode}: break ${k + 1} at ${need}`);
+    W0.w.hp = W0.w.hpMax; W0.run(BOSS_COMMON.breakTime + 0.2); b.poise = 0; b.cancelAct();
+    ok(!b.broken, `${mode}: it recovers from break ${k + 1}`);
+  }
+  ok(seen.join() === (mode === 'open' ? '220,264,317' : '220,220,220'), `${mode}: poise per break ${seen.join()}`);
+  W0.S.abort('test'); W0.S.start('scale', { short: true });
+  ok(b.poiseMax === 220, `${mode}: a new fight starts from 220 again`);
+  release(W0.S);
+}
+for (const mode of ['open', 'story']) {
+  const W0 = world({ mode, level: 17 }); W0.g.setFlag('boss.root.open', true); W0.g.setFlag('mumyeong.ally', true);
+  const b = W0.enter('root');
+  b.applyHit({ dmg: b.hp + 1, poiseDmg: 0, kind: 'heavy', bossReduced: true });
+  const live = () => b.tentacles.filter((t) => t.state !== 'off').length;
+  W0.run(20, () => { W0.w.hp = W0.w.hpMax; return b.phase === 2 && b.state === 'fight' && live() > 0; });
+  ok(live() > 0, `${mode} root P2: tentacles come up`);
+  b.tentT = 0.05;
+  const n0 = live();
+  b.cores[0].applyHit({ dmg: 1e4, kind: 'heavy', bossReduced: true });
+  if (mode === 'open') {
+    ok(b.cores[0].dead && live() === 0 && b.tentacles.every((t) => !t.mesh?.visible), 'open: a destroyed core clears the tentacles');
+    let first = null; W0.run(12, (t) => { W0.w.hp = W0.w.hpMax; if (live() > 0) { first = t; return true; } return false; });
+    ok(first != null && first >= BOSS_COMMON.openCoreQuiet - 0.05 && first < 9, `open: the next tentacle comes ${first?.toFixed(2)} s later (>= 3)`);
+  } else ok(b.cores[0].dead && live() === n0 && b.tentT < 0.1, 'story: tentacles do not care about a destroyed core');
+  release(W0.S);
+}
+{
+  const label = (id, level, dead) => { const W0 = world({ level }); if (dead) W0.g.setFlag(`boss.${id}.dead`, true); return W0.S.challengeLabel(id); };
+  ok(label('scale', 5) === '보스에 도전한다: 저울 · 권장 레벨 5 · 지금 레벨 5', 'label: ' + label('scale', 5));
+  ok(label('scale', 3) === '보스에 도전한다: 저울 · 권장 레벨 5 · 지금 레벨 3', 'label, two levels under: ' + label('scale', 3));
+  ok(label('scale', 2) === '보스에 도전한다: 저울 · 권장 레벨 5 · 지금 레벨 2 · 위험', 'label, three levels under: ' + label('scale', 2));
+  ok(label('minkyu', 14, true) === '보스에 다시 도전한다: 탁민규 · 권장 레벨 13 (보상 25%) · 지금 레벨 14', 'rematch label: ' + label('minkyu', 14, true));
+  for (const id of BOSS_ORDER) ok(label(id, 1).startsWith('보스에 도전한다: ') && label(id, 1).endsWith('위험') && !label(id, BOSSES[id].open.level).includes('위험'), `${id}: the danger word depends on the level`);
+}
+
+{ // a save made in the abyss: the first question about an outdoor arena comes while the outdoor ground is switched off
+  const W0 = world(), { S, w, g } = W0;
+  physics.interior = true; w.teleport(5, -1000, -100, 0); S.update(1 / 60, g);
+  const y0 = S.arenaOf('scale').y;
+  physics.interior = false;
+  const A = S.arenaOf('scale'), y = physics.groundAt(A.x, A.z, 9999).y;
+  ok(Math.abs(y0 - y) < 3 && Math.abs(A.y - y) < 0.6 && S.arenaOf('scale') === A, `arena height after leaving the abyss: ${A.y.toFixed(1)} (ground ${y.toFixed(1)}, guessed ${y0.toFixed(1)} inside)`);
+  W0.enter('scale'); W0.run(0.5);
+  ok(S.active === S.bosses.scale && S.bosses.scale.state === 'fight', 'the fight is not called off for being far away');
+  release(S);
+}
+
+section('open world: kill times (bot)');
+// full: never hurt and always in reach, spends every bit of stamina. Otherwise it swings `burst` times, steps back for `rest`
+// seconds, leaves tentacle circles, rolls away from projectiles, walks from core to core and executes on breaks.
+function botFight(id, o) {
+  const { g, w, S, run, enter } = world(o);
+  void run;
+  const R = { t: 0, breaks: 0, taken: 0 };
+  if (o.full) combatSystem.hitPlayer = () => ({ result: 'ignored', dmg: 0 }); else delete combatSystem.hitPlayer;
+  let rest = 0, burst = 0, rollCd = 0, off = 0, blocked = 0, swings = 0, landed = 0, last = null;
+  g.events.on('boss:broken', () => R.breaks++);
+  g.events.on('player:hurt', (e) => { R.taken += e.dmg; });
+  g.events.on('player:attack', () => { if (swings > 0 && landed === 0) off = Math.min(1.4, off + 0.35); swings++; landed = 0; if (o.burst && ++burst >= o.burst) { burst = 0; rest = o.rest; } });
+  g.events.on('combat:hit', (e) => { if (e.src === w) landed++; });
+  const b = enter(id), P = o.policy || 'skill+light';
+  for (let i = 0; R.t < 600 && b.alive; i++, R.t += DT) {
+    const p = w.pos, inp = w.input; inp.move.x = inp.move.y = 0; inp.sprint = false;
+    rollCd -= DT; if (w.state !== 'attack') rest -= DT;
+    if (b.state === 'fight') {
+      let tgt = null, bd = Infinity, flee = null, roll = false;
+      for (const e of g.sys.enemies.hittables()) {
+        if ((id === 'root' && b.phase === 2 && !b.cores.includes(e)) || Math.abs(e.pos.y - p.y) > 3) continue;
+        const d = Math.hypot(e.pos.x - p.x, e.pos.z - p.z) - (e.radius || 0.5); if (d < bd) { bd = d; tgt = e; }
+      }
+      if (!o.full) {
+        for (const t of b.tentacles || []) if (t.state === 'tele' && t.t > 0.25 && Math.hypot(t.x - p.x, t.z - p.z) < 2.9) flee = Math.atan2(p.x - t.x, p.z - t.z);
+        for (const pool of [S.blades, S.paper, S.letters]) for (const it of pool.items) {
+          if (!it.alive || it.delay > 0 || it.spent) continue;
+          const dx = p.x - it.p.x, dz = p.z - it.p.z, tt = (dx * it.v.x + dz * it.v.z) / ((it.v.x ** 2 + it.v.z ** 2) || 1);
+          if (tt > 0 && tt < 0.16 && Math.hypot(dx - it.v.x * tt, dz - it.v.z * tt) < it.r + 0.5 && Math.abs(it.p.y + it.v.y * tt - p.y - 0.9) < 1.6) roll = true;
+        }
+      }
+      const free = w.state === 'idle' || w.state === 'move' || (w.state === 'attack' && w.attack?.phase === 'recovery');
+      if (roll && rollCd <= 0 && w.stamina > 22) { inp.dodgePressed = true; rollCd = 0.6; inp.camYaw = tgt ? Math.atan2(tgt.pos.x - p.x, tgt.pos.z - p.z) + Math.PI / 2 : 0; inp.move.y = 1; }
+      else if (flee != null) { inp.camYaw = flee; inp.move.y = 1; }
+      else if (tgt) {
+        if (tgt !== last) { last = tgt; off = 0; swings = 0; }
+        if (w.state === 'move') blocked = Math.hypot(w.vel.x, w.vel.z) < 0.4 && bd < 3 ? blocked + DT : 0;
+        inp.camYaw = Math.atan2(tgt.pos.x - p.x, tgt.pos.z - p.z);
+        if (tgt.broken && bd < 2) { off = 0; swings = 0; if (free) inp.interactPressed = true; }
+        else if (rest > 0) { if (bd < 4 && (w.state === 'idle' || w.state === 'move')) { inp.camYaw += Math.PI; inp.move.y = 1; } }
+        else if (bd > (blocked > 0.25 ? 9 : WEAPONS[o.weapon || 'pipe'].light[0].reach - 0.1 - off)) { if (w.state === 'idle' || w.state === 'move') inp.move.y = 1; inp.sprint = bd > 6 && w.stamina > 40; }
+        else if (free && !w.buffer) {
+          const L = w.weapon.light[(w.attack || w.comboT > 0) ? (w.combo + 1) % w.weapon.light.length : 0], spare = o.full ? 0 : 22;
+          if (P.includes('skill') && w.skillCd <= 0 && w.stamina >= w.skill.stamina + spare) inp.skillPressed = true;
+          else if (P.includes('skill') && w.skillCd < 0.8 && w.skillCd > 0) { /* stamina for the skill */ }
+          else if (P.includes('light') && w.stamina >= L.stamina + spare) inp.attackLPressed = true;
+          else if (P.includes('heavy') && w.stamina >= w.weapon.heavy.stamina + spare) inp.attackHPressed = true;
+        }
+      }
+    }
+    if (o.full) { w.hp = w.hpMax; if (w.state === 'hitstun') w.stunT = 0; }
+    w.step(DT); combatSystem.fixed(DT, g); S.fixed(DT, g); if (i % 2 === 0) S.update(DT * 2, g);
+  }
+  delete combatSystem.hitPlayer;
+  R.dead = !b.alive;
+  release(S);
+  return R;
+}
+{
+  const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1], clock = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  const times = {};
+  const go = (name, id, n, o) => { const rs = Array.from({ length: n }, () => botFight(id, o)); ok(rs.every((r) => r.dead), `${name}: the bot wins`); times[name] = med(rs.map((r) => r.t)); console.log(`  ${name}: ${rs.map((r) => r.t.toFixed(0)).join(' / ')} s, damage taken ${med(rs.map((r) => r.taken)).toFixed(0)}`); return rs; };
+  const L5 = { level: 5, weapon: 'pipe', lv: 0, str: 12, dex: 10 };
+  const all = [...go('scale L5 pipe+0, light', 'scale', 5, { ...L5, full: true, policy: 'light' }), ...go('scale L5 pipe+0, skill+light', 'scale', 5, { ...L5, full: true }), ...go('scale L5 pipe+0, heavy', 'scale', 5, { ...L5, full: true, policy: 'heavy' })];
+  const T = med(all.map((r) => r.t));
+  ok(T >= 45 && T <= 75, `scale at level 5 with the +0 pipe, full uptime: ${T.toFixed(1)} s (45-75)`);
+  const slow = { burst: 2, rest: 2.5 }, mace = { weapon: 'mace', dex: 10 };
+  go('scale L5 pipe+0, unhurried', 'scale', 1, { ...L5, ...slow });
+  go('neulbom L9 mace+2, unhurried', 'neulbom', 1, { ...mace, ...slow, level: 9, lv: 2, str: 14 });
+  go('minkyu L13 mace+3, unhurried', 'minkyu', 1, { ...mace, ...slow, level: 13, lv: 3, str: 16 });
+  go('root L17 mace+4, full', 'root', 1, { ...mace, level: 17, lv: 4, str: 18, full: true });
+  const r4 = Math.max(...go('root L17 mace+4, unhurried', 'root', 2, { ...mace, ...slow, level: 17, lv: 4, str: 18 }).map((r) => r.t));
+  const r0 = Math.max(...go('root L17 mace+0, unhurried', 'root', 2, { ...mace, ...slow, level: 17, lv: 0, str: 18 }).map((r) => r.t));
+  ok(r4 <= 300, `root with mace +4: ${clock(r4)} (<= 5:00)`);
+  ok(r0 <= 360, `root with mace +0: ${clock(r0)} (<= 6:00)`);
+  ok(times['root L17 mace+4, unhurried'] > times['scale L5 pipe+0, unhurried'], 'the last boss takes longer than the first one');
+}
+
+section('prewarm equivalence');
+{
+  const spot = { early: { x: 5, y: -1780, z: -293, r: 36 }, real: { x: 9, y: -1772, z: -288, r: 34 } }; // the abyss answers with another place once its floor is laid
+  const snap = ({ S, g, w }) => {
+    const o = { pending: S.pendingChoice?.id || null, flags: JSON.stringify(g.state.flags), saves: g.saves, hp: Math.round(w.hp) };
+    for (const id of BOSS_ORDER) {
+      const b = S.bosses[id], a = S._arena[id];
+      o[id] = [b.state, b.alive, b.dead, !!b._shown, !!b.root?.visible, b.pos.toArray().map((v) => +v.toFixed(3)).join(), +b.yaw.toFixed(3), b.hp, b.hpMax, b.poiseMax, b.choice ?? null, b.sinkT ?? null, !!b._colAdded, !!a?.final, a ? [a.x, a.y, a.z, a.r].map((v) => +v.toFixed(3)).join() : null, !!S.walls[id]?.closed, !!S._marks[id]?.visible].join('|');
+    }
+    const R = S.bosses.root;
+    o.floor = [!!R.floorBuilt, !!R.floorMesh?.visible, !!R.pit?.visible, R.panels.filter((q) => inPhysics(q.c)).length, !!(R.catchFloor && inPhysics(R.catchFloor)), R.panels.length && R._shown ? R.panels[0].c.y : null].join('|');
+    return JSON.stringify(o);
+  };
+  const colliders = () => { let n = physics.moving.length; for (const a of physics.static.values()) n += a.length; return n; };
+  // life: 'alive' | 'dead' | 'loaded' (a save with the boss alive) | 'loadedDead'; warm: null | 'before' (before onLoad) | 'after'
+  const play = (mode, id, life, choice, warm) => {
+    const abyss = { cur: spot.early, arena() { return this.cur; }, entry: () => null };
+    const W0 = world({ mode, abyss }), { S, g, w, run } = W0, out = [];
+    const dead = life === 'dead' || life === 'loadedDead';
+    const flags = () => { g.setFlag(`boss.${id}.open`, true); if (dead) { g.setFlag(`boss.${id}.dead`, true); if (choice) g.setFlag(`boss.${id}.choice`, choice); } };
+    const doWarm = () => {
+      const f0 = JSON.stringify(g.state), e0 = W0.emitted.length, c0 = colliders(), s0 = g.saves, a0 = JSON.stringify(S._arena);
+      const vis0 = new Map(); g.scene.traverse((n) => vis0.set(n, n.visible));
+      const back = S.prewarm(g);
+      ok(typeof back === 'function' && S.prewarm(g) === back, `prewarm ${mode} ${id} ${life}: returns one restore function`);
+      ok(BOSS_ORDER.every((k) => S.bosses[k].root?.visible && !S.bosses[k]._shown), `prewarm ${mode} ${id} ${life}: every boss is built, none is marked as shown`);
+      back(); back();
+      let wrong = 0; g.scene.traverse((n) => { if (n !== g.scene && vis0.has(n) && n.visible !== vis0.get(n)) wrong++; });
+      ok(wrong === 0 && g.scene.children.every((n) => vis0.has(n) || !n.visible || n.isInstancedMesh), `prewarm ${mode} ${id} ${life}: restore hides what it built`);
+      ok(JSON.stringify(g.state) === f0 && W0.emitted.length === e0 && colliders() === c0 && g.saves === s0 && JSON.stringify(S._arena) === a0, `prewarm ${mode} ${id} ${life}: no state, event, collider, save or arena change`);
+    };
+    if (life.startsWith('loaded')) { if (warm === 'before') doWarm(); flags(); S.onLoad(g.state, g); if (warm === 'after') doWarm(); out.push(snap(W0)); }
+    else { flags(); if (warm) doWarm(); if (dead) S.bosses[id].reset(); out.push(snap(W0)); }
+    const go = (near) => {
+      abyss.cur = spot.real; // the floor is laid when the player gets there
+      const inside = id === 'root' && near, A = id === 'root' ? spot.real : S.arenaOf(id);
+      physics.interior = inside;
+      w.teleport(near ? A.x : A.x + 900, near && inside ? A.y + 0.05 : undefined, near ? A.z - A.r - 6 + (inside ? 9 : 0) : A.z + 900, 0); w.iframe = 99;
+      S.update(1 / 60, g); out.push(snap(W0)); run(0.1); out.push(snap(W0));
+    };
+    go(true); go(false); go(true);
+    if (!dead) {
+      S.start(id, { short: true }); run(0.3); out.push(snap(W0));
+      S.abort('test'); run(0.1); out.push(snap(W0));
+    }
+    S.onLoad(g.state, g); out.push(snap(W0)); go(true); // the same page loads a save again after the boss was shown
+    const r = { out, ev: W0.emitted.filter((t) => t.startsWith('boss:')).join() };
+    release(S);
+    return r;
+  };
+  const diff = (a, b) => { const x = JSON.parse(a), y = JSON.parse(b || '{}'); return Object.keys(x).filter((k) => x[k] !== y[k]).map((k) => `\n     ${k}: ${x[k]}  ->  ${y[k]}`).join(''); };
+  let n = 0;
+  for (const mode of ['open', 'story']) for (const id of BOSS_ORDER) for (const [life, choice] of [['alive'], ['dead'], ['loaded'], ['loadedDead'], ...(id === 'neulbom' ? [['loadedDead', 'end'], ['dead', 'sleep']] : [])]) {
+    const cold = play(mode, id, life, choice, null);
+    for (const warm of life.startsWith('loaded') ? ['before', 'after'] : ['before']) {
+      const hot = play(mode, id, life, choice, warm);
+      const at = cold.out.findIndex((s, i) => s !== hot.out[i]);
+      ok(at < 0 && cold.ev === hot.ev, `prewarm ${mode} ${id} ${life}${choice ? ' ' + choice : ''} (${warm}): ${at < 0 ? 'events' : 'step ' + at + diff(cold.out[at], hot.out[at])}`);
+      n += cold.out.length;
+    }
+    if (id === 'root') ok(cold.out.some((s) => s.includes('9,-1772,-288,34') && JSON.parse(s).root.includes('|true|9,-1772')), `cold ${mode} root ${life}: the arena becomes final at the real place`);
+  }
+  console.log(`  ${n} snapshots compared`);
+}
 console.log(`\n${checks - fails}/${checks} checks passed`);
 process.exit(fails ? 1 : 0);
