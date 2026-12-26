@@ -111,6 +111,7 @@ villagesSystem.init(game);
 game.sys.villages = villagesSystem;
 N.init(game);
 const C = N.cover;
+const ROWS = C.rowsPerFrame; // the shipped slice sizes: the glide below measures these, not a copy of them
 const VISIBLE = 105; // the farthest fade distance of any ground cover (nature.js reedMat)
 const cellDist = (i, j, x, z) => Math.hypot(Math.max(-HALF + i * 128 - x, 0, x - (-HALF + i * 128 + 128)), Math.max(-HALF + j * 128 - z, 0, z - (-HALF + j * 128 + 128)));
 /** Is every ground-cover cell that can hold a visible plant there? */
@@ -120,8 +121,8 @@ const coverComplete = (x, z) => {
 };
 
 function glide(T, sliced, own = () => false) {
-  T.sliceMs = sliced ? 1.5 : 0;
-  C.rowsPerFrame = sliced ? 8 : 64;
+  T.sliceMs = sliced ? SLICE : 0;
+  C.rowsPerFrame = sliced ? ROWS : 64;
   C.cells.clear(); C._job = null; C.dirty = true;
   T.buildAll(...pts[0]);
   camera.position.set(pts[0][0], height(...pts[0]) + 25, pts[0][1]);
@@ -147,7 +148,8 @@ function glide(T, sliced, own = () => false) {
 }
 const line = (name, a) => { const s = [...a].sort((p, q) => p - q); console.log(`  ${name.padEnd(26)} max ${s.at(-1).toFixed(1)}  p99 ${s[Math.floor(s.length * 0.99)].toFixed(1)}  frames > ${LIMIT} ms: ${s.filter((v) => v > LIMIT).length}`); return s.at(-1); };
 
-const T = new Terrain(scene);
+const T = new Terrain(scene), SLICE = T.sliceMs;
+ok(SLICE > 0 && SLICE <= 1.5 && ROWS === 8, `terrain slice ${SLICE} ms, ground cover ${ROWS} rows per frame`);
 const before = glide(T, false);
 console.log(`60 s glide, ${SPEED} m/s, regions ${[...before.regs].join(', ')}`);
 ok(before.regs.size >= 3, 'the glide crosses three regions');
@@ -194,7 +196,7 @@ console.log(`  the finest LOD ring was complete to ${(230 - last.worst).toFixed(
   ok(!!J, 'a job is running');
   for (let i = 0; i < 40 && S._active === J; i++) S.update(x -= 4, 330); // turn back before it is finished
   ok(S.stats.dropped === 1 && S._active !== J && J.stage === 0 && J.node.lod !== J.lod, 'a job is dropped when its chunk is no longer wanted');
-  S.sliceMs = 1.5;
+  S.sliceMs = SLICE;
   // teleport: whole chunks per frame, the ground around the arrival point is fine within a second
   let fr = 0;
   do { S.update(600, -300); fr++; } while (!S._settled && fr < 600);
@@ -206,7 +208,7 @@ console.log(`  the finest LOD ring was complete to ${(230 - last.worst).toFixed(
 
 // ---------------------------------------------------------------- ground cover: identical plants
 {
-  C.rowsPerFrame = 8;
+  C.rowsPerFrame = ROWS;
   const cells = [[4, 11], [12, 13], [3, 5], [7, 3]];
   const sliced = cells.map(([i, j]) => C._begin(i, j));
   for (let left = 1; left;) { left = 0; for (const J of sliced) if (J.gz < 64) { C._advance(J, 5); left = 1; } } // in turns
