@@ -729,7 +729,10 @@ export const screensSystem = {
     if (isOpen(game)) for (const id of (gear.owned?.lamps || []).filter((x) => x !== gear.armor?.lamp && A5.LAMPS[x])) {
       asec.appendChild(h('div.tw-row.opt', {}, h('button.btn.sm.ghost', { onclick: () => { this._equipArmor('lamp', id); this._renderBookTab(); } }, nameOf(id, LAMPS, 'LAMPS')), h('div.tw-sub', {}, plain(game, A5.LAMPS[id].desc || ''))));
     }
-    if (def != null) asec.appendChild(h('div.tw-sub', {}, `방어 ${Math.round(def)}`));
+    // 자유 탐험: 위의 비교(방어 12 → 16)와 같은 전체 방어를 적는다. 이야기 모드는 방어구 몫만(예전 그대로).
+    const defAll = isOpen(game) ? Math.round(game.sys.items?.previewGear?.({})?.now?.defense ?? def ?? 0) : null;
+    if (defAll != null && defAll !== Math.round(def ?? defAll)) asec.appendChild(h('div.tw-sub', {}, `방어 ${defAll} (방어구 ${Math.round(def)})`));
+    else if (def != null) asec.appendChild(h('div.tw-sub', {}, `방어 ${Math.round(def)}`));
     { const wr = this._weightRow(); if (wr) asec.appendChild(wr); }
     // 부적: 등급 색, 효과와 대가, 세트 효과. 칸 수가 적으니 무엇을 낄지가 선택이다.
     const TIER = { common: '일반', rare: '희귀', epic: '영웅', legend: '전설' };

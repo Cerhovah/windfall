@@ -330,6 +330,9 @@ await t('gear screen: weapon comparison, weight line and lamp buttons (open), ol
   const g = openGame(); g.state.gear.weapons.push({ id: 'axe', lv: 0 }); g.state.gear.owned.lamps = ['old', 'saltlamp', 'keeper']; g.state.gear.owned.armor.push('miner');
   let b = body(); SC._renderGear(b);
   assert.ok(/공격력 \d+ → \d+/.test(b.textContent) && /무게 \d+% → \d+%/.test(b.textContent) && /30%까지 가벼움/.test(b.textContent) && b.textContent.includes('70%까지 보통'), b.textContent.slice(0, 400));
+  // 합계 줄과 비교 줄이 같은 방어에서 시작한다(예전에는 합계 8, 비교 12 → 16이었다)
+  const total = b.textContent.match(/방어 (\d+) \(방어구 (\d+)\)/), chip = b.textContent.match(/방어 (\d+) → \d+/);
+  assert.ok(total && chip && total[1] === chip[1] && +total[1] === Math.round(ST.derived.defense) && total[1] !== total[2], `방어 합계 ${total?.[0]} / 비교 ${chip?.[0]}`);
   SC._renderBookTab = () => {};
   const lb = b.btn(/불지기 등/); assert.ok(lb, '불지기 등 단추'); lb.click(); assert.equal(g.state.gear.armor.lamp, 'keeper', '자유 탐험에는 화 번호 조건이 없다');
   const s = openGame('story'); s.state.gear.owned.lamps = ['old', 'saltlamp', 'keeper']; b = body(); SC._renderGear(b);
