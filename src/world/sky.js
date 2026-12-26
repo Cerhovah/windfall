@@ -19,7 +19,7 @@ export const DUSK = 19.0; // 19:00
 export const SUN_MAX_ELEV = 35 * Math.PI / 180;
 export const BLOOD_FOG = '#3a1414';
 // Open world only (state.mode 'open'; the story and the title screen keep the values above):
-export const OPEN_GRAY = 0.45; // the dome, the fog tint and the day view treat the ash haze as at most this grey (sky.gray itself is untouched)
+export const OPEN_GRAY = 0.45; // the dome, the day fog tint and the day view treat the ash haze as at most this grey (sky.gray itself is untouched)
 export const BOSS_FIGHT_SIGHT = 60; // m: a night boss fight can be read from this far without the lantern, whatever the fog
 
 /** Pure: is the night that starts on `day` a blood-moon night? (GDD 3.3) */
@@ -151,7 +151,8 @@ const HEMI_DAY = ['#b9c0c9', '#8f887b'], HEMI_NIGHT = ['#7f8cab', '#474a58'];
 // 인물 보조광(restore.js patchCharacter): 낮 / 밤 / 등불
 const CHAR_FILL = [0.30, 0.13, 0.20];
 const CHAR_FILL_FIGHT = 0.32; // night fill during an active boss fight (day is 0.30)
-const OPEN_NIGHT_CUT = 0.5; // share of the open-world dark lift that is dropped at night
+const OPEN_NIGHT_CUT = 0.5; // share of the open-world dark lift that is dropped at night (night stays darker than day)
+const OPEN_NIGHT_HEMI = 0.7; // the same for the extra sky light (the forest and the rim keep a little, they are the darkest places)
 const BOSS_FILL_NIGHT = 0.22; // open world: a dormant boss at night (other characters 0.13)
 // open world, after-fog outline of a boss at night (restore.js charLight.uBossRim, display-space colour): dormant, fighting,
 // and the extra per fog brightness while fighting (weather mist makes the night fog paler than a lit body: the outline must win)
@@ -346,8 +347,8 @@ export class Sky {
       sat += o.sat * wk; lift += o.lift * wk; L.hemi += o.hemi * wk; L.land += o.land * wk;
     }
     g.set(r, gg, b, sat);
-    openGrade.uGradeLift.value = lift * (1 - OPEN_NIGHT_CUT * night); // night stays darker than day
-    L.hemi *= 1 - night; L.land *= 1 - night;
+    openGrade.uGradeLift.value = lift * (1 - OPEN_NIGHT_CUT * night);
+    L.hemi *= 1 - OPEN_NIGHT_HEMI * night; L.land *= 1 - night;
   }
 
   /** Hide sky meshes while inside an interior (깊은목 floors). Lights stay for the interior. */
@@ -396,7 +397,7 @@ export class Sky {
     const daylight = 1 - night;
     const inside = this._interior || !!this.game?.interior;
     this._openLook(open && !inside, w, night); // 자유 탐험 밝기·색 보정(이야기·제목·실내에서는 0)
-    const fogC = this._fogC.copy(c.fog).lerp(this._regionFog, 0.55 * daylight).lerp(this.fogTint, gray * 0.15 * (0.2 + 0.8 * daylight));
+    const fogC = this._fogC.copy(c.fog).lerp(this._regionFog, 0.55 * daylight).lerp(this.fogTint, lerp(gray, this.gray, night) * 0.15 * (0.2 + 0.8 * daylight));
     if (this.extraFogColor) fogC.lerp(this.extraFogColor, this.extraFogColor === this._bloodColor ? 0.55 : 0.5);
 
     // 밤에는 먼 산이 안개 색으로 녹는다. 하늘 위쪽이 그보다 어두우면 산이 하늘보다 밝게 뜨므로 하늘을 안개 색 쪽으로 맞춘다.
