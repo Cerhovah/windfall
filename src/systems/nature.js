@@ -634,6 +634,7 @@ export const natureSystem = {
 
     this.meshes = [...Object.values(this.layers).flatMap((l) => l.meshes), ...this.landmarkMeshes.map((l) => l.mesh), this.spores.points, this.wisps.mesh];
     this._last = V(1e9, 0, 1e9);
+    this._prevCam = V(1e9, 0, 1e9); // last frame's camera: a big jump is a teleport
     this._interior = false;
     this._blight = 0;
     game.sky?.bindGame?.(game);
@@ -681,6 +682,9 @@ export const natureSystem = {
     NATURE_UNIFORMS.uGlow.value = night;
 
     const cam = game.camera.position;
+    // a camera jump (fast travel, respawn, photo spot) needs every ground-cover cell at once; walking and gliding get them in slices
+    if (this._prevCam.distanceToSquared(cam) > 60 * 60) this._snap = true;
+    this._prevCam.copy(cam);
     if (this._snap || this._last.distanceToSquared(cam) > 30 * 30) { this._rebuild(cam); this.cover.update(dt, cam, !!this._snap); this._snap = false; }
     else this.cover.update(dt, cam, false);
     for (const L of this.landmarkMeshes) L.mesh.visible = L.center.distanceToSquared(cam) < L.cull * L.cull;

@@ -134,6 +134,35 @@ const LEVELS = [ // index = level (0 = chunk); merge: node is drawn whole beyond
   { size: CHUNK * 4, merge: LODS[1].dist, minLod: 2 },
 ];
 const HYST = 24;
+const SLICE_MS = 1.5; // per-frame time budget of the chunk builder while the player moves
+const RUSH_JUMP = 96; // a camera jump of this many metres in one frame is a teleport: whole chunks per frame until settled
+const RUSH_VERTS = 4500;
+
+const jobC = new THREE.Color(), jobH = new THREE.Color();
+/** Vertex index on edge e (0 north z0 · 1 south · 2 west x0 · 3 east) of an n×n grid. */
+const edgeVert = (e, k, n) => (e === 0 ? k : e === 1 ? (n - 1) * n + k : e === 2 ? k * n : k * n + (n - 1));
+const _index = new Map();
+/** Triangle list of an n×n grid with four skirts (depends on n only, so it is computed once per size). */
+function gridIndex(n) {
+  let arr = _index.get(n);
+  if (arr) return arr;
+  const idx = [];
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const a = j * n + i, b = a + 1, cc = a + n, d = cc + 1;
+    // alternate diagonal for less regular look
+    if ((i + j) & 1) { idx.push(a, cc, b, b, cc, d); } else { idx.push(a, cc, d, a, d, b); }
+  }
+  for (let e = 0; e < 4; e++) {
+    const base = n * n + e * n;
+    for (let k = 0; k < n - 1; k++) {
+      const a = edgeVert(e, k, n), b = edgeVert(e, k + 1, n), sa = base + k, sb = base + k + 1;
+      if (e === 0 || e === 3) idx.push(a, b, sa, b, sb, sa); else idx.push(a, sa, b, b, sa, sb);
+    }
+  }
+  arr = n * n + 4 * n > 65535 ? new Uint32Array(idx) : new Uint16Array(idx);
+  _index.set(n, arr);
+  return arr;
+}
 const byD = (a, b) => a.d - b.d;
 
 export class Terrain {
@@ -162,8 +191,10 @@ export class Terrain {
     this._pending = [];
     this._pool = [];
     this._lastX = 0; this._lastZ = 0; this._settled = false;
-    this.buildBudget = 3;
-    this.stats = { builds: 0 };
+    this._active = null; // the job being built across frames
+    this._rush = false;
+    this.sliceMs = SLICE_MS; // 0 = no slicing: whole chunks per frame, as in rush mode (tools/stream.sim.mjs measures both)
+    this.stats = { builds: 0, dropped: 0 };
   }
 
   _dist(c, cx, cz) {
@@ -198,69 +229,75 @@ export class Terrain {
     if (K) for (let i = 0; i < 4; i++) this._cut(K[i], cx, cz, above || n.inD);
   }
 
-  _build(c, lod) {
+  // ---- chunk building is a resumable job: update() advances it row by row inside a time budget (no glide hitch),
+  // buildAll() runs it to the end in one go. Both take the same steps, so the geometry is bit-identical.
+  _job(node, lod) {
     const step = LODS[lod].step;
-    const n = c.size / step + 1;
+    const n = node.size / step + 1;
     const verts = n * n + 4 * n; // + skirts
-    const pos = new Float32Array(verts * 3);
-    const col = new Float32Array(verts * 3);
-    const colH = new Float32Array(verts * 3);
-    const color = new THREE.Color(), colorH = new THREE.Color();
-    let p = 0;
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const x = c.x0 + i * step, z = c.z0 + j * step;
-      const h = height(x, z);
-      const ny = normal(x, z, Math.max(4, step)).y;
-      pos[p * 3] = x; pos[p * 3 + 1] = h; pos[p * 3 + 2] = z;
-      terrainColor(x, z, h, ny, color, colorH);
-      col[p * 3] = color.r; col[p * 3 + 1] = color.g; col[p * 3 + 2] = color.b;
-      colH[p * 3] = colorH.r; colH[p * 3 + 1] = colorH.g; colH[p * 3 + 2] = colorH.b;
-      p++;
+    return { node, lod, step, n, row: 0, stage: 0, pos: new Float32Array(verts * 3), col: new Float32Array(verts * 3), colH: new Float32Array(verts * 3), geo: null };
+  }
+
+  /** Advance a job by one small step (one vertex row, then the finishing stages). Returns true when the geometry is ready. */
+  _advance(J) {
+    if (J.stage === 0) { // one row of heights and colors (the expensive part)
+      const { node: c, step, n, pos, col, colH } = J, j = J.row;
+      let p = j * n;
+      for (let i = 0; i < n; i++) {
+        const x = c.x0 + i * step, z = c.z0 + j * step;
+        const h = height(x, z);
+        const ny = normal(x, z, Math.max(4, step)).y;
+        pos[p * 3] = x; pos[p * 3 + 1] = h; pos[p * 3 + 2] = z;
+        terrainColor(x, z, h, ny, jobC, jobH);
+        col[p * 3] = jobC.r; col[p * 3 + 1] = jobC.g; col[p * 3 + 2] = jobC.b;
+        colH[p * 3] = jobH.r; colH[p * 3 + 1] = jobH.g; colH[p * 3 + 2] = jobH.b;
+        p++;
+      }
+      if (++J.row >= n) J.stage = 1;
+      return false;
     }
-    const idx = [];
-    for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
-      const a = j * n + i, b = a + 1, cc = a + n, d = cc + 1;
-      // alternate diagonal for less regular look
-      if ((i + j) & 1) { idx.push(a, cc, b, b, cc, d); } else { idx.push(a, cc, d, a, d, b); }
-    }
-    // skirts: for each edge, duplicate verts lowered
-    const drop = step * 2 + 2;
-    const edges = [
-      { get: (k) => k, dir: 0 }, // z = z0 (north edge), i = k
-      { get: (k) => (n - 1) * n + k, dir: 1 }, // south
-      { get: (k) => k * n, dir: 2 }, // west
-      { get: (k) => k * n + (n - 1), dir: 3 }, // east
-    ];
-    for (const e of edges) {
-      const base = p;
-      for (let k = 0; k < n; k++) {
-        const src = e.get(k);
+    if (J.stage === 1) { // skirts (each edge duplicated and lowered) + the shared index list
+      const { step, n, pos, col, colH } = J;
+      const drop = step * 2 + 2;
+      let p = n * n;
+      for (let e = 0; e < 4; e++) for (let k = 0; k < n; k++) {
+        const src = edgeVert(e, k, n);
         pos[p * 3] = pos[src * 3]; pos[p * 3 + 1] = pos[src * 3 + 1] - drop; pos[p * 3 + 2] = pos[src * 3 + 2];
         for (let q = 0; q < 3; q++) { col[p * 3 + q] = col[src * 3 + q] * 0.8; colH[p * 3 + q] = colH[src * 3 + q] * 0.8; }
         p++;
       }
-      for (let k = 0; k < n - 1; k++) {
-        const a = e.get(k), b = e.get(k + 1), sa = base + k, sb = base + k + 1;
-        if (e.dir === 0 || e.dir === 3) idx.push(a, b, sa, b, sb, sa); else idx.push(a, sa, b, b, sa, sb);
-      }
+      const g = J.geo = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setAttribute('colorHarvest', new THREE.BufferAttribute(colH, 3));
+      g.setIndex(new THREE.BufferAttribute(gridIndex(n), 1)); // same numbers for every chunk of this size; each geometry owns its GPU buffer
+      J.stage = 2;
+      return false;
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('colorHarvest', new THREE.BufferAttribute(colH, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    g.computeBoundingSphere();
-    g.computeBoundingBox();
-    const mesh = new THREE.Mesh(g, this.material);
+    if (J.stage === 2) { J.geo.computeVertexNormals(); J.stage = 3; return false; }
+    if (J.stage === 3) { J.geo.computeBoundingSphere(); J.geo.computeBoundingBox(); J.stage = 4; }
+    return true;
+  }
+
+  /** Swap a finished job's geometry in. */
+  _install(J) {
+    const c = J.node;
+    const mesh = new THREE.Mesh(J.geo, this.material);
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
     if (c.mesh) { this.group.remove(c.mesh); c.mesh.geometry.dispose(); }
     c.mesh = mesh;
-    c.lod = lod;
+    c.lod = J.lod;
     this.group.add(mesh);
     this.stats.builds++;
+  }
+
+  /** Build one node completely, now. */
+  _build(c, lod) {
+    const J = this._job(c, lod);
+    while (!this._advance(J)) { /* run to the end */ }
+    this._install(J);
   }
 
   _drop(c) {
@@ -313,9 +350,19 @@ export class Terrain {
     }
   }
 
+  /** Throw the unfinished job away (its chunk is no longer wanted, or everything is rebuilt). */
+  _dropJob() {
+    if (!this._active) return;
+    this._active.geo?.dispose();
+    this._active = null;
+    this.stats.dropped++;
+  }
+
   /** Build every chunk around (x,z) synchronously (loading screen). */
   buildAll(x, z) {
-    this._settled = false;
+    this._settled = false; this._rush = false;
+    this._dropJob();
+    this._lastX = x; this._lastZ = z;
     for (const n of this.nodes) { this._drop(n); n.inD = false; }
     for (const r of this.roots) this._cut(r, x, z, false);
     for (const n of this.nodes) if (n.inD) this._build(n, this._lodFor(n, x, z));
@@ -329,40 +376,73 @@ export class Terrain {
   update(camX, camZ) {
     if (!this.group.visible) return;
     // settled and the camera moved < 1 m: nothing can change (LOD/merge hysteresis is 24 m)
-    const mx = camX - this._lastX, mz = camZ - this._lastZ;
-    if (this._settled && mx * mx + mz * mz < 1) return;
+    const mx = camX - this._lastX, mz = camZ - this._lastZ, m2 = mx * mx + mz * mz;
+    if (this._settled && m2 < 1) return;
+    if (m2 > RUSH_JUMP * RUSH_JUMP) this._rush = true;
     this._lastX = camX; this._lastZ = camZ;
     const R = this.roots, N = this.nodes;
     for (let i = 0; i < R.length; i++) this._cut(R[i], camX, camZ, false);
     const pending = this._pending;
+    let keep = false; // is the unfinished job still wanted?
+    const J = this._active;
     for (let i = 0; i < N.length; i++) {
       const n = N[i];
       if (!n.inD) continue;
       const want = this._lodFor(n, camX, camZ);
       if (want === n.lod) continue;
+      if (J && J.node === n && J.lod === want) { keep = true; continue; }
       const hs = n.size / 2;
       const e = this._pool.pop() || { node: null, want: 0, d: 0 };
       // missing meshes (an area waiting for its swap) and refinements come first
       e.node = n; e.want = want; e.d = Math.sqrt((camX - n.x0 - hs) ** 2 + (camZ - n.z0 - hs) ** 2) - (!n.mesh || want < n.lod ? 2000 : 0);
       pending.push(e);
     }
-    this._settled = !pending.length;
-    if (pending.length) {
-      pending.sort(byD);
-      let cost = 0;
-      for (let k = 0; k < pending.length; k++) {
-        const e = pending[k];
-        const n = e.node.size / LODS[e.want].step + 1;
-        if (k > 0 && cost + n * n > 4500) break;
-        cost += n * n;
-        const shown = !!(e.node.mesh && e.node.mesh.visible);
-        this._build(e.node, e.want);
-        e.node.mesh.visible = shown; // a rebuilt LOD swaps in place; a new mesh waits for _vis
-      }
+    if (J && !keep) this._dropJob(); // its chunk left the ring or wants another LOD now
+    this._settled = !pending.length && !keep;
+    if (this._settled) this._rush = false;
+    else {
+      if (pending.length > 1) pending.sort(byD);
+      if (this._rush || !(this.sliceMs > 0)) this._buildWhole(pending); else this._buildSlice(pending);
       for (const e of pending) { e.node = null; this._pool.push(e); }
       pending.length = 0;
     }
     this._complete();
     for (let i = 0; i < R.length; i++) this._vis(R[i]);
+  }
+
+  /** Install a finished job. A rebuilt LOD swaps in place; a new mesh waits hidden for _vis. */
+  _finish(J) {
+    const n = J.node, shown = !!(n.mesh && n.mesh.visible);
+    this._install(J);
+    n.mesh.visible = shown;
+  }
+
+  /** After a teleport: whole chunks, at least one per frame (the screen is loading anyway, coarse ground must not linger). */
+  _buildWhole(pending) {
+    let cost = 0;
+    if (this._active) { const J = this._active; this._active = null; while (!this._advance(J)) { /* to the end */ } this._finish(J); cost = J.n * J.n; }
+    for (let k = 0; k < pending.length; k++) {
+      const e = pending[k];
+      const n = e.node.size / LODS[e.want].step + 1;
+      if (cost > 0 && cost + n * n > RUSH_VERTS) break;
+      cost += n * n;
+      const J = this._job(e.node, e.want);
+      while (!this._advance(J)) { /* to the end */ }
+      this._finish(J);
+    }
+  }
+
+  /** Normal play: advance the current job (then the next ones) until the time budget is spent. */
+  _buildSlice(pending) {
+    const t0 = performance.now();
+    let k = 0, steps = 0; // the step cap only matters where the clock is coarse (privacy-hardened browsers)
+    do {
+      if (!this._active) {
+        if (k >= pending.length) return;
+        this._active = this._job(pending[k].node, pending[k].want); k++;
+      }
+      if (this._active.stage === 2 && steps > 2) return; // normals are one ~1 ms step: leave them a frame of their own
+      if (this._advance(this._active)) { const J = this._active; this._active = null; this._finish(J); }
+    } while (++steps < 72 && performance.now() - t0 < this.sliceMs);
   }
 }

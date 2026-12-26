@@ -17,6 +17,8 @@ import { REGION_COUNT } from '../data/regions.js';
 const N = 256;
 const PX = WORLD_SIZE / N; // 8 m
 const CH = { R: 0, G: 1, B: 2 };
+const WAVE_SOFT = 20; // half width (m) of a wave's soft front
+const WAVE_BIN = 4; // distance bucket (m) of the per-wave texel lists
 const chIndex = (c) => (typeof c === 'number' ? Math.max(0, Math.min(2, c | 0)) : CH[String(c || 'R').toUpperCase()] ?? 0);
 
 export class RestoreMask {
@@ -74,7 +76,7 @@ export class RestoreMask {
    * or null (local: the disc is painted when the wave finishes).
    */
   wave(regionId, x, z, r, dur = 6, channel = 'R', value = 1) {
-    this.waves.push({ id: regionId, x, z, maxRadius: r, duration: Math.max(0.01, dur), t: 0, ch: chIndex(channel), value });
+    this.waves.push({ id: regionId, x, z, maxRadius: r, duration: Math.max(0.01, dur), t: 0, ch: chIndex(channel), value, edge: 0, from: -Infinity, texels: null });
   }
 
   /** Paint a soft disc of channel value v (boss arenas, harvested villages, cleansed spots). */
@@ -135,35 +137,65 @@ export class RestoreMask {
   /** True while any wave of the channel (or any channel) is still expanding. */
   busy(channel) { return channel === undefined ? this.waves.length > 0 : this.waves.some((w) => w.ch === chIndex(channel)); }
 
-  _step(dt) {
-    for (const w of this.waves) w.t += dt;
-    const d = this.data;
-    const active = [[], [], []];
-    for (const w of this.waves) active[w.ch].push(w);
-    for (let c = 0; c < 3; c++) {
-      const list = active[c];
-      if (!list.length) continue;
-      for (const w of list) {
-        const p = Math.min(1, w.t / w.duration);
-        w.edge = w.maxRadius * (1 - Math.pow(1 - p, 3));
+  /**
+   * The texels a wave can ever touch, bucketed by distance from its centre (WAVE_BIN m per bucket): a step then only
+   * visits the ring the front is crossing instead of all 65,536 texels.
+   */
+  _waveTexels(w) {
+    const R = w.maxRadius + WAVE_SOFT;
+    const i0 = Math.max(0, Math.floor((w.x - R + HALF) / PX - 0.5)), i1 = Math.min(N - 1, Math.ceil((w.x + R + HALF) / PX));
+    const j0 = Math.max(0, Math.floor((w.z - R + HALF) / PX - 0.5)), j1 = Math.min(N - 1, Math.ceil((w.z + R + HALF) / PX));
+    const cap = Math.max(0, i1 - i0 + 1) * Math.max(0, j1 - j0 + 1);
+    const idxs = new Uint16Array(cap), dist = new Float64Array(cap);
+    const start = new Int32Array(Math.floor(R / WAVE_BIN) + 2);
+    const local = w.id !== null && w.id !== undefined && w.id !== -1;
+    let n = 0;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const idx = j * N + i;
+      if (local && w.id !== this.regionMap[idx]) continue;
+      const d = Math.hypot(-HALF + (i + 0.5) * PX - w.x, -HALF + (j + 0.5) * PX - w.z);
+      if (d > R) continue;
+      idxs[n] = idx; dist[n] = d; n++;
+      start[Math.floor(d / WAVE_BIN) + 1]++;
+    }
+    for (let k = 1; k < start.length; k++) start[k] += start[k - 1];
+    const at = start.slice(), order = new Uint16Array(n), od = new Float64Array(n);
+    for (let k = 0; k < n; k++) { const o = at[Math.floor(dist[k] / WAVE_BIN)]++; order[o] = idxs[k]; od[o] = dist[k]; }
+    return { start, idx: order, dist: od };
+  }
+
+  /** Channel value of a texel with every running wave of the channel applied. */
+  _withWaves(c, idx, list, own = null, ownDist = 0) {
+    let v = this._base(c, idx);
+    for (let k = 0; k < list.length; k++) {
+      const w = list[k];
+      let dist = ownDist;
+      if (w !== own) {
+        if (w.id !== null && w.id !== undefined && w.id !== -1 && w.id !== this.regionMap[idx]) continue;
+        dist = Math.hypot(-HALF + ((idx % N) + 0.5) * PX - w.x, -HALF + (((idx / N) | 0) + 0.5) * PX - w.z);
       }
-      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-        const idx = j * N + i;
-        const rid = this.regionMap[idx];
-        let v = this._base(c, idx);
-        const x = -HALF + (i + 0.5) * PX, z = -HALF + (j + 0.5) * PX;
-        for (const w of list) {
-          if (w.id !== null && w.id !== -1 && w.id !== rid) continue;
-          const dist = Math.hypot(x - w.x, z - w.z);
-          if (dist > w.edge + 20) continue;
-          const f = Math.max(0, Math.min(1, (w.edge + 20 - dist) / 40));
-          v = w.value >= v ? Math.max(v, f * w.value) : v + (w.value - v) * f; // waves can also lower a channel
-        }
-        d[idx * 4 + c] = Math.round(Math.max(0, Math.min(1, v)) * 255);
+      if (dist > w.edge + WAVE_SOFT) continue;
+      const f = Math.max(0, Math.min(1, (w.edge + WAVE_SOFT - dist) / (2 * WAVE_SOFT)));
+      v = w.value >= v ? Math.max(v, f * w.value) : v + (w.value - v) * f; // waves can also lower a channel
+    }
+    return Math.round(Math.max(0, Math.min(1, v)) * 255);
+  }
+
+  _step(dt) {
+    const d = this.data;
+    let finished = false;
+    for (const w of this.waves) { w.t += dt; w.edge = w.maxRadius * (1 - Math.pow(1 - Math.min(1, w.t / w.duration), 3)); }
+    for (let c = 0; c < 3; c++) {
+      const list = this.waves.filter((w) => w.ch === c);
+      for (const w of list) {
+        const T = w.texels || (w.texels = this._waveTexels(w));
+        // a texel changes only while the soft front (± WAVE_SOFT) passes over it; `from` = the front's position at the last write
+        const b0 = Math.max(0, Math.floor((w.from - WAVE_SOFT) / WAVE_BIN)), b1 = Math.min(T.start.length - 2, Math.floor((w.edge + WAVE_SOFT) / WAVE_BIN));
+        if (b1 >= b0) for (let k = T.start[b0], e = T.start[b1 + 1]; k < e; k++) d[T.idx[k] * 4 + c] = this._withWaves(c, T.idx[k], list, w, T.dist[k]);
+        w.from = w.edge;
       }
     }
     this.texture.needsUpdate = true;
-    let finished = false;
     for (const w of this.waves) if (w.t >= w.duration) {
       finished = true;
       if (w.id === -1) this.region[w.ch].fill(w.value);
@@ -171,8 +203,14 @@ export class RestoreMask {
       else this.region[w.ch][w.id] = w.value;
     }
     if (finished) {
+      const done = this.waves.filter((w) => w.t >= w.duration);
       this.waves = this.waves.filter((w) => w.t < w.duration);
-      this.refresh();
+      // the stable values now carry the finished wave: rewrite its channel once (other channels are untouched)
+      for (let c = 0; c < 3; c++) {
+        if (!done.some((w) => w.ch === c)) continue;
+        const list = this.waves.filter((w) => w.ch === c);
+        for (let idx = 0; idx < N * N; idx++) d[idx * 4 + c] = this._withWaves(c, idx, list);
+      }
     }
   }
 
@@ -184,6 +222,7 @@ export class RestoreMask {
 
   refresh() {
     const d = this.data;
+    for (const w of this.waves) w.from = -Infinity; // the running waves are painted back in full by the next step
     for (let idx = 0; idx < N * N; idx++) {
       d[idx * 4] = Math.round(this._base(0, idx) * 255);
       d[idx * 4 + 1] = Math.round(this._base(1, idx) * 255);

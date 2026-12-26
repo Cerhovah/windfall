@@ -631,6 +631,10 @@ function commit(mesh, n) {
 // ------------------------------------------------------------------ near-field ground cover (흰 재풀, 갈대, 재꽃, 곰팡이)
 const SUB = 32; // sub-block size inside a 128 m cell
 const SUBN = CELL / SUB; // 4
+const COVER_STEP = 2.0; // one sample per 2 m
+const COVER_ROWS = CELL / COVER_STEP; // 64
+const ROWS_PER_FRAME = 8;
+const COVER_AHEAD = 40; // cells are started this far before they can hold a visible plant (≈ 1.4 s at glide speed)
 const gnoise = new SimplexNoise(hashString('WINDFALL-grass'));
 
 /** Ash-grass tint per region (multiplies the tuft's dark→white gradient). */
@@ -642,6 +646,7 @@ const GRASS_TINT = [
   [1.12, 1.14, 1.2], // 재눈 고원: ash-snow
   [0.88, 0.8, 0.94], // 깊은목 flanks: ashen violet
 ];
+const _gq = new THREE.Quaternion(), _gs = new THREE.Vector3(), _gp = new THREE.Vector3(), _gup = new THREE.Vector3(0, 1, 0);
 const DENSITY = { grass: [0.8, 0.3, 0.1, 0.45, 0.06, 0.25], flower: [0.06, 0.02, 0.0, 0.0, 0.0, 0.015] };
 
 /**
@@ -671,31 +676,41 @@ export class GroundCover {
     this._t = 0;
     this.dirty = true;
     this.hidden = false;
+    this._job = null; // the cell being generated across frames
+    this.rowsPerFrame = ROWS_PER_FRAME; // COVER_ROWS = a whole cell per frame (the old behaviour, tools/stream.sim.mjs)
+    this.stats = { cells: 0, dropped: 0 };
   }
 
-  _generate(ci, cj) {
-    const rng = mulberry32((ci * 7919 + cj * 104729 + 17) >>> 0);
+  // ---- a 128 m cell is generated as a resumable job: ROWS_PER_FRAME of its 64 sample rows per frame while the player
+  // moves, everything at once after a teleport. The seeded random stream runs in the same order either way, so the
+  // plants are identical.
+  _begin(ci, cj) {
     const blocks = [];
     for (let b = 0; b < SUBN * SUBN; b++) {
       const o = { y: 0, ny: 0 };
       for (const k of this.kinds) o[k.key] = { m: [], c: [] };
       blocks.push(o);
     }
+    return { ci, cj, key: cj * CELLS + ci, rng: mulberry32((ci * 7919 + cj * 104729 + 17) >>> 0), blocks, gz: 0, pack: 0, out: [] };
+  }
+
+  /** One row (2 m) of samples. */
+  _row(J) {
+    const { ci, cj, rng, blocks, gz } = J;
     const x0 = -HALF + ci * CELL, z0 = -HALF + cj * CELL;
-    const step = 2.0;
-    const m = _m4, q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    const step = COVER_STEP;
+    const { blocked, bare } = this.rules;
     const put = (kind, blk, x, y, z, yaw, sc, tint) => {
       const B = blocks[blk][kind];
       if (!B) return;
-      q.setFromAxisAngle(up, yaw);
-      s.set(sc, sc * (0.85 + rng() * 0.35), sc);
-      p.set(x, y, z);
-      m.compose(p, q, s);
-      for (let i = 0; i < 16; i++) B.m.push(m.elements[i]);
+      _gq.setFromAxisAngle(_gup, yaw);
+      _gs.set(sc, sc * (0.85 + rng() * 0.35), sc);
+      _gp.set(x, y, z);
+      _m4.compose(_gp, _gq, _gs);
+      for (let i = 0; i < 16; i++) B.m.push(_m4.elements[i]);
       B.c.push(tint[0], tint[1], tint[2]);
     };
-    const { blocked, bare } = this.rules;
-    for (let gz = 0; gz < CELL / step; gz++) for (let gx = 0; gx < CELL / step; gx++) {
+    for (let gx = 0; gx < CELL / step; gx++) {
       const x = x0 + (gx + rng()) * step, z = z0 + (gz + rng()) * step;
       const h = height(x, z);
       if (h < 0.4) continue;
@@ -719,22 +734,42 @@ export class GroundCover {
       if (pf && rng() < pf) put('flower', blk, x + (rng() - 0.5), h - 0.03, z + (rng() - 0.5), rng() * 6.28, 0.9 + rng() * 0.6, [1, 1, 1]);
       if (k === 3 && rng() < (clump > 0.25 ? 0.06 : 0.012)) put('mold', blk, x, h - 0.04, z, rng() * 6.28, 0.8 + rng() * 1.1, rng() < 0.3 ? [0.8, 0.9, 0.85] : [1, 1, 1]);
     }
-    const out = { blocks: [], used: this.frame };
-    for (let b = 0; b < blocks.length; b++) {
-      const B = blocks[b];
-      const bx = x0 + (b % SUBN) * SUB + SUB / 2, bz = z0 + Math.floor(b / SUBN) * SUB + SUB / 2;
-      const by = B.ny ? B.y / B.ny : Math.max(0, height(bx, bz));
-      const ob = { x: bx, y: by, z: bz };
-      for (const k of this.kinds) ob[k.key] = { m: new Float32Array(B[k.key].m), c: new Float32Array(B[k.key].c) };
-      out.blocks.push(ob);
+    J.gz++;
+  }
+
+  /** Pack one finished 32 m block into typed arrays. */
+  _packBlock(J) {
+    const b = J.pack++, B = J.blocks[b];
+    const x0 = -HALF + J.ci * CELL, z0 = -HALF + J.cj * CELL;
+    const bx = x0 + (b % SUBN) * SUB + SUB / 2, bz = z0 + Math.floor(b / SUBN) * SUB + SUB / 2;
+    const by = B.ny ? B.y / B.ny : Math.max(0, height(bx, bz));
+    const ob = { x: bx, y: by, z: bz };
+    for (const k of this.kinds) ob[k.key] = { m: new Float32Array(B[k.key].m), c: new Float32Array(B[k.key].c) };
+    J.out.push(ob);
+    J.blocks[b] = null;
+  }
+
+  /** Advance a job by `rows` sample rows; the blocks are packed as soon as their rows are done. True when the cell is stored. */
+  _advance(J, rows) {
+    while (rows-- > 0 && J.gz < COVER_ROWS) {
+      this._row(J);
+      if (J.gz % (SUB / COVER_STEP) === 0) for (let i = 0; i < SUBN; i++) this._packBlock(J);
     }
-    return out;
+    if (J.gz < COVER_ROWS) return false;
+    this.cells.set(J.key, { blocks: J.out, used: this.frame });
+    this.dirty = true;
+    this.stats.cells++;
+    return true;
   }
 
   ensure(ci, cj) {
     const key = cj * CELLS + ci;
-    let c = this.cells.get(key);
-    if (!c) { c = this._generate(ci, cj); this.cells.set(key, c); this.dirty = true; }
+    if (!this.cells.has(key)) {
+      const J = this._job && this._job.key === key ? this._job : this._begin(ci, cj);
+      if (J === this._job) this._job = null;
+      this._advance(J, COVER_ROWS);
+    }
+    const c = this.cells.get(key);
     c.used = this.frame;
     return c;
   }
@@ -746,23 +781,31 @@ export class GroundCover {
     if (!v) this.dirty = true;
   }
 
-  /** Per frame. force: generate every needed cell now (after teleports). */
+  /** Per frame. force: generate every needed cell now (first load, teleports); otherwise ROWS_PER_FRAME rows of the nearest one. */
   update(dt, cam, force = false) {
     if (this.hidden) return false;
     this.frame++;
     this._t += dt;
-    const R = this.maxDist + 24;
+    const R = this.maxDist + 24, RA = R + COVER_AHEAD; // RA: start early so a cell is complete before its first plant can show
     const i0 = cellOf(cam.x - R), i1 = cellOf(cam.x + R), j0 = cellOf(cam.z - R), j1 = cellOf(cam.z + R);
-    let budget = force ? 99 : 1;
-    let missing = false;
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    let missing = false, bi = -1, bj = -1, bd = Infinity, keep = false;
+    for (let j = cellOf(cam.z - RA), je = cellOf(cam.z + RA); j <= je; j++) for (let i = cellOf(cam.x - RA), ie = cellOf(cam.x + RA); i <= ie; i++) {
       const key = j * CELLS + i;
       const c = this.cells.get(key);
       if (c) { c.used = this.frame; continue; }
       const x0 = -HALF + i * CELL, z0 = -HALF + j * CELL;
       const dx = Math.max(x0 - cam.x, 0, cam.x - (x0 + CELL)), dz = Math.max(z0 - cam.z, 0, cam.z - (z0 + CELL));
-      if (dx * dx + dz * dz > R * R) continue;
-      if (budget > 0) { this.ensure(i, j); budget--; } else missing = true;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > RA * RA) continue;
+      if (force && d2 <= R * R) { this.ensure(i, j); continue; }
+      if (d2 <= R * R) missing = true;
+      if (this._job && this._job.key === key) keep = true;
+      if (d2 < bd) { bd = d2; bi = i; bj = j; }
+    }
+    if (this._job && !keep) { this._job = null; this.stats.dropped++; } // out of reach before it was finished
+    if (bi >= 0 && !force) {
+      if (!this._job) this._job = this._begin(bi, bj);
+      if (this._advance(this._job, this.rowsPerFrame)) this._job = null;
     }
     if (this.cells.size > 36) {
       // evict least recently used
