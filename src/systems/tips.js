@@ -74,6 +74,7 @@ export const tipsSystem = {
     ev.on('enemy:broken', () => this.push('execute'));
     ev.on('enemy:dead', () => this._onKill());
     ev.on('weapon:get', () => this.push('equip'));
+    ev.on('loot:cycle', () => this._skipAll()); // 다음 회차: 이미 끝까지 해 본 사람이다. 처음 배우는 말을 되풀이하지 않는다
     this._reset();
   },
   _reset() { this.queue = []; this._since = TIP_RULES.gap; this._t = 0; this._last = null; },
@@ -99,6 +100,8 @@ export const tipsSystem = {
     this.queue.push({ id, age: 0 });
     return true;
   },
+
+  _skipAll() { if (!isOpen(this.game)) return; const H = this._hints(); for (const id in TIPS) H['tip.' + id] = true; this.queue.length = 0; },
 
   // ------------------------------------------------------------------ 배울 일
   _onWindup(p) {
@@ -169,8 +172,8 @@ export const tipsSystem = {
       delete this._hints()['tip.' + L.id];
       this.queue.unshift({ id: L.id, age: 0, again: true });
     }
-    for (const q of this.queue) q.age += dt;
-    this.queue = this.queue.filter((q) => q.age <= (TIPS[q.id].ttl ?? TIP_RULES.ttl) && !this.seen(q.id));
+    // 묵은 것은 버린다(빈 줄에서는 아무것도 새로 만들지 않는다: 매 프레임 지나는 자리다)
+    for (let i = this.queue.length - 1; i >= 0; i--) { const q = this.queue[i]; q.age += dt; if (q.age > (TIPS[q.id].ttl ?? TIP_RULES.ttl) || this.seen(q.id)) this.queue.splice(i, 1); }
     this._t -= dt;
     if (this._t <= 0) { this._t = 0.5; this._look(game); }
     if (!this.queue.length || this._since < TIP_RULES.gap || !this._free(game)) return;

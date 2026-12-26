@@ -213,7 +213,7 @@ section('다음 할 일 표(레벨 1 · 3 · 5 · 8 · 12)');
   ok(G.kind === 'beacon' && G.id === 'beacon.1' && !/활공/.test(G.text), '저울 down: beacon 1 — ' + show(G));
   st().flags['beacon.1'] = true;
   G = goalAt(START.x, START.z);
-  ok(G.kind === 'beacon' && G.id === 'beacon.3' || G.kind === 'beacon' && G.id === 'beacon.2', 'then another beacon — ' + show(G));
+  ok(G.kind === 'beacon' && G.id === 'beacon.3', 'then beacon 3 (beacon 2 is nearer in level but can only be glided to) — ' + show(G));
   for (const n of [1, 3, 4]) st().flags['beacon.' + n] = true;
   st().ripen = 12; st().progress.bosses.neulbom = 1;
   done(...POIS.map((P) => P.id));
@@ -339,6 +339,9 @@ section('깊은목 B1: 표식만 보고 걷기');
   const starts = [['입구', A.entry(0).x, A.entry(0).z, A.entry(0).yaw]];
   for (const R of B1_RINGS) for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2; starts.push([`복도 ${R.mid} · ${Math.round(k * 45)}도`, Math.sin(a) * R.mid, Math.cos(a) * R.mid, a + 2]); }
   ok(starts.length === 25, '25 starts');
+  // along the inner wall next to a doorway: a marker behind the wall used to press the walker into a seam of the wall for good
+  for (const R of B1_RINGS) for (const [dr, da] of [[0.9, 0.3], [1.4, 0.25], [3, 0.2], [1.8, 0.15]]) for (const s of [1, -1]) starts.push([`문 옆 벽 ${R.r}+${dr} · ${(s * da).toFixed(2)}`, Math.sin(R.door + s * da) * (R.r + dr), Math.cos(R.door + s * da) * (R.r + dr), R.door]);
+  for (const [r, a] of [[59, 2.68], [59, 2.95], [58.8, 2.68], [58.8, 2.94]]) starts.push([`벽에 붙어 ${r} · ${a}`, Math.sin(a) * r, Math.cos(a) * r, 0]);
   let worst = 0, worstStuck = 0, jumps = 0, jitter = 0; const fail = [], times = [];
   const D = 1 / 60;
   for (const [name, x, z, yaw] of starts) {
@@ -367,7 +370,7 @@ section('깊은목 B1: 표식만 보고 걷기');
     A.busy = false; if (p.state === 'locked') p.unlock();
     A.enterFloor(0); await tick(0.05);
   }
-  console.log(`  25곳에서 구멍까지: 입구 ${times[0].toFixed(1)}초 · 가장 오래 ${worst.toFixed(1)}초 · 가장 오래 막힌 것 ${worstStuck.toFixed(1)}초 · 표식 이동 ${jumps}번`);
+  console.log(`  ${starts.length}곳에서 구멍까지: 입구 ${times[0].toFixed(1)}초 · 가장 오래 ${worst.toFixed(1)}초 · 가장 오래 막힌 것 ${worstStuck.toFixed(1)}초 · 표식 이동 ${jumps}번`);
   ok(fail.length === 0, 'every start reaches the shaft in < 90 s, never stuck > 3 s — ' + fail.slice(0, 4).join(' | '));
   ok(jitter === 0, 'the marker moves in 2 m steps, no jitter: ' + jitter);
   // the direction holds until the ring changes, even across the point opposite the door
@@ -376,6 +379,12 @@ section('깊은목 B1: 표식만 보고 걷기');
   const d0 = A._b1Mem.dir; let held = true;
   for (let i = 0; i < 40; i++) { const a = (i % 2 ? 1 : -1) * 0.03; p.pos.set(Math.sin(a) * 67.5, y0, Math.cos(a) * 67.5); A.guide(); held = held && A._b1Mem.dir === d0; }
   ok(held, 'opposite the door the marker keeps one way round');
+  // walked past the doorway: turn back instead of going the whole way round
+  { const at = (a) => { p.pos.set(Math.sin(a) * 67.5, y0, Math.cos(a) * 67.5); return A.guide(); };
+    A.enterFloor(0); await tick(0.05); p.teleport(Math.sin(1) * 67.5, y0, Math.cos(1) * 67.5, 0);
+    for (let a = 1; a < Math.PI + 0.3; a += 0.1) at(a);
+    const G = at(Math.PI + 0.35), t = Math.atan2(G.x, G.z), off = (d) => Math.abs(Math.atan2(Math.sin(d - Math.PI), Math.cos(d - Math.PI)));
+    ok(A._b1Mem.dir === -1 && off(t) < 0.35, `0.35 rad past the door the marker leads back (${G.x}, ${G.z})`); }
   // B2, B3
   for (const k of [1, 2]) { A.enterFloor(k); await tick(0.05); const G = A.guide(); ok(G && G.x === FL[k].shaft.x && G.z === FL[k].shaft.z, `B${k + 1}: guide() points at the shaft — ${G?.text}`); }
   ok(PR.nextGoal().kind === 'abyss' && PR.nextGoal().text === A.guide().text && !hud.markers.next, 'inside the dungeon the goal is abyss.guide(), without a second marker');
@@ -487,6 +496,10 @@ section('도움말');
   reset(); events.emit('enemy:broken', { enemy: near }); wait(0.5); hud.cue('지원을 부른다', { sec: 1.6 }); wait(TIP_RULES.gap + 3);
   ok(tipCues().length === 2 && tipCues()[1].key === tipCues()[0].key, 'a covered tip is repeated once');
   wait(50); ok(tipCues().length === 2, 'only once');
+  // the queue is not rebuilt every frame
+  reset(); { const q = TP.queue; wait(2); ok(TP.queue === q, 'an idle queue allocates nothing'); }
+  // next cycle: the player has finished the game once, no beginner lines again
+  reset(); events.emit('loot:cycle', { cycle: 1 }); flash(); events.emit('enemy:broken', { enemy: near }); wait(30); ok(tipCues().length === 0, 'next cycle: no beginner tips');
   // settings and key names
   reset(); game.settings.tips = false; flash(); wait(3); ok(tipCues().length === 0 && TP.queue.length === 0, "settings.tips === false: none"); delete game.settings.tips;
   reset(); game.input.bindings.dodge = ['KeyV']; flash(); wait(1); ok(/\(V\)/.test(tipCues()[0].text) && !/Space/.test(tipCues()[0].text), 'a rebound key is named: ' + tipCues()[0].text);
@@ -506,6 +519,9 @@ section('첫 밤 유예 · 레벨 업 신호');
   game.sky.day = 2; game.sky.hours = 3; wait(1); ok(st().flags['enemies.noElite'] === true, 'before dawn: held');
   game.sky.hours = GRACE.hour + 0.05; wait(1); ok(!st().flags['enemies.noElite'] && st().progress.graceNight === false, 'first dawn: over');
   fresh(1); game.sky.day = 1; game.sky.hours = 12; st().ripen = 3; wait(1); ok(!!st().flags['enemies.noElite'], 'level 3: held'); st().ripen = 4; wait(1); ok(!st().flags['enemies.noElite'], 'level 4: over');
+  // saved and loaded during the first night: still held, and still ends at dawn
+  fresh(1); game.sky.day = 1; game.sky.hours = 22; { const sv = JSON.parse(JSON.stringify(st())); sv.day = 1; sv.time = 22; game.loadState(sv); game.mode = 'play'; } wait(1); ok(!!st().flags['enemies.noElite'] && st().progress.graceNight === true, 'loaded in the first night: held');
+  game.sky.day = 2; game.sky.hours = 5; wait(1); ok(!st().flags['enemies.noElite'] && st().progress.graceNight === false, 'and over at dawn');
   // saves from before: no grace, and a flag set by something else is left alone
   fresh(1); const old = JSON.parse(JSON.stringify(st())); delete old.progress.graceNight; delete old.flags['enemies.noElite'];
   game.loadState(old); game.mode = 'play'; ok(st().progress.graceNight === false && !st().flags['enemies.noElite'], 'an older save gets a default and no grace');
@@ -521,7 +537,8 @@ section('첫 밤 유예 · 레벨 업 신호');
   const c = cues.find((q) => q.key === 'canLevel');
   ok(can() === 1 && arg?.level === 1 && c && /첫 흰 등|쉼터/.test(c.text) && sfx.includes('chime'), 'progress:canLevel {level} with a sound and a line: ' + c?.text);
   wait(30); ok(can() === 1, 'once per level');
-  st().ripen = 2; st().essence = levelNeed(2); wait(1); ok(can() === 2, 'again at the next level');
+  hud.cue('층 규칙 한 줄', { key: 'abyssRule', sec: 8 }); st().ripen = 2; st().essence = levelNeed(2); wait(7); ok(can() === 1 && hud._cue.text === '층 규칙 한 줄', 'does not cover another line on screen');
+  wait(3); ok(can() === 2, 'again at the next level');
   const sv = JSON.parse(JSON.stringify(st())); game.loadState(sv); game.mode = 'play'; emitted.length = 0; wait(5); ok(can() === 0, 'not on load');
   if (typeof offEv === 'function') offEv();
 }

@@ -320,11 +320,11 @@ export const progressSystem = {
   },
 
   // ------------------------------------------------------------------ 레벨 업 신호 · 첫 밤
-  /** 레벨을 올릴 만큼 경험치가 찼다: 레벨마다 한 번 알린다. 보스전·장면·창·죽음 중에는 끝날 때까지 미룬다. */
+  /** 레벨을 올릴 만큼 경험치가 찼다: 레벨마다 한 번 알린다. 보스전·장면·창·죽음 중에는, 그리고 다른 한 줄 신호(층 규칙·도움말)가 떠 있으면 끝날 때까지 미룬다. */
   _canTick(game) {
     const L = this.level();
     if (this._canLv === L || !this._canLevel()) return;
-    if (game.sys.bosses?.active || game.ui?.modalOpen || game.cutsceneDepth > 0 || game.hudVisible === false || game.player?.state === 'dead') return;
+    if (game.sys.bosses?.active || game.ui?.modalOpen || game.cutsceneDepth > 0 || game.hudVisible === false || game.player?.state === 'dead' || game.sys.hud?._cue?.t > 0) return;
     this._canLv = L;
     game.events.emit('progress:canLevel', { level: L });
     game.audio?.sfx?.('chime', { volume: 0.45, pitch: 1.2 });

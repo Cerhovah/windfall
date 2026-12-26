@@ -57,9 +57,12 @@ export const B1_RINGS = [
   { r: 34, door: 0, w: 4.2, mid: 46, h: 6, colH: 8 },
   { r: 16, door: Math.PI, w: 4.0, mid: 25, h: 5, colH: 7 },
 ];
-const B1_AHEAD = 0.5;                     // 길 안내 표식이 복도를 따라 앞서 가는 각(rad)
+const B1_AHEAD = 0.45;                    // 길 안내 표식이 복도를 따라 앞서 가는 각(rad). 0.5면 안쪽 벽에 붙어 걷는 사람에게 벽을 스치는 직선이 된다
 const B1_AT_DOOR = 0.25;                  // 문까지 이만큼 남으면 표식이 문 자체로 간다(rad)
 const B1_INSIDE = 2;                      // 문 표식은 문턱보다 이만큼 안쪽에 둔다(m): 문턱에 두면 표식 위에서 맴돌게 된다
+const B1_FRONT = 4;                       // 문 옆 벽에 가려 안쪽이 곧장 보이지 않으면 문 앞 이만큼(m)에 둔다: 벽 이음매에 걸려 서지 않게
+const B1_WALL = 0.4, B1_BODY = 0.5;       // 고리 벽 두께의 절반, 문을 지날 때 문설주에서 띄울 거리(m)
+const B1_BACK = 0.5;                      // 정한 방향으로 도는 길이 반 바퀴보다 이만큼(rad) 넘게 길어지면(문을 지나쳤다) 돌아선다
 const B1_JUMP = 12;                       // 두 번 물어보는 사이 이보다 멀리 옮겨졌으면(부활·순간 이동) 도는 방향을 다시 고른다(m)
 const GUIDE_STEP = 2;                     // 표식 자리를 이 간격으로 끊는다(m): 걸을 때마다 떨리지 않게
 /** 층 규칙 한 줄(자유 탐험, 기록마다 한 번). 길 안내(abyssGuide, 7초)가 끝난 뒤에 뜬다. */
@@ -1200,17 +1203,20 @@ export const abyssSystem = {
   },
   /**
    * B1의 다음 길목 {x, z, door} 또는 null(가장 안쪽 벽 안: 구멍이 곧장 보인다).
-   * 지금 복도의 한가운데를 따라 B1_AHEAD 만큼 앞을 가리키고, 문이 가까우면 문을 가리킨다. 짧은 쪽으로 돌고,
-   * 복도가 바뀌기 전에는 도는 방향을 바꾸지 않는다(정반대편에서 좌우로 뒤집히지 않게). 양쪽이 비슷하면 바라보는 쪽으로 돈다.
+   * 지금 복도의 한가운데를 따라 B1_AHEAD 만큼 앞을 가리키고, 문이 가까우면 문을 가리킨다: 문 안쪽까지 곧은 길이 나 있으면 안쪽을,
+   * 벽에 가리면 문 앞을. 짧은 쪽으로 돌고, 복도가 바뀌기 전에는 도는 방향을 바꾸지 않는다(정반대편에서 좌우로 뒤집히지 않게).
+   * 문을 지나쳐서 그 방향이 훨씬 먼 길이 되었을 때만 돌아선다. 양쪽이 비슷하면 바라보는 쪽으로 돈다.
    */
   _b1Way() {
     const p = this.game.player;
     if (!p?.pos) return null;
-    const x = p.pos.x, z = p.pos.z, r = Math.hypot(x, z);
-    const ring = B1_RINGS.findIndex((R) => r > R.r);
+    const x = p.pos.x, z = p.pos.z, r = Math.hypot(x, z), a = Math.atan2(x, z);
+    // 문 안에 서 있는 동안(벽 두께 안)은 아직 바깥 복도로 본다: 문설주를 스치며 다음 복도로 꺾지 않게
+    const inDoor = (R) => Math.abs(Math.sin(a - R.door) * r) < R.w / 2 && Math.cos(a - R.door) > 0;
+    const ring = B1_RINGS.findIndex((R) => r > R.r - (inDoor(R) ? B1_WALL + B1_BODY : 0));
     let M = this._b1Mem;
     if (ring < 0) { this._b1Mem = null; return null; }
-    const R = B1_RINGS[ring], a = Math.atan2(x, z), left = angOff(R.door, a); // left: 문까지 남은 각(부호 = 짧은 쪽)
+    const R = B1_RINGS[ring], left = angOff(R.door, a); // left: 문까지 남은 각(부호 = 짧은 쪽)
     if (!M || M.ring !== ring || Math.hypot(x - M.x, z - M.z) > B1_JUMP) {
       let dir = left < 0 ? -1 : 1;
       if (Math.PI - Math.abs(left) < 0.2) { const f = Math.sin((p.yaw || 0) - a); if (Math.abs(f) > 0.1) dir = f < 0 ? -1 : 1; }
@@ -1218,8 +1224,15 @@ export const abyssSystem = {
     }
     M.x = x; M.z = z;
     const q = (v) => Math.round(v / GUIDE_STEP) * GUIDE_STEP + 0; // + 0: -0 을 0 으로
-    if (Math.abs(left) <= B1_AT_DOOR) { const d = R.r - B1_INSIDE; return { x: q(Math.sin(R.door) * d), z: q(Math.cos(R.door) * d), door: true }; }
-    const togo = M.dir > 0 ? (left + TAU) % TAU : (TAU - left) % TAU; // 정한 방향으로 돌 때 남은 각
+    if (Math.abs(left) <= B1_AT_DOOR) {
+      // 문 안쪽 점까지의 직선이 벽 바깥면을 지나는 자리가 문 너비 안인가
+      const u = Math.abs(Math.sin(left)) * r, v = Math.cos(left) * r - (R.r - B1_INSIDE);
+      const clear = v <= B1_INSIDE + B1_WALL ? u < R.w / 2 : (u * (B1_INSIDE + B1_WALL)) / v < R.w / 2 - B1_BODY;
+      const d = clear ? R.r - B1_INSIDE : R.r + B1_FRONT;
+      return { x: q(Math.sin(R.door) * d), z: q(Math.cos(R.door) * d), door: true };
+    }
+    let togo = M.dir > 0 ? (left + TAU) % TAU : (TAU - left) % TAU; // 정한 방향으로 돌 때 남은 각
+    if (togo > Math.PI + B1_BACK) { M.dir = -M.dir; togo = TAU - togo; }
     const at = a + M.dir * Math.min(B1_AHEAD, togo);
     return { x: q(Math.sin(at) * R.mid), z: q(Math.cos(at) * R.mid), door: false };
   },
