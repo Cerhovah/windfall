@@ -182,6 +182,13 @@ export const screensSystem = {
     if (game.settings.lenientBill === undefined && game.settings.lenientBilling !== undefined) game.settings.lenientBill = !!game.settings.lenientBilling;
     for (const [k, v] of Object.entries(SETTINGS_DEFAULTS)) if (game.settings[k] === undefined) game.settings[k] = v;
     this._baseExposure = null;
+    // 장비 비교·등불 줄·키 없는 동작의 모양. 어느 화면을 먼저 열든 있어야 하므로 처음에 한 번 넣는다.
+    injectStyle('tw-delta-css', `
+      .tw-delta{display:flex;flex-wrap:wrap;gap:.3em;align-items:center;margin-top:.15em}
+      .tw-delta .lead{color:var(--tw-faint);font-size:.78em;margin-right:.15em}
+      .tw-delta .tw-chip.up{border-color:#5d6b4a;color:#b9cc9c}
+      .tw-row.opt{align-items:flex-start;padding-left:4.75em;flex-direction:column;gap:.1em}
+      .tw-key-row.nokey .nm,.tw-key-row.nokey .btn{color:#e6b4ae}`);
     this.applyExtraSettings();
     game.sys.settings = { name: 'settings', open: (opts) => this.openSettings(opts) };
 
@@ -299,12 +306,6 @@ export const screensSystem = {
   _deltaRow(change, lead = '', none = '') {
     const list = this.gearDeltas(change);
     if (!list.length) return none && isOpen(this.game) ? h('div.tw-sub', {}, none) : null;
-    injectStyle('tw-delta-css', `
-      .tw-delta{display:flex;flex-wrap:wrap;gap:.3em;align-items:center;margin-top:.15em}
-      .tw-delta .lead{color:var(--tw-faint);font-size:.78em;margin-right:.15em}
-      .tw-delta .tw-chip.up{border-color:#5d6b4a;color:#b9cc9c}
-      .tw-row.opt{align-items:flex-start;padding-left:4.75em;flex-direction:column;gap:.1em}
-      .tw-key-row.nokey .nm,.tw-key-row.nokey .btn{color:#e6b4ae}`);
     return h('div.tw-delta', {}, lead ? h('span.lead', {}, lead) : null, ...list.map((d) => h('span.tw-chip' + (d.dir > 0 ? '.up' : d.dir < 0 ? '.bad' : ''), {}, d.text)));
   },
   /** 지금 장비 무게와 구르기: '무게 14.0 / 43 (33%) · 보통' */
