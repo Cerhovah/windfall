@@ -90,6 +90,7 @@ export function hintLines(game) {
  *   1 rest     레벨을 올릴 수 있다 → 가장 가까운 열린 쉼터
  *   2 poi      near m 안의 끝내지 않은 장소(권장 레벨 ≤ L + poiL), 가까운 것부터
  *   3 village  지금 지역의 아직 들르지 않은 마을(= 그 마을의 쉼터가 꺼져 있다). 지역 레벨 ≤ L + villageL 일 때만
+ *   3.5 boss   미뤄 둔 보스: 어디 있든 L ≥ 권장 레벨 + lateL 이면 먼 장소보다 먼저(보스를 잡아야 상점·정예·의뢰의 단계가 오른다)
  *   4 poi      far m 안의 끝내지 않은 장소
  *   5 boss     지금 지역의 보스(L ≥ 권장 레벨 − bossL)
  *   6 beacon   꺼져 있는 봉화(지역 레벨 ≤ L + regionL). 활공해야 닿는 봉화(LATE_BEACONS)는 맨 뒤
@@ -97,7 +98,7 @@ export function hintLines(game) {
  *   8 boss     다른 지역의 보스(최종 던전 포함)      9 poi  더 먼 장소      10  남은 것 중 권장 레벨이 가장 낮은 것
  * 한 번 고른 것은 끝내거나 더 앞 번호가 생길 때까지 바꾸지 않는다. keep* 는 고른 장소를 놓아주는 거리(m)로, 경계에서 뒤집히지 않게 조금 넓다.
  */
-export const GOAL = { every: 2, near: 250, far: 500, keepNear: 300, keepFar: 600, keepOpen: 60, keepArea: 450, poiL: 1, villageL: 3, bossL: 1, regionL: 2 };
+export const GOAL = { every: 2, near: 250, far: 500, keepNear: 300, keepFar: 600, keepOpen: 60, keepArea: 450, poiL: 1, villageL: 3, bossL: 1, lateL: 2, regionL: 2 };
 const LATE_BEACONS = [2, 5];
 const BOSS_REGION = { scale: 0, neulbom: 1, minkyu: 2, root: 5 };
 /** 마을 → 그 마을의 쉼터(restSites id). 쉼터가 켜져 있으면 들른 마을이다(전망 지점이 멀리서 드러낸 것은 들른 것이 아니다). */
@@ -217,7 +218,7 @@ export const progressSystem = {
     let region = -1, pois = [];
     try { region = regionAt(p.x, p.z); } catch (_) { region = -1; }
     try { pois = g.sys.pois?.list?.() || []; } catch (_) { pois = []; }
-    pois = pois.map((P) => { let o = true; try { o = !!(g.sys.pois.state?.(P.id)?.o ?? P.cleared); } catch (_) { o = !!P.cleared; } return { ...P, opened: o, d: Math.hypot(P.x - p.x, P.z - p.z) }; });
+    pois = pois.map((P) => { let o = !!P.cleared; try { const s = g.sys.pois.state?.(P.id); if (s) o = !!s.o; } catch (_) { /* 상태를 못 읽으면 cleared로 본다 */ } return { ...P, opened: o, d: Math.hypot(P.x - p.x, P.z - p.z) }; });
     return { g, p, L, region, pois, sites: this._surfaceSites(g), can: this._canLevel(), dist: (x, z) => Math.hypot(x - p.x, z - p.z) };
   },
   _mk(kind, id, name, text, at) { return { kind, text, x: at.x, z: at.z, id, name }; },
@@ -229,12 +230,13 @@ export const progressSystem = {
     const c = this._bossPos(id);
     if (!c) return null;
     return id === 'root' ? this._mk('boss', id, '최종 던전', `최종 던전으로 내려간다 (깊은목) · 권장 레벨 ${bossLevel(id)}`, c)
-      : this._mk('boss', id, bossName(id), `보스에 도전한다 (${bossName(id)}) · 권장 레벨 ${bossLevel(id)}`, c);
+      : this._mk('boss', id, BOSSES[id].short || bossName(id), `보스에 도전한다 (${bossName(id)}) · 권장 레벨 ${bossLevel(id)}`, c);
   },
   _villageOf(region) { return MAP_VILLAGES.find((v) => { try { return regionAt(v.x, v.z) === region; } catch (_) { return false; } }) || null; },
   /** 마을에 닿는 자리: 그 마을의 쉼터(다가가면 불이 켜지고, 그러면 들른 것이 된다) */
   _villageSite(C, v) { const s = C.sites.find((q) => q.id === VILLAGE_SITE[v.id]); return s || { id: v.id, x: v.x, z: v.z, open: false }; },
   _bossReady(C, id) { return !this.bossDown(id) && C.L >= bossLevel(id) - GOAL.bossL && (id !== 'root' || this.abyssOpen()); },
+  _bossLate(C, id) { return this._bossReady(C, id) && C.L >= bossLevel(id) + GOAL.lateL; },
   /** 앞 번호부터 훑어 처음 맞는 것 [번호, 목표]. 아무것도 없으면 null(섬에 남은 일이 없다). */
   _bestGoal(C) {
     const { L } = C;
@@ -249,6 +251,9 @@ export const progressSystem = {
     // 3 지금 지역의 마을
     const v = C.region >= 0 && this.regionLevel(C.region) <= L + GOAL.villageL ? this._villageOf(C.region) : null;
     if (v) { const s = this._villageSite(C, v); if (!s.open) return [3, this._goalVillage(v, s)]; }
+    // 3.5 미뤄 둔 보스
+    const late = MAIN_BOSSES.find((id) => this._bossLate(C, id));
+    if (late) return [3.5, this._goalBoss(late)];
     // 4 조금 먼 장소
     const b = easy.find((P) => P.d <= GOAL.far);
     if (b) return [4, this._goalPoi(b)];
@@ -290,7 +295,7 @@ export const progressSystem = {
       const v = MAP_VILLAGES.find((q) => q.id === G.id), s = v && this._villageSite(C, v);
       return s && !s.open && (d <= GOAL.keepArea || this._villageOf(C.region) === v) ? [3, G] : null;
     }
-    if (G.kind === 'boss') return this.bossDown(G.id) ? null : [BOSS_REGION[G.id] === C.region || d <= GOAL.keepArea ? 5 : 8, G];
+    if (G.kind === 'boss') return this.bossDown(G.id) ? null : [this._bossLate(C, G.id) ? 3.5 : BOSS_REGION[G.id] === C.region || d <= GOAL.keepArea ? 5 : 8, G];
     if (G.kind === 'beacon') return F[G.id] ? null : [LATE_BEACONS.includes(+G.id.slice(7)) ? 6.5 : 6, G];
     if (G.kind === 'region') return (C.g.state.progress?.regions || []).includes(+G.id.slice(7)) ? null : [7, G];
     return null;
@@ -567,13 +572,18 @@ export const progressSystem = {
   // ------------------------------------------------------------------ HUD: 레벨·경험치·은화 한 줄, 목표 추적
   /** 당도 줄은 자유 탐험에서 숨긴다(hud.js를 고치지 않고 여기서 가린다). */
   _syncHudMode() {
-    const hud = this.game.sys?.hud;
+    const hud = this.game.sys?.hud, open = this.isOpenWorld();
+    // 이야기 모드로 바뀌었다: 자유 탐험이 써 둔 추적 칸과 표식을 거둔다(이야기의 것은 quests가 이 뒤에 쓴다)
+    if (!open && hud) {
+      if (this._questOn) hud.setQuest?.('', '');
+      this._questOn = false; this._questKey = null;
+      for (const id of ['xpdrop', 'abyssNext', 'next']) hud.setMarker?.(id, null);
+      this._xpKey = this._abyssKey = this._goalKey = '';
+    }
     if (!HAS_DOM || !hud?.tl) return;
-    const open = this.isOpenWorld();
     const sugarRow = hud.sgBar?.parentNode;
     if (sugarRow?.style) sugarRow.style.display = open ? 'none' : '';
     if (this.rowEl) this.rowEl.style.display = open && this.hudWidget ? '' : 'none';
-    if (!open) { if (this._questKey) { hud.setQuest?.('', ''); } this._questKey = null; for (const id of ['xpdrop', 'abyssNext', 'next']) hud.setMarker?.(id, null); this._xpKey = this._abyssKey = this._goalKey = ''; }
   },
   _hudRow(game) {
     const hud = game.sys.hud;
@@ -621,6 +631,7 @@ export const progressSystem = {
     html += `<div class="ow-obj">${head.map((o) => `<span class="${o.done ? 'done' : ''}">${esc(o.text)}</span>`).join(' · ')}</div>`;
     if (fin) html += `<div class="ow-obj${fin.done ? ' done' : ''}">${esc(fin.text)}</div>`;
     html += bl.map((t) => `<div class="ow-obj ow-bounty">${esc(t)}</div>`).join('');
+    this._questOn = true;
     hud.setQuest('목표', html);
   },
   _xpMarker(game) {

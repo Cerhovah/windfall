@@ -59,6 +59,7 @@ export const B1_RINGS = [
 ];
 const B1_AHEAD = 0.5;                     // 길 안내 표식이 복도를 따라 앞서 가는 각(rad)
 const B1_AT_DOOR = 0.25;                  // 문까지 이만큼 남으면 표식이 문 자체로 간다(rad)
+const B1_INSIDE = 2;                      // 문 표식은 문턱보다 이만큼 안쪽에 둔다(m): 문턱에 두면 표식 위에서 맴돌게 된다
 const B1_JUMP = 12;                       // 두 번 물어보는 사이 이보다 멀리 옮겨졌으면(부활·순간 이동) 도는 방향을 다시 고른다(m)
 const GUIDE_STEP = 2;                     // 표식 자리를 이 간격으로 끊는다(m): 걸을 때마다 떨리지 않게
 /** 층 규칙 한 줄(자유 탐험, 기록마다 한 번). 길 안내(abyssGuide, 7초)가 끝난 뒤에 뜬다. */
@@ -1217,7 +1218,7 @@ export const abyssSystem = {
     }
     M.x = x; M.z = z;
     const q = (v) => Math.round(v / GUIDE_STEP) * GUIDE_STEP + 0; // + 0: -0 을 0 으로
-    if (Math.abs(left) <= B1_AT_DOOR) return { x: q(Math.sin(R.door) * R.r), z: q(Math.cos(R.door) * R.r), door: true };
+    if (Math.abs(left) <= B1_AT_DOOR) { const d = R.r - B1_INSIDE; return { x: q(Math.sin(R.door) * d), z: q(Math.cos(R.door) * d), door: true }; }
     const togo = M.dir > 0 ? (left + TAU) % TAU : (TAU - left) % TAU; // 정한 방향으로 돌 때 남은 각
     const at = a + M.dir * Math.min(B1_AHEAD, togo);
     return { x: q(Math.sin(at) * R.mid), z: q(Math.cos(at) * R.mid), door: false };
@@ -1248,10 +1249,14 @@ export const abyssSystem = {
   /**
    * 미리 데우기(불러오는 화면 뒤, game.prewarm이 부른다): 숨어 있는 층·방의 메시를 한 번 그릴 수 있게 켜고, 되돌리는 함수를 준다.
    * .visible 말고는 아무것도 건드리지 않는다(사건·기록·발견 없음). 되돌리기는 여러 번 불러도 된다.
+   * 켜진 불빛이 없어서 스스로 숨은 빛 점(bells의 GlowField: visible이 계산되는 값)은 건너뛴다. 같은 셰이더를 켜진 것이 데운다.
    */
   prewarm() {
     const keep = [];
-    for (const root of [this.group, this.echoGroup]) root?.traverse?.((o) => { if (!o.visible) { keep.push(o); o.visible = true; } });
+    for (const root of [this.group, this.echoGroup]) root?.traverse?.((o) => {
+      if (o.visible || Object.getOwnPropertyDescriptor(o, 'visible')?.get) return;
+      keep.push(o); o.visible = true;
+    });
     return () => { for (const o of keep) o.visible = false; keep.length = 0; };
   },
 
