@@ -19,7 +19,7 @@ import { patchRestore, patchLandmark } from '../world/restore.js';
 import { height } from '../world/heightfield.js';
 
 /** 자유 탐험에서 화덕 둘레 돌바닥을 밝히는 배율(원래 색은 한낮에도 거의 검게 보인다). 그 밖의 마을은 그대로다. */
-const PLAZA_GAIN_OPEN = { yeommak: 2.2, iki: 3 };
+const PLAZA_GAIN_OPEN = { yeommak: 2.2, iki: 3.6 };
 const V3 = (o) => (o ? new THREE.Vector3(o.x, o.y, o.z) : null);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const TAU = Math.PI * 2;

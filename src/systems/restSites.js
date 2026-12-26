@@ -117,7 +117,7 @@ const HASOL_LINES = [
 const HEARTH_KEY = (slot) => `windfall.hearth.v1.slot${slot}`;
 const C = { plate: '#c9ccd0', plate2: '#aeb3ba', post: '#9aa0a8', dark: '#3a3d42', core: '#7d8794', stone: '#55504a', stone2: '#46423d', log: '#3b3029', char: '#1f1b18', iron: '#2f2c2a', cloth: '#5b4a3c' };
 /** 자유 탐험의 화덕 색: 같은 모양을 낮과 밤 모두 알아보게 밝힌 것(이야기 모드는 C 그대로). */
-const C_OPEN = { ...C, stone: '#948a7c', stone2: '#7d766b', log: '#80603f', char: '#3a322c', iron: '#6f6a66', cloth: '#8a7058' };
+const C_OPEN = { ...C, stone: '#948a7c', stone2: '#7d766b', log: '#78604a', char: '#3a322c', iron: '#6f6a66', cloth: '#8a7058' };
 
 function buildLamp(b, e, x, y, z, yaw) {
   const cs = Math.cos(yaw), sn = Math.sin(yaw);

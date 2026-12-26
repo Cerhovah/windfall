@@ -357,6 +357,27 @@ ok(buildMemoryList('conv', ['남', '궁', '다', '온']).length === 24, '4-lette
   ok(st.salt >= 3, 'gather salt → salt');
 }
 
+// --- 이야기 모드의 숫자는 79f175d(강화 +8·감응·의지를 고치기 전)와 똑같아야 한다. 아래 값은 그 판에서 뽑았다.
+{
+  // 공격력 · 최대 체력 · 기력 · 방어 · 하중 · 무게 · 병 배율 · 막기 기력 · 낙하 피해 · 기술 피해(기본 100)
+  const PIN = {
+    'pipe+0': '29.2074 116 104 12 42 9 1 0.99 1 112',
+    'axe+3': '64.444 132 104 16 56 14 1 0.92 1 112',
+    'sickle+5': '53.1118 136 124 12 42 7 1 0.99 1 164',
+    'spear+4': '43.9607 180 104 32 48 9 1 0.96 1 112',
+    'pipe+5': '71.1987 260 140 48 80 9 1 0.8 1 180',
+  };
+  const builds2 = [['pipe', 0, {}, []], ['axe', 3, { str: 18, vit: 14 }, []], ['sickle', 5, { dex: 22, sen: 26 }, ['ripener']], ['spear', 4, { str: 14, wil: 25, vit: 20 }, ['salt_knot']], ['pipe', 5, { str: 30, dex: 30, vit: 30, sen: 30, wil: 30 }, []]];
+  const got = {};
+  for (const [id, lv, add, charms] of builds2) {
+    const g = makeGame(), st = g.state, S = statsSystem, I = itemsSystem;
+    st.gear.weapons = [{ id, lv }]; st.gear.main = 0; Object.assign(st.stats, add); st.gear.owned.charms = charms.slice(); charms.forEach((c, i) => { st.gear.charms[i] = c; }); I._fxDirty = true; tick(g, 0.02);
+    const d = S.derived;
+    got[`${id}+${lv}`] = [I.weaponAP(), d.hpMax, d.staminaMax, d.defense, d.capacity, d.weight, d.flaskMul, d.blockStaminaMul, d.fallDmgMul, S.skillDamage(100, null)].map((x) => Math.round(x * 1e4) / 1e4).join(' ');
+  }
+  for (const k in got) ok(got[k] === PIN[k], `story numbers ${k}: ${got[k]} / pinned ${PIN[k]}`);
+}
+
 // --- 계약
 {
   const g = makeGame();
