@@ -28,6 +28,8 @@ export const FLASH_LEAD = 0.40;
 const LUNGE_DIST = 2.5;
 /** 예상 접촉을 잴 때 믿는 플레이어 속도의 상한(전력 질주). 구르기는 잠깐이라 속도로 치지 않는다. */
 const CLOSE_MAX = 6.8;
+/** 닿을 길이 없는 상대(자유 탐험): 이만큼 나아가지 못하면(초) 물러나 r 거리에서 지켜본다. 플레이어가 moved(m)만큼 움직이거나 retry(초)가 지나면 다시 다가간다. */
+const NOWAY = { after: 4, r: [6, 8], moved: 2.5, retry: 14, again: 2 };
 const MELEE_KINDS = new Set(['light', 'heavy', 'run', 'roll', 'plunge', 'counter', 'charge', 'melee']);
 
 const _m = new THREE.Matrix4(), _ml = new THREE.Matrix4(), _q = new THREE.Quaternion(), _eu = new THREE.Euler();
@@ -880,6 +882,7 @@ export const enemiesSystem = {
     e.lastHitT = 99; e.stunT = 0; e.brokenT = 0; e.executing = 0; e.flipped = false;
     e.shieldK = 0; e.shieldT = 0; e.iframe = 0; e.dodgeCd = 0; e.lastPlayerAtk = null;
     e.flasks = def.flasks || 0; e.age = 0; e.corpseT = 0; e.underT = 0; e.surfaceT = 0;
+    e.wayT = 0; e.wayBest = Infinity; e.wayX = 0; e.wayZ = 0; e.holdR = NOWAY.r[0];
     e.pending = null; e.grab = null; e.died = false; e._execFallback = 0; e.searchT = 0; e.idleT = undefined; e.feintT = undefined; e.fleeT = 0; e.repT = 0; e.farT = 0; e.patience = 0;
     e.walkPh = rnd() * TAU; e.moveK = 0; e.yOff = 0; e.rPitch = 0; e.rRoll = 0; e.deathSide = rnd() < 0.5 ? 1 : -1;
     e.fx.red = 0; e.fx.flash = 0; e.fx.dis = 0; e.fx.hit = 0; e.fx.burn = false;
@@ -1667,6 +1670,7 @@ export const enemiesSystem = {
     const playing = mode === 'play' && p.state !== 'dead' && !(p.lockReason && p.lockReason !== 'grab');
     this._playing = playing;
     this._night = this._isNight();
+    this._open = isOpen(game);
     this._siteT -= dt;
     if (this._siteT <= 0) { this._siteT = 0.5; this._manageSites(); }
     this._schedule(p, dt);
@@ -1860,6 +1864,7 @@ export const enemiesSystem = {
         if (e.pos.distanceTo(e.home) > e.leash && pd > 6) { this._toReturn(e); break; }
         if (e.awareT > SENSE.loseTime && pd > 5) { this._go(e, 'search'); break; }
         if (def.blind && td < 1.2 && e.awareT > 0.6) { this._go(e, 'search'); break; }
+        if (this._open && this._noWay(e, p, pd, dt)) break;
         const run = def.blind ? (e.awareT < 1 ? def.speed : def.walk) : def.speed;
         ST.seek(e, tx, tz, run, _des);
         speed = run;
@@ -1874,6 +1879,7 @@ export const enemiesSystem = {
         if (pd > e.strafeR + 3.5) { this._go(e, 'chase'); break; }
         if (e.pos.distanceTo(e.home) > e.leash + 8) { this._toReturn(e); break; }
         if (def.blind && e.awareT > 2.5) { this._go(e, 'search'); break; }
+        if (this._open && this._noWay(e, p, pd, dt)) break;
         // 겁 많은 종류: 체력이 바닥나면 한 번 주춤했다가(달아나지 않는다) 거리를 두고 틈을 노린다
         if (def.coward > 0 && !e.fled && !e.isElite && e.hp < e.hpMax * def.coward && this._aggroN > 1) {
           e.fled = true; this.tokens.release(e); e.token = false; e.skirmish = true; e.patience = 0;
@@ -1908,6 +1914,7 @@ export const enemiesSystem = {
       case 'engage': {
         const a = e.pending;
         if (!a || e.stateT > 2.6 || pd > a.reach + 6) { this.tokens.release(e); e.token = false; e.pending = null; this._go(e, 'strafe'); break; }
+        if (this._open && this._noWay(e, p, pd, dt)) break;
         const startD = a.move.dist > 1.2 ? a.reach * 0.85 : a.range * 0.85 + PLAYER_R + e.radius * 0.3;
         face = toP;
         if (e.feintWait > 0) { e.feintWait -= dt; break; } // 속임 동작을 푼 직후의 짧은 틈
@@ -1916,6 +1923,17 @@ export const enemiesSystem = {
         if (pd > startD) { const sp = def.speed * (e.rushT > 0 ? 1.3 : 1); ST.seek(e, p.pos.x, p.pos.z, sp, _des); speed = sp; }
         turn = def.turn * 1.4;
         this._special(e, p, pd, dt);
+        break;
+      }
+      case 'hold': {
+        // 닿을 길이 없는 상대: 벽을 밀지 않고 물러나 지켜본다
+        if (e.pos.distanceTo(e.home) > e.leash + 8) { this._toReturn(e); break; }
+        if (e.awareT > SENSE.loseTime) { this._go(e, 'search'); break; }
+        const far = hyp(p.pos.x - e.wayX, p.pos.z - e.wayZ) > NOWAY.moved;
+        if (far || e.stateT > NOWAY.retry) { e.wayT = far ? 0 : NOWAY.after - NOWAY.again; e.wayBest = pd; e.wayX = p.pos.x; e.wayZ = p.pos.z; this._go(e, 'chase'); break; }
+        face = def.backward ? toP + Math.PI : toP;
+        if (pd < e.holdR && e.stateT < 8) { speed = def.walk * 1.4; ST.flee(e, p.pos.x, p.pos.z, speed, _des); }
+        this._cue(e, dt, p);
         break;
       }
       case 'attack': { const r = this._attackStep(e, p, dt, pd, toP); face = r.face; turn = r.turn; speed = r.speed; opts = r.opts; break; }
@@ -2378,6 +2396,30 @@ export const enemiesSystem = {
     if (e.cueT > 0) return;
     e.cueT = 4 + rnd() * 6;
     if (e.dist < 32) this._snd(CUES[e.kind] || 'breath', e, 0.6);
+  },
+
+  /**
+   * 자유 탐험: 다가가려 하는데 닿을 길이 없는가(벽 너머, 바위 위, 벼랑 위). 플레이어가 한자리에 있는데 NOWAY.after초 동안
+   * 거리가 줄지 않으면 공격권을 놓고 'hold'로 물러난다. true면 이미 물러나기 시작했다.
+   */
+  _noWay(e, p, pd, dt) {
+    if (e.passive || e.def.burrows || e.standInFor) return false;
+    const mx = p.pos.x - e.wayX, mz = p.pos.z - e.wayZ;
+    if (mx * mx + mz * mz > NOWAY.moved * NOWAY.moved) { e.wayX = p.pos.x; e.wayZ = p.pos.z; e.wayBest = pd; e.wayT = 0; return false; }
+    // 비탈에서 마주 선 것과 바위·벼랑 위아래를 가른다: 떨어진 만큼 높이 차를 봐준다(42° 비탈)
+    const dy = p.pos.y - e.pos.y, lim = 0.5 + Math.max(0, pd - 1) * 0.9;
+    const perch = !this.game.physics?.interior && p.pos.y - terrainHeight(p.pos.x, p.pos.z) > 1; // 바위·지붕처럼 지면이 아닌 곳에 서 있다
+    const high = pd < e.strafeR + 1 && (dy > e.height + (perch ? 0.5 : lim) || dy < -0.9 - lim);
+    if (!high && pd < e.wayBest - 0.5) { e.wayBest = pd; e.wayT = 0; return false; }
+    if (high || e.state === 'chase') e.wayT += dt;
+    else if ((e.state === 'engage' || e.wantIn) && !ST.segClear(this.game.physics, e.pos.x, e.pos.y + 0.7, e.pos.z, p.pos.x, p.pos.y + 0.7, p.pos.z)) e.wayT += dt;
+    else e.wayT = Math.max(0, e.wayT - dt * 0.25);
+    if (e.wayT < NOWAY.after) return false;
+    this.tokens.release(e); e.token = false; e.pending = null; e.wantIn = false; e.rushT = 0;
+    this._dropCaller(e);
+    e.holdR = lerp(NOWAY.r[0], NOWAY.r[1], rnd());
+    this._go(e, 'hold');
+    return true;
   },
 
   _passiveMove(e, p, pd, dt) {

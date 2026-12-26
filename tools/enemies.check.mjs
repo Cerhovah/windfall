@@ -1517,5 +1517,59 @@ section('자유 탐험 구역 표');
   game.state.mode = mode0; game.sky.day = day0; game.sky.hours = hr0; E.onNewGame({}); E.despawnAll();
 }
 
+// ------------------------------------------------------------ 닿을 수 없는 상대
+section('닿을 수 없는 상대 (자유 탐험)');
+{
+  const mode0 = game.state.mode; E.spawning = false; game.sky.hours = 12; game.sys.director = undefined;
+  // 둘레 20 m가 가장 평평한 곳
+  let HX = 0, HZ = 0, bestR = Infinity;
+  for (let x = -700; x <= 700; x += 20) for (let z = -700; z <= 700; z += 20) {
+    const y = height(x, z); if (!(y > 3)) continue;
+    let r = 0; for (let k = 0; k < 16 && r < bestR; k++) for (const q of [6, 12, 20]) { const h = height(x + Math.cos(k * 0.393) * q, z + Math.sin(k * 0.393) * q); r = Math.max(r, Math.abs(h - y)); }
+    if (r < bestR && !physics._near(x, z).length) { bestR = r; HX = x; HZ = z; }
+  }
+  ok(bestR < 2, `평평한 시험장 (${HX}, ${HZ}) 높이 차 ${bestR.toFixed(2)} m`);
+  const gy = physics.groundAt(HX, HZ, 9999).y, put = (y) => { p.pos.set(HX, y, HZ); p.vel.set(0, 0, 0); p.hp = p.hpMax; p.setState('idle'); p.iframe = 0; };
+  // 플레이어는 가만히 있다. 적이 'hold'에 든 시각, 그 뒤의 거리, 벽을 민 시간(다가가려는데 제자리)을 잰다.
+  const watch = (kind, d0, y, sec) => {
+    E.despawnAll(); E._endFight(); E.tokens.clear(); put(y);
+    const e = E.spawn(kind, HX, HZ + d0, { aggro: true, noBurrow: true, affixes: false }); e.awareT = 0;
+    let at = -1, dists = [], push = 0, atk = 0;
+    for (let t = 0; t < sec; t += 1 / 60) {
+      p.pos.set(HX, y, HZ); p.hp = p.hpMax; p.iframe = 1; e.awareT = 0;
+      E.update(1 / 60, game);
+      if (at < 0 && e.state === 'hold') at = t;
+      if (at >= 0 && t > at + 4 && e.state === 'hold') dists.push(Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z));
+      if (t > 8 && (e.state === 'chase' || e.state === 'engage') && Math.hypot(e.vel.x, e.vel.z) < 0.3) push++;
+      if (e.attack) atk++;
+    }
+    return { e, at, dists, push: push / 60, atk };
+  };
+  const rock = physics.addCollider({ type: 'cyl', x: HX, z: HZ, r: 2.4, y0: gy - 2, y1: gy + 4.5, walkable: true });
+  game.state.mode = 'open';
+  for (const kind of ['chaff', 'shell', 'wolf']) {
+    const r = watch(kind, 9, gy + 4.5, 18), lo = Math.min(...r.dists), hi = Math.max(...r.dists);
+    ok(r.at > 3.5 && r.at < 12 && r.dists.length > 60 && lo >= 5.5 && hi <= 8.6, `${kind}: 바위 위의 상대에게서 물러난다(${r.at.toFixed(1)}초, ${lo.toFixed(1)}~${hi.toFixed(1)} m)`);
+    ok(!r.e.token, kind + ': 공격권을 놓는다');
+  }
+  const rs = watch('chaff', 9, gy + 4.5, 18);
+  // 플레이어가 내려와 움직이면 곧바로 다시 다가간다
+  physics.removeCollider(rock); p.pos.set(HX + 6, physics.groundAt(HX + 6, HZ, 9999).y, HZ); rs.e.awareT = 0; E.update(1 / 60, game);
+  ok(rs.e.state === 'chase', '움직이면 다시 쫓는다: ' + rs.e.state);
+  // 벽 너머(ㄷ자로 막힌 곳): 밀지 않는다
+  const walls = [];
+  for (let i = -8; i <= 8; i++) walls.push(physics.addCollider({ type: 'cyl', x: HX + i * 1.2, z: HZ + 2.6, r: 0.8, y0: gy - 3, y1: gy + 5, walkable: false }));
+  for (const sx of [-1, 1]) for (let i = 1; i < 9; i++) walls.push(physics.addCollider({ type: 'cyl', x: HX + sx * 9.6, z: HZ + 2.6 + i * 1.2, r: 0.8, y0: gy - 3, y1: gy + 5, walkable: false }));
+  const w1 = watch('chaff', 7, gy, 20);
+  ok(w1.at > 3 && w1.at < 14, `벽 너머: 물러난다(${w1.at.toFixed(1)}초)`);
+  game.state.mode = 'story';
+  const w2 = watch('chaff', 7, gy, 20); ok(w2.at < 0, '이야기 모드는 그대로다');
+  for (const c of walls) physics.removeCollider(c);
+  // 헛발동 없음: 트인 들판, 가파른 비탈
+  game.state.mode = 'open';
+  for (const kind of ['chaff', 'shell', 'crab', 'unripe', 'pilgrim', 'hunter']) { const r = watch(kind, 7, gy, 20); ok(r.at < 0 && r.atk > 0, `${kind}: 트인 곳에서는 물러나지 않고 싸운다`); }
+  E.despawnAll(); E.spawning = true; game.state.mode = mode0;
+}
+
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

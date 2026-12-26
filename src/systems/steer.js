@@ -113,6 +113,24 @@ function groundY(physics, x, z, yRef) {
 }
 
 /**
+ * a에서 b까지 곧은 선이 지형과 콜라이더에 걸리지 않는가(투사체·사이에 벽이 있는지). lineOfSight는 지형 세 점만 보는 시야 판정이라 따로 둔다.
+ * pad: 선의 두께(m), step: 표본 간격(m).
+ */
+export function segClear(physics, ax, ay, az, bx, by, bz, pad = 0.1, step = 0.6) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const n = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dy * dy + dz * dz) / step));
+  const indoor = !!(physics && physics.interior);
+  for (let i = 1; i <= n; i++) {
+    const t = i / n, x = ax + dx * t, y = ay + dy * t, z = az + dz * t;
+    if (!indoor && terrainHeight(x, z) > y + 0.05) return false;
+    if (!physics || !physics._near) continue;
+    const arr = physics._near(x, z);
+    for (let j = 0; j < arr.length; j++) { const c = arr[j]; if (y < physics._top(c) && y > physics._bottom(c) && physics._contains(c, x, z, pad)) return false; }
+  }
+  return true;
+}
+
+/**
  * (x,z)에 반경 r, 키 h인 몸이 설 수 있는가. 0 = 통과, 1 = 콜라이더, 2 = 급경사·절벽, 3 = 물.
  * opts.water(기본 false)면 물도 허용.
  * run: 몸이 선 곳에서 (x,z)까지의 수평 거리(m). 주면 그 거리만큼 걸어 올라갈 수 있는 높이(run × tan 42°)까지는 막힌 것으로 보지 않는다.
