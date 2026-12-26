@@ -371,6 +371,11 @@ section('plunge');
   { const m = plunge(6, { vy: 15, foes: [foe(0, 1)] }); land(m); const v = Math.sqrt(15 * 15 + 2 * 22 * 6), want = (v - TUNING.walk.fallDmgV) * TUNING.walk.fallDmgK; ok(near(m.w.hpMax - m.w.hp, want, 1.5) && m.w.state === 'hitstun' && m.names('player:plunge')[0].hits === 1, `a hurtful fall hurts as much as it would have (${(m.w.hpMax - m.w.hp).toFixed(0)} HP, plain fall ${want.toFixed(0)})`); }
   { // reference: the same fall without the plunge
     const m = mk(); m.drop(6, 15); land(m); const plain = m.w.hpMax - m.w.hp; const q = plunge(6, { vy: 15 }); land(q); ok(near(q.w.hpMax - q.w.hp, plain, 2.5), `plain fall ${plain.toFixed(1)} HP = plunge ${(q.w.hpMax - q.w.hp).toFixed(1)} HP`); }
+  { // out of a steep dive of the glide: a glide landing never hurts, so the plunge must not make it a death
+    const dive = (attack) => { const m = plunge(60, { glide: true, key: 'lockPressed', foes: [foe(0, 1)] }), w = m.w; w.input.move.y = 1; m.step(1.5); w.input.move.y = 0; const vy = -w.vel.y;
+      w.wing.pos.set(0, 12, 0); w.pos.copy(w.wing.pos); if (attack) { w.input.attackLPressed = true; m.step(DT); } land(m); return { m, vy }; };
+    const a = dive(false), b = dive(true), e = b.m.names('player:plunge')[0];
+    ok(b.vy > TUNING.walk.fallDmgV && a.m.w.hp === a.m.w.hpMax && b.m.w.hp === b.m.w.hpMax && b.m.w.state === 'attack' && e && near(e.height, 12, 0.5), `out of a ${b.vy.toFixed(0)} m/s dive it lands unhurt like the glide itself (${b.m.w.hp} HP)`); }
   { // a parried plunge: no hit, but the hurtful fall still hurts (the parry's own stagger must not swallow it)
     const pf = () => foe(0, 1), par = (m) => { m.game.sys.enemies.applyHit = (e, h) => { e.hits.push(h); m.w.stunT = 0.45; m.w.setState('hitstun'); return { killed: false, broke: false, parried: true }; }; };
     const m = plunge(6, { vy: 15, foes: [pf()], before: par }); land(m); const q = plunge(6, { vy: 15 }); land(q);

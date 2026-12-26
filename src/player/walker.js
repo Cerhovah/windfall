@@ -75,7 +75,7 @@ export class Walker {
     this.stunT = 0;
     this.flaskT = 0; this.flaskHealLeft = 0;
     this.executeTarget = null;
-    this.plunge = null;          // 내리찍기(state 'air'): { phase:'fold'|'drop', t, y0, vy0, steer (m left), target }
+    this.plunge = null;          // 내리찍기(state 'air'): { phase:'fold'|'drop', t, y0, vy0, fall0, steer (m left), target }
     this.weaponSeg = { base: new THREE.Vector3(), tip: new THREE.Vector3(), prevTip: new THREE.Vector3(), active: false };
     this.time = 0;
 
@@ -600,7 +600,9 @@ export class Walker {
     this.buffer = null; this.jumpBufT = 0; this.coyoteT = 0; this.comboT = 0;
     const vy0 = Math.max(0, -this.vel.y);
     if (gliding) { this.airTime = 0.2; this.setState('air'); }
-    this.plunge = { phase: 'fold', t: 0, y0: this.pos.y, vy0, steer: P.steer, target: null };
+    // fall0: the speed the fall rules look at on landing. A glide is not a fall: its landing never hurts, however steep the dive,
+    // so folding the wings into a plunge does not turn a dive onto a camp into a death either.
+    this.plunge = { phase: 'fold', t: 0, y0: this.pos.y, vy0, fall0: gliding ? 0 : vy0, steer: P.steer, target: null };
     this.noise = Math.max(this.noise, 12);
     this.events.emit('player:plungestart', { weapon: this.weaponId, y0: this.pos.y });
     return true;
@@ -667,12 +669,12 @@ export class Walker {
 
   /**
    * The plunge reaches the ground: the area hit, then the recovery. It is not a way around fall damage: a fall that was
-   * already fast enough to hurt when it began (vy0 > fallDmgV) lands as hard as it would have without the plunge.
+   * already fast enough to hurt when the plunge began (fall0 > fallDmgV) lands as hard as it would have without the plunge.
    */
   _plungeLand(pl) {
     const P = TUNING.combat.plunge, W = TUNING.walk;
     const h = Math.max(0, pl.y0 - this.pos.y);
-    const impact = pl.vy0 > W.fallDmgV ? Math.sqrt(pl.vy0 * pl.vy0 + 2 * W.gravity * h) : 0;
+    const impact = pl.fall0 > W.fallDmgV ? Math.sqrt(pl.fall0 * pl.fall0 + 2 * W.gravity * h) : 0;
     this.plunge = null;
     if (impact >= W.fallDeathV) { this._land(impact); return; }
     const move = {
