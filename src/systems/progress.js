@@ -709,7 +709,7 @@ export const progressSystem = {
       .ow-obj{line-height:1.55}
       .ow-obj.done{opacity:.5;text-decoration:line-through}
       .ow-obj.ow-next{color:#ffe2a0;font-weight:600;word-break:keep-all;margin-bottom:3px}
-      .ow-hint{position:fixed;left:50%;top:92px;transform:translateX(-50%);max-width:min(880px,92vw);padding:10px 16px;background:rgba(12,12,14,.72);border:1px solid rgba(216,207,194,.28);color:#e2dacb;font-size:14px;line-height:1.7;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;word-break:keep-all;z-index:6}
+      .ow-hint{position:fixed;left:50%;top:158px;transform:translateX(-50%);max-width:min(880px,92vw);padding:10px 16px;background:rgba(12,12,14,.72);border:1px solid rgba(216,207,194,.28);color:#e2dacb;font-size:14px;line-height:1.7;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;word-break:keep-all;z-index:6}
       .ow-hint.on{opacity:1}
       .ow-hint.hid{display:none}
       .ow-obj span.done{opacity:.5;text-decoration:line-through}
