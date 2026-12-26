@@ -27,6 +27,7 @@ const D = await import('../src/data/pois.js');
 const { ENEMIES, AFFIXES, affixAllowed, scaleStats, eliteEssence } = await import('../src/data/enemies.js');
 const { CHARMS, ARMOR, itemName, charmRankable, SHARD_NEED } = await import('../src/data/items.js');
 const { WEAPONS } = await import('../src/data/weapons.js');
+const { openText } = await import('../src/data/strings.js');
 const { Walker } = await import('../src/player/walker.js');
 
 let fails = 0, checks = 0;
@@ -147,16 +148,17 @@ section('보상 안내: 말한 것을 그대로 준다 · 첫 소탕과 첫 통�
     reset();
     let I = S.rewardInfo(P.id);
     ok(I && I.text && TIERS.includes(I.tier) && I.first === true, `${P.id}: 모르는 곳도 무엇을 주는지 말한다 (${I?.text})`);
-    const names = [WEAPONS[P.reward.weapon]?.name, ARMOR[P.reward.armor]?.name, CHARMS[P.reward.charm]?.name, ...(P.reward.items || []).map(([k]) => itemName(k))].filter(Boolean);
+    const names = [WEAPONS[P.reward.weapon]?.name, ARMOR[P.reward.armor]?.name, CHARMS[P.reward.charm]?.name, ...(P.reward.items || []).map(([k]) => itemName(k))].filter(Boolean).map(openText); // 화면 낱말
     if (P.reward.weapon || P.reward.armor) ok(I.tier === 'epic' && /장비/.test(I.text) && !names.some((n) => I.text.includes(n)), `${P.id}: 발견하기 전에는 이름을 말하지 않는다`);
     S._w(P.id).d = 1;
     I = S.rewardInfo(P.id);
     ok(names.every((n) => I.text.includes(n)), `${P.id}: 발견하면 이름까지 말한다 (${I.text})`);
+    ok(openText(I.text) === I.text, `${P.id}: 이야기 모드의 낱말이 섞이지 않는다 (${I.text})`);
     // 끝낸다: 야영지는 소탕 뒤 상자, 나머지는 그대로
     toasts.length = 0;
     if (P.type === 'vista') S._lookOut(P);
     else if (P.type === 'camp' || P.guard) { S._clear(P); S._openChest(P); } else if (P.type === 'boss' || P.type === 'shrine') S._clear(P); else S._openChest(P);
-    const said = toasts.map((t) => `${t.text} ${t.sub || ''}`).join(' / ');
+    const said = openText(toasts.map((t) => `${t.text} ${t.sub || ''}`).join(' / ')); // hud.loot 이 같은 규칙으로 바꾼다
     ok(names.every((n) => said.includes(n)), `${P.id}: 준 것을 알림이 모두 말한다 (${said})`);
     const G = game.state.gear, shards = Object.values(G.shards).reduce((s, n) => s + n, 0), sure = P.type === 'camp' || P.type === 'shrine';
     ok(shards === (sure ? 1 : 0), `${P.id}: 확정 조각 ${shards}`);

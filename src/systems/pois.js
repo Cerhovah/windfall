@@ -386,7 +386,7 @@ export const poisSystem = {
     if (s.d) {
       if (WEAPONS[RW.weapon]) out.push(`무기 ${WEAPONS[RW.weapon].name}`);
       if (ARMOR[RW.armor]) out.push(`방어구 ${ARMOR[RW.armor].name}`);
-      if (Cm) out.push(`부적 ${plain(g, Cm.name)}`);
+      if (Cm) out.push(`부적 ${Cm.name}`);
       for (const [k, n] of items) out.push(`${itemName(k)} ${n}`);
       if (shard) out.push('부적 조각 1');
     } else {
@@ -395,7 +395,7 @@ export const poisSystem = {
       if (shard) out.push('부적 조각 하나');
       if (items.length) out.push('재료');
     }
-    return { text: out.join(' · ') || pay(true), tier, first: true };
+    return { text: plain(g, out.join(' · ')) || pay(true), tier, first: true }; // 물건 이름은 알림·가방과 같은 낱말로
   },
 
   // ---------------------------------------------------------------- 구조물
