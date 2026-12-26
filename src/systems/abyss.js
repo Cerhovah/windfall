@@ -14,8 +14,10 @@
 //   descend(floor=1) / enter(floor) / start(floor)  throat fall cutscene    enterFloor(k, {at})  immediate (k 0..3)
 //   leave()       back outdoors (caller teleports)          enterEchoRoom({reason:'quota'|'request'})
 //   noise (B2 gauge 0..100), b3 {rep, train, self}
-//   자유 탐험: guide() -> {k, floor, text, label, x, z}|null (way down on this floor), shafts are a guided descent
-//   (_shaftDescend) and each floor entered becomes the rest point (_checkpoint). See docs/OPEN_WORLD.md §12.
+//   자유 탐험: guide() -> {k, floor, text, label, x, z}|null (way down on this floor; on B1 a waypoint that leads round the
+//   ring walls through the doorways, see B1_RINGS), shafts are a guided descent (_shaftDescend) and each floor entered
+//   becomes the rest point (_checkpoint). First entry to B1 / B2 also tells the floor rule once (_ruleTick). See docs/OPEN_WORLD.md §12.
+//   prewarm() -> restore()   makes every abyss mesh drawable for one warm-up render (game.prewarm); touches nothing but .visible
 // B4: no solid floor inside r 36 at the arena top. bosses builds the flip-panel floor at y and a catch floor at y-2.
 // Listens: 'quota:penalty' {streak, day} -> 잔향의 방 (deferred until the player is free).
 // Events: abyss:enter{k,floor}, abyss:floor{k,floor,code,name}, abyss:arena{k,floor,x,y,z,r}, abyss:reward{floor,id},
@@ -46,9 +48,28 @@ const NET_KEEP = 7.2;                     // free fall below a tube is kept with
 const LOOP_H = 8;                         // B3 platform rules (loop, refusal) only read a player within this height of the tracks
 /** 자유 탐험(state.mode 'open')인가. progress.isOpen과 같은 판정(이 파일은 progress를 import하지 않는다). */
 const openMode = (g) => g?.state?.mode === 'open';
+/**
+ * B1의 고리 벽 셋(바깥 → 안): 벽 반지름 r, 문이 난 각도 door(0 = +z, 입구 쪽), 문 너비 w, 그 벽 바깥 복도의 한가운데 mid.
+ * 벽·이끼(_buildB1)와 길 안내(guide)가 이 표 하나를 함께 읽는다. 문이 번갈아 반대편에 나 있어 곧장 가운데로는 갈 수 없다.
+ */
+export const B1_RINGS = [
+  { r: 58, door: Math.PI, w: 4.5, mid: 67.5, h: 6, colH: 8 },
+  { r: 34, door: 0, w: 4.2, mid: 46, h: 6, colH: 8 },
+  { r: 16, door: Math.PI, w: 4.0, mid: 25, h: 5, colH: 7 },
+];
+const B1_AHEAD = 0.5;                     // 길 안내 표식이 복도를 따라 앞서 가는 각(rad)
+const B1_AT_DOOR = 0.25;                  // 문까지 이만큼 남으면 표식이 문 자체로 간다(rad)
+const B1_JUMP = 12;                       // 두 번 물어보는 사이 이보다 멀리 옮겨졌으면(부활·순간 이동) 도는 방향을 다시 고른다(m)
+const GUIDE_STEP = 2;                     // 표식 자리를 이 간격으로 끊는다(m): 걸을 때마다 떨리지 않게
+/** 층 규칙 한 줄(자유 탐험, 기록마다 한 번). 길 안내(abyssGuide, 7초)가 끝난 뒤에 뜬다. */
+const OPEN_RULE = [
+  { id: 'rule.b1', text: '등불을 켜면 멀리 보인다. 대신 10초쯤마다 순례자가 하나씩 다가온다 (많아야 다섯)' },
+  { id: 'rule.b2', text: '뛰거나 구르면 소음이 쌓인다. 가득 차면 바로 곁에 적 셋이 떨어진다' },
+];
+const GUIDE_SEC = 7, RULE_SEC = 8;
 /** 자유 탐험의 층별 안내(목표 한 줄 · 나침반 표식 이름). B4는 보스 도전이라 progress가 따로 쓴다. */
 const OPEN_GUIDE = [
-  { text: '한가운데 구멍으로 내려간다', label: '아래층으로 내려가는 구멍' },
+  { text: '벽을 돌아 한가운데 구멍으로 내려간다', label: '아래층으로 내려가는 구멍', way: '한가운데로 가는 길', door: '안쪽으로 들어가는 문' },
   { text: '바닥의 구멍을 찾아 내려간다', label: '아래층으로 내려가는 구멍' },
   { text: '선로를 따라 터널 끝 구멍으로 내려간다', label: '터널 끝 · 아래층으로 내려가는 구멍' },
 ];
@@ -87,6 +108,8 @@ const COL = {
 
 const _v = new THREE.Vector3();
 const _lk = new THREE.Vector3();
+/** 각도 차 a - b 를 -PI..PI 로. */
+const angOff = (a, b) => ((a - b + Math.PI) % TAU + TAU) % TAU - Math.PI;
 
 /** k (0..3) of an abyss interior info: {k} first, else 1-based {floor}. */
 export function infoK(info) {
@@ -362,11 +385,9 @@ export const abyssSystem = {
     const y0 = floorBase(0), b = new GeoBuilder(101), em = new GeoBuilder(102), cols = this.colliders;
     addFloorRuns(b, cols, -78, 78, -78, 78, 4, y0, (x, z) => { const r = Math.hypot(x, z); return r < 77 && r > 5.5; }, COL.floor, COL.floor2);
     addRing(b, cols, 0, 0, 77.4, y0, 7, [], COL.wall, 1.0, 9);
-    addRing(b, cols, 0, 0, 58, y0, 6, [{ a: Math.PI, w: 4.5 }], COL.wall, 0.8, 8);
-    addRing(b, cols, 0, 0, 34, y0, 6, [{ a: 0, w: 4.2 }], COL.wall, 0.8, 8);
-    addRing(b, cols, 0, 0, 16, y0, 5, [{ a: Math.PI, w: 4.0 }], COL.wall, 0.8, 7);
+    for (const R of B1_RINGS) addRing(b, cols, 0, 0, R.r, y0, R.h, [{ a: R.door, w: R.w }], COL.wall, 0.8, R.colH);
     // wall caps
-    for (const r of [58, 34, 16]) b.add(new THREE.TorusGeometry(r, 0.5, 3, Math.ceil(r * 1.2)), COL.trim, 0, y0 + (r === 16 ? 5 : 6), 0, Math.PI / 2, 0, 0);
+    for (const { r, h } of B1_RINGS) b.add(new THREE.TorusGeometry(r, 0.5, 3, Math.ceil(r * 1.2)), COL.trim, 0, y0 + h, 0, Math.PI / 2, 0, 0);
     // broken pillars along the corridors (avoid the doorways)
     const corr = [[67, 0.5], [46, 0.5], [25, 0.45]];
     for (const [r] of corr) for (let i = 0; i < 7; i++) {
@@ -382,7 +403,7 @@ export const abyssSystem = {
     this.wickPos = new THREE.Vector3(8.5, y0 + 1.15, 6.5);
     // firefly moss: clue along the half circles that reach the doorways
     const moss = [];
-    const path = [[67.5, 0, Math.PI, 1], [46, Math.PI, TAU, 1], [25, 0, Math.PI, 1]];
+    const path = B1_RINGS.map((R) => (R.door ? [R.mid, 0, Math.PI] : [R.mid, Math.PI, TAU])); // each corridor: from the side one came in to its doorway
     for (const [r, a0, a1] of path) {
       for (let a = a0; a <= a1; a += 2.4 / r) {
         for (const side of [1, -1]) {
@@ -1172,7 +1193,66 @@ export const abyssSystem = {
     const k = this.zone?.k ?? infoK(g.interior);
     const G = OPEN_GUIDE[k], S = FLOORS[k]?.shaft;
     if (!G || !S) return null;
+    const W = k === 0 ? this._b1Way() : null;
+    if (W) return { k, floor: 1, text: G.text, label: W.door ? G.door : G.way, x: W.x, z: W.z };
     return { k, floor: k + 1, text: G.text, label: G.label, x: S.x, z: S.z };
+  },
+  /**
+   * B1의 다음 길목 {x, z, door} 또는 null(가장 안쪽 벽 안: 구멍이 곧장 보인다).
+   * 지금 복도의 한가운데를 따라 B1_AHEAD 만큼 앞을 가리키고, 문이 가까우면 문을 가리킨다. 짧은 쪽으로 돌고,
+   * 복도가 바뀌기 전에는 도는 방향을 바꾸지 않는다(정반대편에서 좌우로 뒤집히지 않게). 양쪽이 비슷하면 바라보는 쪽으로 돈다.
+   */
+  _b1Way() {
+    const p = this.game.player;
+    if (!p?.pos) return null;
+    const x = p.pos.x, z = p.pos.z, r = Math.hypot(x, z);
+    const ring = B1_RINGS.findIndex((R) => r > R.r);
+    let M = this._b1Mem;
+    if (ring < 0) { this._b1Mem = null; return null; }
+    const R = B1_RINGS[ring], a = Math.atan2(x, z), left = angOff(R.door, a); // left: 문까지 남은 각(부호 = 짧은 쪽)
+    if (!M || M.ring !== ring || Math.hypot(x - M.x, z - M.z) > B1_JUMP) {
+      let dir = left < 0 ? -1 : 1;
+      if (Math.PI - Math.abs(left) < 0.2) { const f = Math.sin((p.yaw || 0) - a); if (Math.abs(f) > 0.1) dir = f < 0 ? -1 : 1; }
+      M = this._b1Mem = { ring, dir, x, z };
+    }
+    M.x = x; M.z = z;
+    const q = (v) => Math.round(v / GUIDE_STEP) * GUIDE_STEP + 0; // + 0: -0 을 0 으로
+    if (Math.abs(left) <= B1_AT_DOOR) return { x: q(Math.sin(R.door) * R.r), z: q(Math.cos(R.door) * R.r), door: true };
+    const togo = M.dir > 0 ? (left + TAU) % TAU : (TAU - left) % TAU; // 정한 방향으로 돌 때 남은 각
+    const at = a + M.dir * Math.min(B1_AHEAD, togo);
+    return { x: q(Math.sin(at) * R.mid), z: q(Math.cos(at) * R.mid), door: false };
+  },
+
+  /** 층 규칙 한 줄을 예약한다(B1·B2, 기록마다 한 번). 길 안내 줄이 떠 있는 동안에는 기다린다. */
+  _queueRule(k) {
+    const R = OPEN_RULE[k], H = this.game.state?.progress?.hints;
+    this._rule = R && !H?.[R.id] ? { k, t: GUIDE_SEC + 0.6 } : null;
+  },
+  _ruleTick(dt) {
+    const Q = this._rule, g = this.game;
+    if (!Q) return;
+    if (!openMode(g) || this.zone?.k !== Q.k) { this._rule = null; return; } // 층을 떠났다: 다음에 들어올 때 다시 알려 준다
+    // 안내 줄은 HUD가 보이는 동안에만 줄어든다: 같은 조건에서만 함께 기다린다(내려오는 장면이 끝난 뒤부터 센다)
+    if (g.mode !== 'play' || g.hudVisible === false || g.cutsceneDepth > 0 || g.ui?.modalOpen || g.player?.state === 'dead') return;
+    Q.t -= dt;
+    if (Q.t > 0) return;
+    const busy = g.sys.hud?._cue?.t > 0;
+    if (busy && Q.t > -10) return; // 다른 신호가 떠 있으면 그것도 끝나기를 기다린다
+    this._rule = null;
+    const R = OPEN_RULE[Q.k];
+    g.sys.hud?.cue?.(R.text, { key: 'abyssRule', sec: RULE_SEC });
+    const P = g.state.progress || (g.state.progress = {});
+    (P.hints || (P.hints = {}))[R.id] = true;
+  },
+
+  /**
+   * 미리 데우기(불러오는 화면 뒤, game.prewarm이 부른다): 숨어 있는 층·방의 메시를 한 번 그릴 수 있게 켜고, 되돌리는 함수를 준다.
+   * .visible 말고는 아무것도 건드리지 않는다(사건·기록·발견 없음). 되돌리기는 여러 번 불러도 된다.
+   */
+  prewarm() {
+    const keep = [];
+    for (const root of [this.group, this.echoGroup]) root?.traverse?.((o) => { if (!o.visible) { keep.push(o); o.visible = true; } });
+    return () => { for (const o of keep) o.visible = false; keep.length = 0; };
   },
 
   /** 자유 탐험: 층에 들어서면 그 층의 등불이 다시 시작하는 자리가 된다(B4는 B3 선로 끝). 같은 층의 등불에서 이미 쉬었으면 그대로 둔다. */
@@ -1221,7 +1301,8 @@ export const abyssSystem = {
     if (openMode(g)) {
       this._checkpoint(k);
       const G = OPEN_GUIDE[k];
-      if (G) g.sys.hud?.cue?.(`${F.code} · ${G.text}`, { key: 'abyssGuide', sec: 7 });
+      if (G) g.sys.hud?.cue?.(`${F.code} · ${G.text}`, { key: 'abyssGuide', sec: GUIDE_SEC });
+      this._queueRule(k);
     }
     if (first || !quiet) g.ui?.showBanner?.(F.code, F.name, 3);
     g.events.emit('abyss:floor', { k, floor: k + 1, code: F.code, name: F.name, first });
@@ -1317,6 +1398,7 @@ export const abyssSystem = {
       this._showNoise(game.mode === 'play' && game.hudVisible !== false && !game.ui?.modalOpen);
     } else this._showNoise(false);
     if (z?.k === 2) this._updateB3(dt);
+    this._ruleTick(dt);
   },
 
   // ------------------------------------------------------------------ noise HUD
@@ -1352,6 +1434,7 @@ export const abyssSystem = {
   onNewGame(state, game) {
     if (game.interior) game.exitInterior?.();
     this.inEcho = false; this.echo.done = true; this.zone = null; this.noise = 0; this.busy = false; this._echoPending = null;
+    this._rule = null; this._b1Mem = null;
     this.b3.props = -1;
     this._resetB3();
     this.wickGlow.setOn(0, 1); this.cocoonGlow.setOn(0, 1);
@@ -1359,6 +1442,7 @@ export const abyssSystem = {
 
   onLoad(state, game) {
     this.busy = false; this.noise = 0; this.inEcho = false; this.echo.done = true; this._echoPending = null;
+    this._rule = null; this._b1Mem = null;
     this.b3.props = -1;
     this._resetB3();
     this.wickGlow.setOn(0, game.flag('abyss.wick') ? 0 : 1);
