@@ -8,7 +8,7 @@ import {
   ENEMIES, AI, SENSE, SPAWN_ZONES, SPAWN_EXCLUDE, VILLAGE_FALLBACK, REST_FALLBACK, TAG_NAMES, HUNTER_TAG,
   FIRST_SIGHT, ELITE_NIGHT_LINES, BLOOD_MOON_LINES, UI_TEXT,
   scaleStats, senseCheck, pickAttack, AttackTokens, decayPoise, isNightHour, nightIndex, isBloodMoonNight,
-  pickKind, groupSize, buildSpawnSites, mulberry, hashStr, resolveKind,
+  pickKind, groupSize, buildSpawnSites, mulberry, hashStr, resolveKind, zoneTable, openGroupCap, OPEN_MAX_KINDS,
   AFFIXES, ELITE, TACTICS, rollAffixes, eliteChance, affixCount, eliteEssence, eliteName,
   assignRoles, habitStyle, trickFamily, pickTrick, attackVariant, moraleRoll, staggerContact, tableRole, cycleMul,
 } from '../data/enemies.js';
@@ -677,13 +677,14 @@ export const enemiesSystem = {
     const g = this.game, p = g.player;
     if (!p || !this.ready) return;
     const interior = !!g.physics?.interior;
-    const night = this._isNight(), nIdx = this._nightIdx(), blood = this.bloodMoon();
+    const night = this._isNight(), nIdx = this._nightIdx(), blood = this.bloodMoon(), open = isOpen(g);
     let elites = 0;
     for (const e of this.ents) if (e.alive && e.isElite) elites++;
     for (const s of this.sites) {
       const d = Math.hypot(p.pos.x - s.x, p.pos.z - s.z);
       const timeOk = !s.elite || (night && s.killNight < nIdx && (blood || !s.bloodOnly));
-      const eligible = !interior && this.spawning && !g.flag?.('enemies.off') && (s.elite ? timeOk && !g.flag?.('enemies.noElite') : !s.dead);
+      // 지점은 한 번만 만들고 모드는 바뀔 수 있다: 자유 탐험 전용 지점은 여기서 막는다.
+      const eligible = !(s.openOnly && !open) && !interior && this.spawning && !g.flag?.('enemies.off') && (s.elite ? timeOk && !g.flag?.('enemies.noElite') : !s.dead);
       if (!s.realized && eligible && d < AI.realizeDist) {
         if (s.elite && elites >= AI.maxElites) continue;
         this._realize(s, night);
@@ -700,14 +701,36 @@ export const enemiesSystem = {
     }
   },
 
+  /** 지금 몸이 있는 적의 종류 수(시체 포함: 그려지는 것은 모두 드로콜을 쓴다). kind를 주면 그 종류가 있을 때 -1. */
+  _kindsLive(kind) {
+    let n = 0;
+    for (const k in this.rigs) {
+      let has = false;
+      for (const e of this.ents) if (e.kind === k) { has = true; break; }
+      if (has) { if (k === kind) return -1; n++; }
+    }
+    return n;
+  },
+  /** 이 종류를 하나 더 내보내도 한 화면의 종류 수 상한을 넘지 않는가(자유 탐험만. 이야기는 늘 true). */
+  kindRoom(kind) { return !isOpen(this.game) || this._kindsLive(kind) < OPEN_MAX_KINDS; },
+
   _realize(s, night) {
     const g = this.game;
     if (s.elite && (s.alive ?? 1) <= 0) { s.alive = null; s.kind = null; s.dead = false; s.gen++; }
     const rng = mulberry(hashStr(s.id + ':' + s.gen));
+    const open = isOpen(g), table = zoneTable(s, open);
+    if (open && s.kind && !this.kindRoom(s.kind)) { if (s.alive !== s.n || s.eliteDead) return; s.kind = null; } // 손대지 않은 무리만 종류를 다시 고른다
     if (!s.kind) {
-      s.kind = pickKind(s.table, night, rng);
-      const def = ENEMIES[s.kind];
-      s.n = groupSize(def, night, rng);
+      let k = pickKind(table, night, rng);
+      if (open && !this.kindRoom(k)) {
+        // 종류가 꽉 찼다: 이미 나와 있는 종류 가운데 이 구역 표에서 가장 흔한 것. 없으면 자리가 날 때까지 기다린다.
+        let bw = 0; k = null;
+        for (const t of table) { const w = night ? t[2] : t[1]; if (w > bw && this.kindRoom(t[0])) { bw = w; k = t[0]; } }
+        if (!k) return;
+      }
+      s.kind = k;
+      s.n = groupSize(ENEMIES[k], night, rng);
+      if (open) s.n = openGroupCap(k, s.region, s.n);
       s.alive = s.n;
     }
     const def = ENEMIES[s.kind];
@@ -725,7 +748,7 @@ export const enemiesSystem = {
       if (s.kind !== 'seedbug' && er() < pE) s.eliteAfx = rollAffixes(def, affixCount({ chapter }, er), er, n < 2);
     }
     s.evicted = 0;
-    const role = tableRole(s.table, s.kind);
+    const role = tableRole(table, s.kind);
     const eliteAfx = !s.elite && !s.eliteDead && s.eliteAfx?.length ? s.eliteAfx : null;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU + rng() * 0.8, r = n > 1 ? 1.5 + rng() * (def.pack ? 2.5 : 3.5) : 0;

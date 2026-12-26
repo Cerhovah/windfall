@@ -3,10 +3,10 @@
 // 바꾸는 것: 동시에 공격하는 수(tokens), 공격 간격(aggression), 증원·매복 시점.
 // 바꾸지 않는 것: 이미 나온 적의 체력·피해. 숫자는 스폰 때 정해진 그대로다.
 // DirectorCore는 DOM·THREE 없이 Node에서 그대로 돈다(tools/enemies.check.mjs, tools/director.sim.mjs).
-import { ENEMIES, SPAWN_ZONES, SPAWN_EXCLUDE, VILLAGE_FALLBACK, REST_FALLBACK, REGION_MUL, ELITE, pickKind, isNightHour, rollAffixes } from '../data/enemies.js';
+import { ENEMIES, SPAWN_ZONES, SPAWN_EXCLUDE, VILLAGE_FALLBACK, REST_FALLBACK, REGION_MUL, ELITE, pickKind, isNightHour, rollAffixes, zoneTable } from '../data/enemies.js';
 import { height as terrainHeight, normal as terrainNormal, regionAt } from '../world/heightfield.js';
 import { blockedAt, lineOfSight } from './steer.js';
-import { chapterEq } from './progress.js';
+import { chapterEq, isOpen } from './progress.js';
 
 export const DIRECTOR = {
   // intensity 가중치(합 1)
@@ -434,13 +434,14 @@ export const directorSystem = {
     }
     return best;
   },
-  _kindOk(k) { const def = ENEMIES[k]; return !!def && !def.elite && !def.human && def.hp <= 130; },
+  // 거꾸로 걷는 것은 증원으로 부르지 않는다(다가오는 방식이 달라 압박이 되지 않는다). kindRoom: 자유 탐험의 화면당 종류 수 상한.
+  _kindOk(k) { const def = ENEMIES[k]; return !!def && !def.elite && !def.human && !def.backward && def.hp <= 130 && (this.game.sys?.enemies?.kindRoom?.(k) ?? true); },
   _kindFor(x, z) {
     const zn = this._zoneAt(x, z);
     if (!zn) return null;
-    const night = isNightHour(this.game.sky?.hours ?? 12);
+    const night = isNightHour(this.game.sky?.hours ?? 12), table = zoneTable(zn, isOpen(this.game));
     for (let i = 0; i < 6; i++) {
-      const k = pickKind(zn.table, night, this.rng);
+      const k = pickKind(table, night, this.rng);
       if (this._kindOk(k)) return k;
     }
     return null;
@@ -449,7 +450,9 @@ export const directorSystem = {
   _kindsFor(x, z) {
     _kinds.length = 0;
     const zn = this._zoneAt(x, z);
-    if (zn) for (const t of zn.table) if (this._kindOk(t[0]) && !_kinds.includes(t[0])) _kinds.push(t[0]);
+    if (zn) for (const t of zoneTable(zn, isOpen(this.game))) if (this._kindOk(t[0]) && !_kinds.includes(t[0])) _kinds.push(t[0]);
+    // 자유 탐험 표에 부를 수 있는 종류가 하나뿐이면(순례자 구역) 원래 표의 가벼운 종류를 더한다: 절정 무리가 무거운 적으로만 차지 않게
+    if (zn?.open && _kinds.length === 1) for (const t of zn.table) if (this._kindOk(t[0]) && !_kinds.includes(t[0])) _kinds.push(t[0]);
     _kinds.sort((a, b) => ENEMIES[b].hp - ENEMIES[a].hp);
     return _kinds;
   },

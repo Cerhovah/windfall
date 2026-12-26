@@ -211,7 +211,8 @@ export const ENEMIES = {
     attacks: hunterMoves(),
   },
   backwalker: {
-    id: 'backwalker', name: '거꾸로 걷는 것', grade: '중품', model: 'backwalker', regions: [], second: true,
+    // regions는 비워 둔다(이야기·길가 무리는 부르지 않는다). openRegions: 자유 탐험의 들판 구역 표에만 나오는 지역.
+    id: 'backwalker', name: '거꾸로 걷는 것', grade: '중품', model: 'backwalker', regions: [], openRegions: [3, 5], second: true,
     hp: 120, atk: 20, poiseMax: 50, armor: 10, speed: 2.4, walk: 1.2, essence: 50,
     sense: { sound: 1.4, soundOnly: true }, radius: 0.45, height: 1.95, group: [1, 1], leash: 40, turn: 3, backward: true, pool: 3,
     desc: '등을 앞으로 하고 다가와 몸을 비틀며 친다.',
@@ -278,15 +279,24 @@ export const UI_TEXT = {
 
 // ---------------------------------------------------------------- 스폰 구역 (§14.2)
 // table: [kind, 낮 가중치, 밤 가중치]. ring: 깊은목 테두리 고리. elite: 밤 전용 거둠이. bloodOnly: 핏빛 달 밤에만 추가.
+// open: 자유 탐험에서 table 대신 쓰는 표(없으면 table 그대로). openOnly: 자유 탐험에서만 나오는 구역.
+// 이야기 모드의 지점(위치·구역·표)은 저장 파일과 화별 균형이 기대므로 table을 고치지 않는다(tools/enemies.check.mjs가 해시로 지킨다).
+// 새 구역은 반드시 맨 뒤에 붙인다: 앞에 끼우면 20 m 이격 검사 때문에 뒤 구역의 지점이 밀린다.
 export const SPAWN_ZONES = [
   // 0 낙과 들판 — 착지점 주변은 첫 전투 연출이 직접 스폰한다
-  { id: 'f0a', region: 0, x: -370, z: 410, r: 55, n: 3, table: [['chaff', 3, 4], ['unripe', 1, 1.5]] },
-  { id: 'f0b', region: 0, x: -440, z: 530, r: 70, n: 4, table: [['chaff', 3, 4], ['shell', 1, 0.8], ['unripe', 1, 1.5]] },
-  { id: 'f0c', region: 0, x: -630, z: 420, r: 80, n: 4, table: [['chaff', 2, 3], ['shell', 2, 1.5]] },
-  { id: 'f0d', region: 0, x: -470, z: 770, r: 70, n: 3, table: [['unripe', 2, 2.5], ['chaff', 2, 3]] },
+  { id: 'f0a', region: 0, x: -370, z: 410, r: 55, n: 3, table: [['chaff', 3, 4], ['unripe', 1, 1.5]],
+    open: [['chaff', 2, 2.6], ['unripe', 1.5, 2.2]] },
+  { id: 'f0b', region: 0, x: -440, z: 530, r: 70, n: 4, table: [['chaff', 3, 4], ['shell', 1, 0.8], ['unripe', 1, 1.5]],
+    open: [['chaff', 1.2, 1.6], ['shell', 1.5, 1.4], ['unripe', 1.5, 2]] },
+  { id: 'f0c', region: 0, x: -630, z: 420, r: 80, n: 4, table: [['chaff', 2, 3], ['shell', 2, 1.5]],
+    open: [['chaff', 1, 1.4], ['shell', 2, 1.8], ['unripe', 1, 1.4]] },
+  { id: 'f0d', region: 0, x: -470, z: 770, r: 70, n: 3, table: [['unripe', 2, 2.5], ['chaff', 2, 3]],
+    open: [['unripe', 2.4, 2.8], ['chaff', 1.6, 2]] },
   { id: 'f0e', region: 0, x: -745, z: 395, r: 45, n: 2, table: [['shell', 2, 1.5], ['chaff', 1, 2]] },
-  { id: 'f0f', region: 0, x: -250, z: 530, r: 80, n: 3, table: [['chaff', 2, 3], ['unripe', 1, 1.5]] },
-  { id: 'f0g', region: 0, x: -520, z: 330, r: 70, n: 3, table: [['chaff', 2, 3], ['shell', 1, 0.8]] },
+  { id: 'f0f', region: 0, x: -250, z: 530, r: 80, n: 3, table: [['chaff', 2, 3], ['unripe', 1, 1.5]],
+    open: [['chaff', 1.5, 2], ['unripe', 1.2, 1.7]] },
+  { id: 'f0g', region: 0, x: -520, z: 330, r: 70, n: 3, table: [['chaff', 2, 3], ['shell', 1, 0.8]],
+    open: [['chaff', 1.2, 1.6], ['shell', 1.3, 1.2], ['unripe', 1, 1.4]] },
   // 1 소금무덤 해안
   { id: 'c1a', region: 1, x: 500, z: 540, r: 70, n: 4, table: [['crab', 3, 2.5], ['unripe', 1, 1.5], ['chaff', 0.6, 1.2]] },
   { id: 'c1b', region: 1, x: 660, z: 330, r: 60, n: 3, table: [['crab', 2, 2], ['shell', 1, 0.8]] },
@@ -294,15 +304,20 @@ export const SPAWN_ZONES = [
   { id: 'c1d', region: 1, x: 560, z: 430, r: 70, n: 3, table: [['shell', 2, 1.6], ['hunter', 0.5, 0.4], ['chaff', 1, 1.6]] },
   { id: 'c1e', region: 1, x: 350, z: 760, r: 60, n: 2, table: [['unripe', 1, 1.5], ['crab', 1, 1]] },
   // 2 쇠울음골
-  { id: 'k2a', region: 2, x: 630, z: -310, r: 70, n: 4, table: [['mole', 2, 2], ['shell', 1, 0.8], ['chaff', 1, 1.6]] },
+  { id: 'k2a', region: 2, x: 630, z: -310, r: 70, n: 4, table: [['mole', 2, 2], ['shell', 1, 0.8], ['chaff', 1, 1.6]],
+    open: [['mole', 3, 3], ['shell', 1.5, 1.2], ['chaff', 0.4, 0.6]] },
   { id: 'k2b', region: 2, x: 690, z: -175, r: 45, n: 3, table: [['mole', 2, 2], ['hunter', 0.6, 0.5]] },
   { id: 'k2c', region: 2, x: 705, z: -315, r: 45, n: 2, table: [['shell', 2, 1.6], ['mole', 1, 1]] },
-  { id: 'k2d', region: 2, x: 450, z: -350, r: 70, n: 3, table: [['chaff', 2, 3], ['mole', 1, 1], ['hunter', 0.4, 0.3]] },
+  { id: 'k2d', region: 2, x: 450, z: -350, r: 70, n: 3, table: [['chaff', 2, 3], ['mole', 1, 1], ['hunter', 0.4, 0.3]],
+    open: [['chaff', 1, 1.5], ['mole', 1, 1], ['hunter', 0.6, 0.5], ['shell', 1, 0.8]] },
   // 3 젖은 성소 숲
-  { id: 's3a', region: 3, x: -470, z: -305, r: 55, n: 3, table: [['pilgrim', 2, 2.5], ['chaff', 1, 1.6]] },
+  { id: 's3a', region: 3, x: -470, z: -305, r: 55, n: 3, table: [['pilgrim', 2, 2.5], ['chaff', 1, 1.6]],
+    open: [['pilgrim', 2, 2.5], ['backwalker', 1, 1.2]] },
   { id: 's3b', region: 3, x: -630, z: -330, r: 80, n: 4, table: [['deer', 2, 2], ['pilgrim', 1, 1.4], ['shell', 1, 0.8]] },
-  { id: 's3c', region: 3, x: -700, z: -190, r: 70, n: 3, table: [['deer', 1, 1], ['chaff', 2, 3]] },
-  { id: 's3d', region: 3, x: -610, z: -440, r: 60, n: 3, table: [['pilgrim', 2, 2.5], ['deer', 1, 1]] },
+  { id: 's3c', region: 3, x: -700, z: -190, r: 70, n: 3, table: [['deer', 1, 1], ['chaff', 2, 3]],
+    open: [['deer', 1, 1], ['backwalker', 1.5, 1.8], ['chaff', 0.7, 1]] },
+  { id: 's3d', region: 3, x: -610, z: -440, r: 60, n: 3, table: [['pilgrim', 2, 2.5], ['deer', 1, 1]],
+    open: [['pilgrim', 2, 2.5], ['deer', 1, 1], ['backwalker', 1, 1.2]] },
   // 4 재눈 고원
   // 넷째 칸 'skirmish': 거리를 두고 틈만 노리는 견제 역할로 나온다(무리에 다른 박자를 섞는다)
   { id: 'g4a', region: 4, x: -60, z: -500, r: 60, n: 2, table: [['wolf', 2, 2.5], ['shell', 1, 0.8], ['hunter', 0.7, 0.5, 'skirmish']] },
@@ -310,7 +325,8 @@ export const SPAWN_ZONES = [
   { id: 'g4c', region: 4, x: -210, z: -760, r: 70, n: 2, table: [['wolf', 1.5, 1.6], ['pilgrim', 1, 1.4], ['chaff', 1, 1.6]] },
   { id: 'g4d', region: 4, x: 130, z: -560, r: 60, n: 2, table: [['shell', 1.5, 1.2], ['deer', 1, 0.8], ['hunter', 0.8, 0.6, 'skirmish'], ['wolf', 0.6, 1]] },
   // 5 깊은목 테두리
-  { id: 'd5a', region: 5, x: 0, z: 0, ring: [150, 215], n: 6, table: [['shell', 2, 1.6], ['chaff', 1.5, 2.4], ['pilgrim', 1.2, 1.6], ['hunter', 1, 0.8, 'skirmish'], ['wolf', 1, 1.4], ['deer', 0.8, 0.6]] },
+  { id: 'd5a', region: 5, x: 0, z: 0, ring: [150, 215], n: 6, table: [['shell', 2, 1.6], ['chaff', 1.5, 2.4], ['pilgrim', 1.2, 1.6], ['hunter', 1, 0.8, 'skirmish'], ['wolf', 1, 1.4], ['deer', 0.8, 0.6]],
+    open: [['shell', 2, 1.6], ['chaff', 0.5, 0.8], ['pilgrim', 1.2, 1.6], ['hunter', 1, 0.8, 'skirmish'], ['wolf', 1, 1.4], ['deer', 0.8, 0.6], ['backwalker', 1.2, 1.4]] },
   // 밤 엘리트: 지역마다 거둠이 1, 핏빛 달 밤에 1 추가
   { id: 'e0', region: 0, x: -430, z: 470, r: 90, n: 1, elite: true, table: [['reaper', 1, 1]] },
   { id: 'e1', region: 1, x: 600, z: 590, r: 90, n: 1, elite: true, table: [['reaper', 1, 1]] },
@@ -322,6 +338,8 @@ export const SPAWN_ZONES = [
   { id: 'e2b', region: 2, x: 520, z: -380, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
   { id: 'e3b', region: 3, x: -680, z: -420, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
   { id: 'e4b', region: 4, x: -120, z: -560, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
+  // 깊은목 테두리의 밤 거둠이(자유 탐험 전용). 맨 뒤에 있어야 한다.
+  { id: 'e5', region: 5, x: 0, z: 0, ring: [150, 215], n: 1, elite: true, openOnly: true, table: [['reaper', 1, 1]] },
 ];
 
 /** 스폰 금지 원판: 보스 아레나, 목구멍, 마을(villages 시스템이 없을 때의 대체값) */
@@ -473,10 +491,18 @@ export function groupSize(def, night, rng) {
   if (night && def.swarm) n = Math.min(b + 1, n + 1);
   return n;
 }
+/** 자유 탐험: 쇠울음골(지역 2)부터 쭉정이 무리는 넷까지. 뒤쪽 지역에서 같은 적이 화면을 채우지 않게 한다. */
+export const OPEN_CHAFF_CAP = { region: 2, n: 4 };
+export function openGroupCap(kind, region, n) { return kind === 'chaff' && region >= OPEN_CHAFF_CAP.region ? Math.min(n, OPEN_CHAFF_CAP.n) : n; }
+/** 이 구역·지점이 지금 모드에서 쓰는 표 */
+export function zoneTable(z, open) { return open && z.open ? z.open : z.table; }
+/** 자유 탐험에서 한 화면에 함께 보이는 적의 종류 수 상한(종류마다 드로콜 5 안팎) */
+export const OPEN_MAX_KINDS = 5;
 
 /**
  * 스폰 지점 생성. env: {height(x,z), slopeY(x,z), regionAt(x,z), isBlocked(x,z,pad)?, rests:[[x,z]], exclude:[{x,z,r}]}
- * 결정적(구역 id 시드). 반환: [{id, zone, region, x, z, elite, bloodOnly, table}]
+ * 결정적(구역 id 시드). 반환: [{id, zone, region, x, z, elite, bloodOnly, table, open, openOnly}]
+ * 지점은 한 번만 만들고 모드는 나중에 바뀔 수 있으므로, open·openOnly는 표시만 하고 쓸지 말지는 _manageSites·_realize가 정한다.
  */
 export function buildSpawnSites(zones, env) {
   const sites = [];
@@ -491,7 +517,7 @@ export function buildSpawnSites(zones, env) {
         if (zn.ring) { const r = zn.ring[0] + rng() * (zn.ring[1] - zn.ring[0]); x = zn.x + Math.cos(a) * r; z = zn.z + Math.sin(a) * r; }
         else { const r = Math.sqrt(rng()) * zn.r; x = zn.x + Math.cos(a) * r; z = zn.z + Math.sin(a) * r; }
         if (!siteOk(x, z, zn, env, sites, restR)) continue;
-        sites.push({ id: `${zn.id}.${k}`, zone: zn.id, region: zn.region, x, z, elite: !!zn.elite, bloodOnly: !!zn.bloodOnly, table: zn.table });
+        sites.push({ id: `${zn.id}.${k}`, zone: zn.id, region: zn.region, x, z, elite: !!zn.elite, bloodOnly: !!zn.bloodOnly, table: zn.table, open: zn.open || null, openOnly: !!zn.openOnly });
         made++;
         break;
       }
