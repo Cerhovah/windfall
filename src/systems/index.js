@@ -4,6 +4,7 @@ import { playerFxSystem } from './playerFx.js';
 import { poisSystem } from './pois.js';
 import { roadsideSystem } from './roadside.js';
 import { bountiesSystem } from './bounties.js';
+import { worldEventsSystem } from './worldEvents.js';
 import { villagesSystem } from './villages.js';
 import { natureSystem } from './nature.js';
 import { dialogSystem } from './dialog.js';
@@ -64,6 +65,7 @@ export function registerSystems(game) {
   game.addSystem(poisSystem);
   game.addSystem(roadsideSystem);
   game.addSystem(bountiesSystem);
+  game.addSystem(worldEventsSystem);
   game.addSystem(dejaSystem);
   game.addSystem(regressionSystem);
   game.addSystem(rankingSystem);
