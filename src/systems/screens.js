@@ -1032,7 +1032,16 @@ export const screensSystem = {
     const cv = h('canvas', { width: VS, height: VS });
     const layer = h('div.tw-map-layer');
     const view = h('div.tw-map-view', {}, cv, layer);
-    const tip = h('div.tw-map-tip');
+    // 말풍선: 이야기 모드는 옆 칸 맨 아랫줄. 그 줄은 낮은 화면(720)에서 책 아래로 잘리므로 자유 탐험은 지도 위에, 가리킨 아이콘의 반대쪽(위나 아래)에 띄운다.
+    const over = isOpen(game);
+    const tip = h('div.tw-map-tip', over ? { style: { position: 'absolute', left: '6px', right: '6px', minHeight: '0', fontSize: '.85em', padding: '.45em .7em', background: 'rgba(14, 13, 12, .92)', border: '1px solid #55514a', pointerEvents: 'none', display: 'none' } } : {});
+    if (over) view.appendChild(tip);
+    const say = (text, el) => {
+      tip.textContent = text;
+      if (!over) return;
+      tip.style.display = text ? '' : 'none';
+      if (el) { const low = parseFloat(el.style.top) > 50; tip.style.top = low ? '6px' : 'auto'; tip.style.bottom = low ? 'auto' : '44px'; }
+    };
     const p0 = game.player.pos;
     const prev = this._mapState;
     const V = this._mapState = prev && prev.owner === game.state ? prev : { owner: game.state, cx: 0, cz: 0, zoom: 1, sel: null };
@@ -1046,7 +1055,7 @@ export const screensSystem = {
     const items = []; // {el, x, z}
     const put = (el, x, z, tipText, onClick) => {
       items.push({ el, x, z });
-      if (tipText) { el.addEventListener('mouseenter', () => { tip.textContent = typeof tipText === 'function' ? tipText() : tipText; }); el.addEventListener('mouseleave', () => { tip.textContent = ''; }); }
+      if (tipText) { el.addEventListener('mouseenter', () => { say(typeof tipText === 'function' ? tipText() : tipText, el); }); el.addEventListener('mouseleave', () => say('')); }
       if (onClick) el.addEventListener('click', (ev) => { ev.stopPropagation(); if (performance.now() - (V._dragEnd || -1e9) < 250) return; onClick(ev); });
       layer.appendChild(el);
       return el;
@@ -1075,7 +1084,7 @@ export const screensSystem = {
       const tipText = () => { const rw = rewardOf(P.id); return `${P.name} · ${P.label} · 권장 레벨 ${P.level ?? '?'}${P.cleared ? ' · 끝냈다' : ''}${P.glide && !P.cleared ? ' · 활공으로 닿는다' : ''}${rw ? ` · ${rw}` : ''}${spot ? ' · 누르면 빠른 이동' : ''} · ${dist(P.x, P.z)} m`; };
       const go = async () => {
         if (!spot) { M.setWaypoint(P.x, P.z); sfx(game, 'ui'); refreshWp(); return; }
-        if (inFight()) { tip.textContent = '싸우는 중에는 빠른 이동을 할 수 없다.'; sfx(game, 'uiDeny'); return; }
+        if (inFight()) { say('싸우는 중에는 빠른 이동을 할 수 없다.'); sfx(game, 'uiDeny'); return; }
         const ok = await this.confirm({ text: `'${spot.name}'${toRo(spot.name)} 이동한다.`, yes: '이동', no: '취소' });
         if (!ok) return;
         this._closeAll();
@@ -1091,7 +1100,7 @@ export const screensSystem = {
       const tipText = () => `${s.name} · ${s.kind === 'hearth' ? '쉼터(화덕)' : '쉼터(흰 등)'}${s.found ? (canTravel ? ' · 누르면 빠른 이동' : '') : ' · 아직 가 보지 않았다'} · ${dist(s.x, s.z)} m`;
       const go = async () => {
         if (!s.found || !canTravel) return;
-        if (inFight()) { tip.textContent = '싸우는 중에는 빠른 이동을 할 수 없다.'; sfx(game, 'uiDeny'); return; }
+        if (inFight()) { say('싸우는 중에는 빠른 이동을 할 수 없다.'); sfx(game, 'uiDeny'); return; }
         const ok = await this.confirm({ text: `'${s.name}'${toRo(s.name)} 이동한다.`, yes: '이동', no: '취소' });
         if (!ok) return;
         this._closeAll();
@@ -1194,7 +1203,7 @@ export const screensSystem = {
       h('div', {}, h('i.sw.road'), '길'), h('div', {}, h('i.sw.fog'), '가 보지 않은 곳'));
     const total = h('div.tw-map-total', {}, `둘러본 땅 ${Math.round(M.explored() * 100)}%`);
     const side = h('div.tw-map-side', {},
-      h('div.col', {}, h('h3', {}, '지역'), regList, total, wpNote, tip),
+      h('div.col', {}, h('h3', {}, '지역'), regList, total, wpNote, over ? null : tip),
       h('div.col.lg', {}, h('h3', {}, '범례'), legend, h('div.tw-fine', {}, `끌어서 옮기고 휠로 확대한다. 쉼터${spots.length ? '나 발견한 전망 지점을' : '를'} 누르면 빠른 이동, 빈 곳을 누르면 표식을 찍는다.`)));
     const wrap = h('div.tw-map', {}, view, side);
     body.appendChild(wrap);

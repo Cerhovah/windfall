@@ -442,6 +442,9 @@ await t('map: a discovered vista travels on click, tooltips carry the reward tex
   const open = async (mode, markers) => {
     const g = openGame(mode); g.sys.pois = pois; if (markers) g.sys.hud = { ...g.sys.hud, markers }; SC._map = M; SC._mapState = null; M.set = 0; const b = body(); SC._renderMap(b);
     const ics = b.all().filter((e) => e.has('poi')), tip = b.all().find((e) => e.has('tw-map-tip')); assert.equal(ics.length, 2, '발견한 곳만');
+    // 720 화면에서 옆 칸 맨 아랫줄은 잘린다: 자유 탐험의 말풍선은 지도 위에 있고, 가리킬 때만 보인다
+    const onMap = b.all().find((e) => e.has('tw-map-view')).children.includes(tip); assert.equal(onMap, mode === 'open');
+    if (onMap) { assert.equal(tip.style.display, 'none'); for (const f of ics[0]._on.mouseenter) f(); assert.equal(tip.style.display, ''); for (const f of ics[0]._on.mouseleave) f(); assert.equal(tip.style.display, 'none'); }
     return { g, b, ics, read: (e) => { for (const f of e._on.mouseenter || []) f(); return tip.textContent; } };
   };
   let o = await open('open');
