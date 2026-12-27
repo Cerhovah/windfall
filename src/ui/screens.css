@@ -196,7 +196,7 @@
 .tw-map-me { position: absolute; width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 17px solid #fff; filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 3px #000); pointer-events: none; z-index: 5; }
 .tw-map-deep { position: absolute; left: 6px; right: 6px; top: 6px; padding: .4em .7em; background: rgba(14, 13, 12, .92); border: 1px solid #55514a; font-size: .85em; pointer-events: none; word-break: keep-all; z-index: 5; }
 .tw-map-tip { z-index: 6; }
-.tw-map-btns { position: absolute; z-index: 5; right: 6px; bottom: 6px; display: flex; gap: 4px; }
+.tw-map-btns { position: absolute; z-index: 5; right: 6px; bottom: 6px; display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 12px); gap: 4px; }
 .tw-map-btns .btn { min-width: 2.1em; padding: .15em .5em; background: rgba(14, 13, 12, .8); }
 .tw-map-side { flex: 1 1 0; min-width: 0; display: flex; gap: 1.1em; min-height: 0; overflow: hidden auto; padding-right: .3em; font-size: .84em; color: var(--tw-soft); }
 .tw-map-side .col { display: flex; flex-direction: column; gap: .45em; flex: 1 1 0; min-width: 0; }

@@ -1269,9 +1269,10 @@ export const screensSystem = {
       ...(isOpen(game) ? [['◇', '#ffe2a0', '다음 목표'], ['◆', '#d98a3a', '받은 의뢰'], ['❖', '#8fd3c9', '들판의 사건'], ['✦', '#d9c27a', '떨어뜨린 경험치']].map(([ic, color, text]) => h('div', {}, h('i.gl', { style: { color } }, ic), text)) : []),
       h('div', {}, h('i.sw.road'), '길'), h('div', {}, h('i.sw.fog'), '가 보지 않은 곳'));
     const total = h('div.tw-map-total', {}, `둘러본 땅 ${Math.round(M.explored() * 100)}%`);
+    const help = h('div.tw-fine', {}, `끌어서 옮기고 휠로 확대한다. 쉼터${spots.length ? '나 발견한 전망 지점을' : '를'} 누르면 빠른 이동, 빈 곳을 누르면 표식을 찍는다.`); // 범례가 긴 쪽(자유 탐험)은 지역 칸에, 짧은 쪽은 범례 아래에
     const side = h('div.tw-map-side', {},
-      h('div.col', {}, h('h3', {}, '지역'), regList, total, wpNote, over ? null : tip, h('div.tw-fine', {}, `끌어서 옮기고 휠로 확대한다. 쉼터${spots.length ? '나 발견한 전망 지점을' : '를'} 누르면 빠른 이동, 빈 곳을 누르면 표식을 찍는다.`)),
-      h('div.col.lg', {}, h('h3', {}, '범례'), legend));
+      h('div.col', {}, h('h3', {}, '지역'), regList, total, wpNote, over ? help : tip),
+      h('div.col.lg', {}, h('h3', {}, '범례'), legend, over ? null : help));
     const wrap = h('div.tw-map', {}, view, side);
     body.appendChild(wrap);
     this._mapView = { me, toPct, redraw, at, ver: -1, key: '' };
