@@ -356,8 +356,9 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 #ui .ow-row { font-size: max(12px, calc(13px * var(--ts))); }
 #ui .ow-row .up { font-size: max(12px, calc(12px * var(--ts))); }
 /* 첫 조작 안내: 지역 이름 아래, 세 줄이 접히지 않는 폭. 떠 있는 동안 알림과 전리품은 그 아래로 비켜선다 */
-#ui .ow-hint { font-size: max(12px, calc(14px * var(--ts))); line-height: 1.5; top: calc(8px + 150px * var(--tb)); width: max-content; }
-#ui:has(.ow-hint.on) #toasts, #ui:has(.ow-hint.on) .hud-loot { top: calc(50px + 205px * var(--tb)); }
+#ui .ow-hint { font-size: max(12px, calc(14px * var(--ts))); line-height: 1.5; top: calc(22px + 130px * var(--tb)); width: max-content; }
+#ui:has(.ow-hint.on) #toasts, #ui:has(.ow-hint.on) .hud-loot { top: calc(50px + 195px * var(--tb)); }
+#ui:has(.ow-hint.on) #toasts { left: 44%; flex-flow: row wrap; justify-content: center; }
 #ui .qx-timer { font-size: max(12px, calc(17px * var(--ts))); top: calc(20px + 38px * var(--tb)); }
 #ui .qx-skip { font-size: max(12px, calc(13px * var(--ts))); }
 #ui .qx-tut .hd, #ui .qx-meter .lb { font-size: max(12px, calc(11px * var(--ts))); }
