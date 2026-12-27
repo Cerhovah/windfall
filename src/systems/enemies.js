@@ -16,6 +16,7 @@ import {
 import { difficultyOf } from './director.js';
 import { chapterEq, isOpen } from './progress.js';
 import * as ST from './steer.js';
+import { wallBetween } from './combat.js';
 import { ShotPool } from './projectiles.js';
 import { height as terrainHeight, normal as terrainNormal, regionAt } from '../world/heightfield.js';
 import { patchCharacter } from '../world/restore.js';
@@ -1112,6 +1113,24 @@ export const enemiesSystem = {
     };
     for (const e of this.ents) if (this._hittable(e)) consider(e);
     for (const b of this.bosses) if (b.alive !== false && b.pos && !b.hidden) consider(b);
+    return best;
+  },
+
+  /**
+   * 조준하던 적(cur)이 쓰러지거나 땅속으로 들어갔을 때 이어서 조준할 적(자유 탐험, player/walker.js _lockStep): 가까이에서 지금 덤비고 있고,
+   * 화면 안에 있고, 사이가 막히지 않은 가장 가까운 것. 보스는 조금 더 멀어도 된다. 없으면 null(조준이 풀린다).
+   */
+  nextAttacker(cur, pos, range = 9) {
+    let best = null, bestD = Infinity;
+    const consider = (e, far) => {
+      if (e === cur || Math.abs(e.pos.y - pos.y) > 4) return;
+      const d = hyp(e.pos.x - pos.x, e.pos.z - pos.z) - (e.radius || 0);
+      if (d > far || d >= bestD || !this._onScreen(e)) return;
+      if (!ST.lineOfSight(pos.x, pos.y + 1.3, pos.z, e.pos.x, e.pos.y + (e.height || 1) * 0.7, e.pos.z, this.game.physics)) return;
+      bestD = d; best = e;
+    };
+    for (const e of this.ents) if (this._hittable(e) && e.aggro && !e.passive && e.state !== 'return' && e.state !== 'flee' && e.state !== 'dig') consider(e, range);
+    for (const b of this.bosses) if (b.pos && !b.isPart && b.alive !== false && !b.hidden && b.fighting !== false) consider(b, range * 1.6);
     return best;
   },
 
@@ -2597,7 +2616,7 @@ export const enemiesSystem = {
     if (e.atkPhase === 'windup') {
       e.atkK = Math.max(e.atkK, clamp(e.atkT / wu, 0, 1)); // 예비동작이 늘어나도 자세가 되감기지 않는다
       const late = e.atkT > wu - 0.25;
-      out.face = a.tags.includes('aoe') ? null : toP;
+      out.face = a.tags.includes('aoe') ? null : a.tags.includes('behind') ? toP + Math.PI : toP; // 뒷발질은 등을 상대에게 돌린다
       out.turn = def.backward ? 9 : def.turn * (late ? 0.25 : 0.7);
       if (a.tags.includes('aoe')) {
         // 두더지: 땅속에서 균열 아래로
@@ -2669,12 +2688,15 @@ export const enemiesSystem = {
     const reach = (a.tags.includes('charge') ? e.radius + 0.5 : a.range * e.scale) + tr;
     if (d > reach) return false;
     if (a.arc >= 360 || d < 0.3) return true;
-    const ang = Math.abs(ST.angDiff(e.yaw, Math.atan2(dx, dz)));
+    const ang = Math.abs(ST.angDiff(a.tags.includes('behind') ? e.yaw + Math.PI : e.yaw, Math.atan2(dx, dz))); // 뒷발질('behind')은 등 쪽을 친다
     return ang <= (a.arc / 2) * D2R + Math.atan2(tr, Math.max(0.3, d));
   },
 
+  /** 벽 너머로는 닿지 않는다(combat.wallBetween). 땅을 타고 오는 것(두더지의 솟구침, 발구름 고리)과 제 검사를 하는 것(drawR)은 빼고. */
+  _walled(e, a, q) { return !a.drawR && !a.tags.includes('aoe') && !a.tags.includes('ring') && wallBetween(this.game.physics, e.pos, q); },
+
   _attackHit(e, a, p) {
-    if (!e.atkHit && p.state !== 'dead' && this._inAttack(e, a, p.pos, PLAYER_R)) {
+    if (!e.atkHit && p.state !== 'dead' && this._inAttack(e, a, p.pos, PLAYER_R) && !this._walled(e, a, p.pos)) {
       e.atkHit = true;
       this._hitPlayer(e, a, p);
     }
@@ -2687,7 +2709,7 @@ export const enemiesSystem = {
         for (const t of list) {
           const q = t?.pos || t?.entity?.pos;
           if (!q || t.entity?.downed) continue;
-          if (!this._inAttack(e, a, q, t.entity?.radius || 0.4)) continue;
+          if (!this._inAttack(e, a, q, t.entity?.radius || 0.4) || this._walled(e, a, q)) continue;
           e.atkHitC = true;
           const atk = { id: a.id, dmg: a.dmg * e.dmgMul, poiseDmg: a.poiseDmg, unparryable: !!a.unparryable, knockdown: !!a.knockdown, kind: 'melee', attacker: e, enemyKind: e.kind };
           try {

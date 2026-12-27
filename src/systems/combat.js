@@ -129,6 +129,54 @@ export function segSegDist2(p1x, p1y, p1z, q1x, q1y, q1z, p2x, p2y, p2z, q2x, q2
   return dx * dx + dy * dy + dz * dz;
 }
 
+/**
+ * Slope reach. The weapon is swept at a fixed height over the player's own feet, so an enemy standing lower (or higher) on a hillside drops out of
+ * the sweep although it stands at arm's length. Returns how far (m) its hit volume is stretched toward the height of the player's feet:
+ * > 0 the top goes up (it stands lower), < 0 the bottom goes down (it stands higher). 0 on level ground, so nothing changes there.
+ * Bounded by what such an enemy can do to the player in return (enemies._inAttack: from 1.4 m above up to its own height + 0.5 m below) and, for
+ * long weapons, by a hillside of 37 deg (at most 1.9 m): no hits on something far below a ledge.
+ * dy = player feet - enemy feet, d = horizontal distance, h = height of the enemy.
+ */
+export function slopeReach(dy, d, h) {
+  const hill = d * 0.75, max = Math.max(1.1, hill), far = Math.min(1.9, hill);
+  if (dy > 0) return dy <= Math.max(h + 0.5, far) ? Math.min(dy, max) : 0;
+  return -dy <= Math.max(1.4, far) ? Math.max(dy, -max) : 0;
+}
+
+/**
+ * Is there a solid wall between two bodies (a, b: feet)? Used for melee blows in both directions (enemies._attackHit asks it too), only once a blow
+ * would land. The blow is stopped when no line gets through: chest to chest, past either shoulder (a post is narrower than that) and over the top
+ * (fences, crates, steps and sills are lower). The ground, moving colliders (a whale, gates) and anything one of the two stands inside never stop it.
+ */
+export function wallBetween(ph, a, b) {
+  if (!ph?._near) return false;
+  const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+  if (!(d > 0.3)) return false;
+  const near = ph._near(a.x, a.z), other = ph._near(b.x, b.z), px = (dz / d) * 0.35, pz = (-dx / d) * 0.35, n = Math.ceil(d / 0.12);
+  const list = _walls; list.length = 0;
+  for (const src of near === other ? [near] : [near, other]) for (const c of src) {
+    if (c.moving || list.includes(c)) continue;
+    const r = c.type === 'cyl' ? c.r : c.hx + c.hz;
+    if (Math.hypot(c.x - (a.x + b.x) / 2, c.z - (a.z + b.z) / 2) > d / 2 + r + 0.4) continue;
+    const top = ph._top(c), bot = ph._bottom(c);
+    if (top < Math.min(a.y, b.y) + 1 || bot > Math.max(a.y, b.y) + 1.9) continue;
+    if ((a.y < top && a.y + 1.6 > bot && ph._contains(c, a.x, a.z, 0)) || (b.y < top && b.y + 1.6 > bot && ph._contains(c, b.x, b.z, 0))) continue;
+    list.push(c);
+  }
+  if (!list.length) return false;
+  for (let k = 0; k < 4; k++) {
+    const s = k === 1 ? 1 : k === 2 ? -1 : 0, h = k === 3 ? 1.9 : 1; // chest, right shoulder, left shoulder, over the top
+    let hit = false;
+    for (let i = 1; i < n && !hit; i++) {
+      const t = i / n, x = a.x + dx * t + px * s, z = a.z + dz * t + pz * s, y = a.y + (b.y - a.y) * t + h;
+      for (const c of list) if (y < ph._top(c) && y > ph._bottom(c) && ph._contains(c, x, z, 0)) { hit = true; break; }
+    }
+    if (!hit) return false;
+  }
+  return true;
+}
+const _walls = [];
+
 // ------------------------------------------------------------------ constants
 const WEAPON_R = 0.25;          // capsule radius of the weapon hitbox (GDD 8.6)
 const SWEEP_STEP = 12 * Math.PI / 180;
@@ -319,10 +367,10 @@ export const combatSystem = {
     const E = game.sys.enemies;
     const list = E?.hittables?.();
     if (!list || !list.length) return;
-    const b = seg.base;
+    const b = seg.base, tip0 = seg.hitPrev || seg.prevTip, tip1 = seg.hitTip || seg.tip; // hitTip: the level sweep; tip: the drawn one, which leans with the slope
     // angular sweep from prevTip to tip around base, sampled every ~12 deg
-    const ax = seg.prevTip.x - b.x, ay = seg.prevTip.y - b.y, az = seg.prevTip.z - b.z;
-    const bx = seg.tip.x - b.x, by = seg.tip.y - b.y, bz = seg.tip.z - b.z;
+    const ax = tip0.x - b.x, ay = tip0.y - b.y, az = tip0.z - b.z;
+    const bx = tip1.x - b.x, by = tip1.y - b.y, bz = tip1.z - b.z;
     const la = Math.hypot(ax, ay, az) || 1, lb = Math.hypot(bx, by, bz) || 1;
     const cosA = Math.max(-1, Math.min(1, (ax * bx + ay * by + az * bz) / (la * lb)));
     const steps = Math.max(1, Math.min(10, Math.ceil(Math.acos(cosA) / SWEEP_STEP)));
@@ -333,7 +381,8 @@ export const combatSystem = {
       const er = e.hitRadius ?? e.radius ?? 0.5, eh = e.hitHeight ?? e.height ?? 1.8; // hitRadius/hitHeight: small enemies get a hit volume larger than the body
       const hx = e.pos.x - b.x, hz = e.pos.z - b.z;
       if (hx * hx + hz * hz > (reach + er + 0.5) ** 2) continue;
-      const y0 = e.pos.y + Math.min(er, eh / 2), y1 = e.pos.y + Math.max(eh - er, eh / 2);
+      const level = e.isBoss || e.owner, lean = level ? 0 : slopeReach(p.pos.y - e.pos.y, Math.sqrt(hx * hx + hz * hz), eh);
+      const y0 = e.pos.y + Math.min(er, eh / 2) + Math.min(0, lean), y1 = e.pos.y + Math.max(eh - er, eh / 2) + Math.max(0, lean);
       const lim = (WEAPON_R + er) ** 2;
       let best = Infinity;
       for (let k = 0; k <= steps; k++) {
@@ -343,9 +392,11 @@ export const combatSystem = {
         if (d2 < best) { best = d2; _best.set(_c1.x, _c1.y, _c1.z); }
       }
       // outer chord catches thin targets between samples
-      const dc = segSegDist2(seg.prevTip.x, seg.prevTip.y, seg.prevTip.z, seg.tip.x, seg.tip.y, seg.tip.z, e.pos.x, y0, e.pos.z, e.pos.x, y1, e.pos.z, _c1, _c2);
+      const dc = segSegDist2(tip0.x, tip0.y, tip0.z, tip1.x, tip1.y, tip1.z, e.pos.x, y0, e.pos.z, e.pos.x, y1, e.pos.z, _c1, _c2);
       if (dc < best) { best = dc; _best.set(_c1.x, _c1.y, _c1.z); }
       if (best > lim) continue;
+      if (!level && wallBetween(game.physics, p.pos, e.pos)) continue; // not through a wall
+      if (lean) _best.y = Math.min(Math.max(_best.y, e.pos.y + 0.2), e.pos.y + eh); // sparks and numbers on the body, not on the level blade
       a.hitIds.add(e.id);
       this._hitEnemy(p, a, e, _best);
     }
@@ -363,6 +414,7 @@ export const combatSystem = {
       const er = e.hitRadius ?? e.radius ?? 0.5, eh = e.hitHeight ?? e.height ?? 1.8;
       const d = Math.hypot(e.pos.x - x, e.pos.z - z) - er;
       if (d > radius || e.pos.y > y + 1.8 || e.pos.y + eh < y - 1.2) continue;
+      if (!e.isBoss && !e.owner && wallBetween(this.game.physics, p.pos, e.pos)) continue; // not through a wall
       const own = e.owner || e, s = (e.plungeMul || 1) * (e.dmgMul || 1), q = picks.get(own);
       if (!q || s > q.s || (s === q.s && d < q.d)) picks.set(own, { e, s, d });
     }

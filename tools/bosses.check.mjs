@@ -198,6 +198,14 @@ function fightUntil(b, sec) { return step(sec, () => !b.fighting); }
   step(16);
   ok(player.hp < hp0, `B2 hurts the player (took ${(hp0 - player.hp).toFixed(0)})`);
   ok(new Set(windups.filter((w) => w.id.startsWith('neulbom.')).map((w) => w.id)).size >= 1, 'B2 uses its patterns');
+  {
+    // the poison cloud: one red ring from the warning to the end, strong enough to be read on pale salt and at night, never a second decal
+    for (const c of b.clouds) { c.phase = 'off'; c.mesh.visible = false; } B.decals.clear(); b.act = null; healFull(); b.startAct('spout'); let c = null; step(3, () => { healFull(); return !!(c = b.clouds.find((k) => k.phase === 'tele')); });
+    const d = c?.decal, red = (k) => k && k.mat.color.r > 0.3 && k.mat.color.r > 5 * k.mat.color.g && k.mat.color.r > 5 * k.mat.color.b;
+    ok(red(d) && d.base >= 0.6 && d.dur === N.spout.telegraph + N.spout.dur, 'B2 cloud warning: a red ring for the whole life of the cloud'); let low = 1, two = 0;
+    step(N.spout.telegraph + 1); step(4, () => { healFull(); low = Math.min(low, d.mat.opacity); two = Math.max(two, B.decals.items.filter((k) => k.alive && red(k) && Math.hypot(k.mesh.geometry.attributes.position.getX(0) - c.x, k.mesh.geometry.attributes.position.getZ(0) - c.z) < 1).length); });
+    ok(c.phase === 'on' && d.alive && low >= 0.25 && two === 1, `B2 cloud: the ring stays readable while the poison is there (opacity at least ${low.toFixed(2)}, ${two} decal)`);
+  }
   // jump check: fin sweep must miss an airborne player
   b.cancelAct(); b.cool = 99;
   const A0 = b.startAct('finSweep', { from: -1 });
@@ -428,6 +436,7 @@ const targetsOf = (b) => [b, ...(b.plateParts || []), ...(b.parts || []).filter(
   ok(st.S.bosses.root.cores.length === 4 && st.S.bosses.root.cores.every((c) => c.hpMax === BOSSES.root.cores.hp && c.defense === 0), `story root cores: ${BOSSES.root.cores.hp} hp, defence 0`);
   op.S.bosses.root.buildMeshes(); op.S.bosses.root.resetStats();
   ok(op.S.bosses.root.cores.every((c) => c.hpMax === 410) && BOSSES.root.open.phaseHp[1] === 4 * 410, 'open root cores: 410 hp each, the bar shows their sum');
+  ok(BOSSES.scale.open.dmg >= 0.7 && BOSSES.scale.open.dmg <= 1.1, `open scale: a level 1 novice does not win every time (damage x${BOSSES.scale.open.dmg}, win table in balance.sim)`);
   ok(BOSSES.scale.open.hp === 1700 && BOSSES.scale.open.hitCap === 30 && BOSSES.scale.open.defense >= 20 && BOSSES.scale.open.defense <= 40, `open scale: hp 1700, hitCap 30, defence ${BOSSES.scale.open.defense}`);
   ok(eff.scale < eff.neulbom && eff.neulbom < eff.minkyu && eff.minkyu < eff.root && eff.root > 4 * 1700, 'effective hp rises: ' + JSON.stringify(eff));
   console.log('  effective hp', JSON.stringify(eff));
