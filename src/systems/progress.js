@@ -105,7 +105,7 @@ export const GOAL = { every: 2, near: 250, far: 500, keepNear: 300, keepFar: 600
  *   하나면   쉼터가 near(아직 켜지 않은 쉼터는 fresh) 안이고, 들렀다 다음 할 일로 가도 detour보다 덜 돌 때
  *   둘이면   쉼터가 near(fresh) 안일 때. 더 멀면 둘레에 할 일이 없을 때만(다음 할 일의 번호가 busy보다 뒤)
  *   셋부터는 어디에 있든
- * 권한다. 먼 쉼터라도 다음 할 일로 가는 길이 그 곁을 지나면 가까워진 다음에 권한다. 다른 할 일이 없으면 언제나 권한다.
+ * 권한다. 둘까지는, 마을로 가는 길이면 돌아서지 않는다(그 마을에도 쉼터가 있다. hold보다 덜 돌면 들른다). 먼 쉼터라도 다음 할 일로 가는 길이 그 곁을 지나면 가까워진 다음에 권한다. 다른 할 일이 없으면 언제나 권한다.
  *   more   켜진 쉼터가 near보다 멀 때, 켜지 않은 쉼터가 이만큼만 더 멀면 그쪽을 고른다. 켜진 것에서 apart보다 멀어야 한다(바로 옆이면 가 볼 뜻이 없다)
  *   hold   이 안에 할 일이 있으면 그것부터 끝낸다    keep 놓아주는 거리의 여유    tail 이보다 멀면 지도에서 바로 가는 법을 함께 적는다
  */
@@ -310,7 +310,8 @@ export const progressSystem = {
     if (o) {
       const od = C.dist(o.x, o.z);
       if (o.kind === 'poi' && od <= REST.hold && s.d > od) return null; // 눈앞의 일부터
-      const so = Math.hypot(o.x - s.x, o.z - s.z), near = s.d <= (s.open ? REST.near : REST.fresh), onWay = s.d + so - od <= REST.detour;
+      const so = Math.hypot(o.x - s.x, o.z - s.z), near = s.d <= (s.open ? REST.near : REST.fresh), extra = s.d + so - od, onWay = extra <= REST.detour;
+      if (C.ready < 3 && o.kind === 'village' && s.id !== VILLAGE_SITE[o.id] && extra > REST.hold) return null; // 가고 있는 마을에도 쉼터가 있다
       if (C.ready === 1 && !(near && onWay)) return null;
       if (!near) {
         if (C.ready === 2 && (rank <= REST.busy || onWay)) return null;
