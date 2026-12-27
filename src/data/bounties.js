@@ -50,7 +50,7 @@ function pick(list, n) { return list.length ? list[((n % list.length) + list.len
 
 /**
  * 게시판 한 칸의 새 의뢰를 만든다(같은 입력이면 같은 결과).
- * ctx: { cleared(id) → bool, discovered(id) → bool, armed(id) → bool, taken: [이미 다른 칸이 쓰는 대상 id…],
+ * ctx: { cleared(id) → bool, discovered(id) → bool, armed(id) → bool, taken: [이미 다른 칸이 쓰는 대상 id…], hunted: ['지역:적' 이미 다른 처치 의뢰가 찾는 적…],
  *        level: 플레이어 레벨(없으면 레벨을 따지지 않는다), events: 들판의 사건이 벌어지는가 }
  * 반환: { id, village, slot, kind, region, enemy?, poi?, need, have: 0, state: 'open', reward }
  */
@@ -64,7 +64,13 @@ export function makeBounty(B, slot, seq, ctx = {}) {
   /** 레벨에 맞는 곳이 있으면 그 가운데서만 고른다 */
   const near = (list) => { const n = list.filter(fits); return n.length ? n : list; };
   const base = { id: `${B.village}:${slot}:${seq}`, village: B.village, slot, need: 1, have: 0, state: 'open' };
-  const kill = () => { const k = pick(KILL_POOL[region] || KILL_POOL[0], seq + slot * 2); return { ...base, kind: 'kill', region, enemy: k[0], need: k[1], reward: bountyReward('kill', region) }; };
+  const kill = () => {
+    // 다른 칸이 이미 찾는 적은 건너뛴다: 한 게시판에 똑같은 의뢰가 둘 붙지 않게(다 쓰고 있으면 그대로)
+    const pool = KILL_POOL[region] || KILL_POOL[0], hunted = ctx.hunted || [], n = seq + slot * 2;
+    let k = pick(pool, n);
+    for (let i = 0; i < pool.length; i++) if (!hunted.includes(`${region}:${pick(pool, n + i)[0]}`)) { k = pick(pool, n + i); break; }
+    return { ...base, kind: 'kill', region, enemy: k[0], need: k[1], reward: bountyReward('kill', region) };
+  };
   const place = (kind, P) => ({ ...base, kind, region: P.region, poi: P.id, reward: bountyReward(kind, P.region) });
   if (slot === 2) {
     const boss = near(inRegion('boss').filter((P) => !cleared(P.id)))[0];

@@ -70,11 +70,11 @@ export const bountiesSystem = {
     return S;
   },
   _ctx(skip, state = this.game.state) {
-    const P = this.game.sys.pois, S = this._st(), taken = [];
-    for (const list of Object.values(S.list)) for (const b of list || []) if (b && b !== skip && b.poi && b.state !== 'done') taken.push(b.poi);
+    const P = this.game.sys.pois, S = this._st(), taken = [], hunted = [];
+    for (const list of Object.values(S.list)) for (const b of list || []) if (b && b !== skip && b.state !== 'done') { if (b.poi) taken.push(b.poi); if (b.kind === 'kill') hunted.push(`${b.region}:${b.enemy}`); }
     return {
       cleared: (id) => !!P?.state?.(id)?.c, discovered: (id) => !!P?.state?.(id)?.d,
-      armed: (id) => (P?.armed && POI_BY_ID[id] ? P.armed(POI_BY_ID[id]) : true), taken,
+      armed: (id) => (P?.armed && POI_BY_ID[id] ? P.armed(POI_BY_ID[id]) : true), taken, hunted,
       level: state?.ripen || 1, events: !!this.game.sys.worldEvents && (state?.ripen || 1) >= 3,
     };
   },
