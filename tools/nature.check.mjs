@@ -95,5 +95,28 @@ ok(terrainVis.v && waterVis.v && !skyInt.v, 'interior restore');
 const P2 = planNature({ houses: villagesSystem.houses.map((h) => ({ x: h.pos.x, z: h.pos.z })), circles: villagesSystem.blockers });
 ok(P2.scatter.deadTree.length === P.scatter.deadTree.length && P2.keepsakes[0].x === P.keepsakes[0].x, 'plan deterministic');
 
+// a new or loaded game must not keep the world-state mask of the game played before it in the same session
+{
+  const RM = restoreMask, B = [-560, 600], coast = [560, 560], sum = (c) => { let s = 0; for (let i = c; i < RM.data.length; i += 4) s += RM.data[i]; return s; };
+  const dirt = () => { // lit beacon (reload paint + a running wave), blight on a border, coast harvested by the story
+    RM.paint(-600, -300, 210, 'G', 1); RM.paint(0, 300, 60, 'B', 1); RM.setRegion(1, 1, 'R'); RM.setRegion(2, 1, 'G');
+    RM.wave(0, -760, 380, 420, 8, 'G'); for (let i = 0; i < 60; i++) RM.update(1 / 60);
+  };
+  const settle = () => { for (let i = 0; i < 700; i++) RM.update(1 / 60); };
+  dirt();
+  ok(sum(1) > 0 && sum(2) > 0 && RM.busy('G') && RM.sample(...coast, 'R') === 1, 'the last game left its marks');
+  N.onNewGame({ mode: 'open' }, game); settle();
+  ok(sum(1) === 0 && sum(2) === 0 && !RM.busy() && RM.sample(...coast, 'R') === 0, 'a new game starts with an unlit, unblighted island');
+  ok(RM.sample(...B, 'R') === 1, '빈울 stays harvested');
+  dirt(); N.onLoad({ mode: 'open' }, game); settle();
+  ok(sum(1) === 0 && sum(2) === 0 && RM.sample(...coast, 'R') === 0 && RM.sample(...B, 'R') === 1, 'loading an open save starts from a clean mask');
+  dirt(); N.onLoad({ mode: 'story' }, game); settle();
+  ok(sum(1) === 0 && sum(2) === 0 && RM.sample(...coast, 'R') === 1, 'loading a story save keeps its harvested regions');
+  RM.resetRun();
+  // it must run before the systems that paint the loaded state again
+  const src = (await import('node:fs')).readFileSync(new URL('../src/systems/index.js', import.meta.url), 'utf8'), pos = (n) => src.indexOf(`addSystem(${n}System)`);
+  ok(pos('nature') > 0 && ['bosses', 'regression', 'bells'].every((n) => pos(n) > pos('nature')), 'nature resets the mask before bosses, regression and bells paint');
+}
+
 console.log(fails ? `FAILED ${fails}` : 'nature check OK');
 process.exit(fails ? 1 : 0);

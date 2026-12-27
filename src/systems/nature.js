@@ -646,6 +646,11 @@ export const natureSystem = {
     this._rebuild(game.camera.position);
   },
 
+  // the world-state mask starts clean for every game (runs before bosses, regression and bells paint theirs). A story save
+  // keeps the harvested regions of this session: nothing would paint them again.
+  onNewGame(state, game) { game.restore?.resetRun?.(true); },
+  onLoad(state, game) { game.restore?.resetRun?.(state?.mode === 'open'); },
+
   _rebuild(cam) {
     for (const k in this.layers) this.layers[k].rebuild(cam.x, cam.z);
     this._last.copy(cam);

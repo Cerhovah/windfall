@@ -185,6 +185,23 @@ console.log(`  the finest LOD ring was complete to ${(230 - last.worst).toFixed(
   ok(shown.reduce((a, n) => a + n.size * n.size, 0) === (2 * HALF) ** 2, 'visible chunks cover the island exactly once');
 }
 
+// ---------------------------------------------------------------- slow machines (a made-up clock, so this part does not depend on the load)
+{
+  const S = new Terrain(new THREE.Scene()), step = S._advance, real = performance.now;
+  let clock = 0, work = 0, row = 0;
+  S._advance = function (J) { const c = J.stage === 0 ? row * J.n / 65 : J.stage === 2 ? row * 5 * (J.n / 65) ** 2 : 0; clock += c; work += c; return step.call(this, J); };
+  // [ms per vertex row, m/s, frames per second, fine ground expected at least this far, most work in one frame]
+  for (const [ms, speed, fps, far, most] of [[0.18, 28, 60, 180, 2], [0.18, 45, 30, 150, 2], [0.5, 45, 30, 110, LIMIT]]) {
+    row = ms; S.buildAll(...pts[0]);
+    let near = Infinity, top = 0;
+    try {
+      performance.now = () => clock;
+      for (let f = 0; f < 40 * fps; f++) { const [x, z] = at(f / fps * speed); work = 0; S.update(x, z); top = Math.max(top, work); for (const c of S.chunks) if (c.lod !== 0) near = Math.min(near, S._dist(c, x, z)); }
+    } finally { performance.now = real; }
+    ok(near >= far && top <= most, `${speed} m/s at ${fps} fps, ${ms} ms per row: fine ground to ${near.toFixed(0)} m (at least ${far}), ${top.toFixed(1)} ms in one frame (at most ${most})`);
+  }
+}
+
 // ---------------------------------------------------------------- a chunk that left the ring
 {
   const S = new Terrain(new THREE.Scene());

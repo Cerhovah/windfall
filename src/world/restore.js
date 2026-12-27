@@ -107,6 +107,18 @@ export class RestoreMask {
     this.refresh();
   }
 
+  /**
+   * A new game or a loaded save paints its own state again (bells.js beacons, regression.js blight): forget what the last
+   * game of this session left behind, i.e. running waves and every ember (G) and blight (B) value. The harvest (R) paint
+   * of 빈울 is laid once at start-up and stays; `harvest` also clears the regions harvested by the story.
+   */
+  resetRun(harvest = true) {
+    this.waves.length = 0;
+    for (const c of [1, 2]) { this.region[c].fill(0); this.paintV[c].fill(0); this.paintM[c].fill(0); }
+    if (harvest) this.region[0].fill(0);
+    this.refresh();
+  }
+
   /** Sample at a world position (CPU side). Default channel 'G' (legacy meaning: "restored"). */
   sample(x, z, channel = 'G') {
     const i = Math.max(0, Math.min(N - 1, Math.floor((x + HALF) / PX)));

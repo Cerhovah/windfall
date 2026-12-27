@@ -135,6 +135,7 @@ const LEVELS = [ // index = level (0 = chunk); merge: node is drawn whole beyond
 ];
 const HYST = 24;
 const SLICE_MS = 1.5; // per-frame time budget of the chunk builder while the player moves
+const NEAR_M = 140, NEAR_MUL = 2.5; // fine ground still missing this close (a slow machine that fell behind): spend up to NEAR_MUL x the budget
 const RUSH_JUMP = 96; // a camera jump of this many metres in one frame is a teleport: whole chunks per frame until settled
 const RUSH_VERTS = 4500;
 
@@ -384,12 +385,14 @@ export class Terrain {
     for (let i = 0; i < R.length; i++) this._cut(R[i], camX, camZ, false);
     const pending = this._pending;
     let keep = false; // is the unfinished job still wanted?
+    let near = false; // is the finest ground late close to the camera?
     const J = this._active;
     for (let i = 0; i < N.length; i++) {
       const n = N[i];
       if (!n.inD) continue;
       const want = this._lodFor(n, camX, camZ);
       if (want === n.lod) continue;
+      if (!near && want === 0 && this._dist(n, camX, camZ) < NEAR_M) near = true;
       if (J && J.node === n && J.lod === want) { keep = true; continue; }
       const hs = n.size / 2;
       const e = this._pool.pop() || { node: null, want: 0, d: 0 };
@@ -402,7 +405,7 @@ export class Terrain {
     if (this._settled) this._rush = false;
     else {
       if (pending.length > 1) pending.sort(byD);
-      if (this._rush || !(this.sliceMs > 0)) this._buildWhole(pending); else this._buildSlice(pending);
+      if (this._rush || !(this.sliceMs > 0)) this._buildWhole(pending); else this._buildSlice(pending, near ? this.sliceMs * NEAR_MUL : this.sliceMs);
       for (const e of pending) { e.node = null; this._pool.push(e); }
       pending.length = 0;
     }
@@ -433,7 +436,7 @@ export class Terrain {
   }
 
   /** Normal play: advance the current job (then the next ones) until the time budget is spent. */
-  _buildSlice(pending) {
+  _buildSlice(pending, ms) {
     const t0 = performance.now();
     let k = 0, steps = 0; // the step cap only matters where the clock is coarse (privacy-hardened browsers)
     do {
@@ -443,6 +446,6 @@ export class Terrain {
       }
       if (this._active.stage === 2 && steps > 2) return; // normals are one ~1 ms step: leave them a frame of their own
       if (this._advance(this._active)) { const J = this._active; this._active = null; this._finish(J); }
-    } while (++steps < 72 && performance.now() - t0 < this.sliceMs);
+    } while (++steps < 72 && performance.now() - t0 < ms);
   }
 }

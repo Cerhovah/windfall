@@ -158,7 +158,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
 
 // ---- open-world look: colour grade, clearer sky, bosses at night. The story keeps every value of 79f175d.
 {
-  const { openGrade, gradedAlbedo, charLight, landLight, BOSS_RIM, RESTORE_GLSL, patchCharacter } = await import('../src/world/restore.js');
+  const { openGrade, gradedAlbedo, charLight, landLight, BOSS_RIM, RESTORE_GLSL, GRADE_GLSL, patchCharacter } = await import('../src/world/restore.js');
   const { terrainColor } = await import('../src/world/terrain.js');
   const { natureMaterial } = await import('../src/world/vegetation.js');
   const arr = (c) => [c.r, c.g, c.b];
@@ -203,6 +203,27 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   const c0 = arr(new THREE.Color('#33503a')), h0 = arr(new THREE.Color('#4f8a5a'));
   ok([[0, 0, 0], [0.3, 0.6, 0.2]].every((mk) => gradedAlbedo(c0, h0, mk, zero).every((v, i) => v === gradedAlbedo(c0, h0, mk, null)[i])), 'grade identity');
 
+  // the shader text itself, run one colour channel at a time (js: a GLSL snippet turned into a function): the GLSL and the
+  // CPU twin used by the checks below must give the same colour, and all-zero uniforms must return the input bit for bit
+  const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const js = (args, src) => new Function('smoothstep', 'mix', 'clamp', 'max', ...args, src.replace(/\b(float|vec3) (?=\w+ =)/g, 'let ').replace(/vec3\(/g, '('))
+    .bind(null, smooth, (a, b, t) => a * (1 - t) + b * t, (v, a, b) => Math.min(b, Math.max(a, v)), Math.max);
+  const gradeBody = GRADE_GLSL.match(/vec3 rsGrade\([^)]*\) \{([\s\S]*)\}/)[1].replace(/dot\(c, vec3\(([^)]*)\)\)/, 'dot3([$1])').replace(/uGrade\.rgb/g, 'uGrade[ch]').replace(/uGrade\.a/g, 'uGrade[3]');
+  const gradeCh = js(['c', 'harvest', 'strength', 'uGrade', 'uGradeLift', 'ch', 'dot3'], gradeBody);
+  const grade = (c, harvest, strength, G) => c.map((v, ch) => gradeCh(v, harvest, strength, G.uGrade.value.toArray(), G.uGradeLift.value, ch, (w) => w[0] * c[0] + w[1] * c[1] + w[2] * c[2]));
+  {
+    const G = { uGrade: { value: new THREE.Vector4(0.05, -0.03, 0.07, 0.25) }, uGradeLift: { value: 1.8 } };
+    let off = 0, moved = 0;
+    for (const c of [[0.002, 0.004, 0.003], [0.03, 0.08, 0.04], [0.23, 0.2, 0.07], [0.7, 0.1, 0.05], [0.9, 0.92, 0.95]]) for (const hv of [0, 0.4, 1]) {
+      const a = grade(c, hv, 1, G), b = gradedAlbedo(c, c, [hv, 0, 0], G);
+      if (!a.every((v, i) => near(v, b[i], 1e-9))) off++;
+      if (hv < 1 && !a.every((v, i) => near(v, c[i], 1e-4))) moved++;
+      if (!grade(c, hv, 1, zero).every((v, i) => v === c[i])) off++;
+      if (!grade(c, hv, 0, G).every((v, i) => v === c[i])) off++;
+    }
+    ok(!off && moved === 10, `rsGrade GLSL equals its CPU twin, zero uniforms and zero strength change nothing (${off} differ)`);
+  }
+
   // harvested (pastel) ground is already bright: the open grade leaves it alone, in every region
   for (const [x, z] of [[-540, 580], [640, 700], [530, -215], [-520, -200], [-120, -640], [0, 200]]) {
     at({ mode: 'open', h: 12, x, z });
@@ -237,7 +258,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   ok(PLACES.map(([x, z]) => terrainColor(x, z, height(x, z), 1, new THREE.Color()).getHexString()).join() === mapBefore, 'the map palette is not graded');
 
   // on-screen model: Lambert light, ACES at exposure 0.92, sRGB, then fog in display space (three.js order)
-  const step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const step = smooth;
   const enc = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055), dec = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   const shown = (c) => {
     const [r, g, b] = c.map((v) => v * 0.92 / 0.6);
@@ -270,6 +291,11 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   const bs = comp(bossMat), ms = comp(mobMat);
   ok(bs.uniforms.uCharFill === charLight.uBossFill && bs.uniforms.uBossRim === charLight.uBossRim && bs.uniforms.uBossClear === charLight.uBossClear && bs.fragmentShader.indexOf('+= uBossRim') > bs.fragmentShader.indexOf('#include <fog_fragment>'), 'boss materials: own fill, outline after the fog');
   ok(ms.uniforms.uCharFill === charLight.uCharFill && !/uBossRim|uBossClear/.test(ms.fragmentShader), 'other characters keep the plain patch');
+  // the boss block of the shader (fog, clearing, outline) for one channel: px = lit colour, cosv = cos of the view angle
+  const bossCh = js(['px', 'fogColor', 'fogFactor', 'cosv', 'dist', 'uBossClear', 'uBossRim'], bs.fragmentShader.match(/\{(\s*vec3 brC[\s\S]*?)\n\}/)[1]
+    .replace('#include <fog_fragment>', 'px = mix(px, fogColor, fogFactor);').replace('abs(dot(normalize(normal), normalize(vViewPosition)))', 'cosv').replace(/vViewPosition\.z/g, 'dist').replace(/gl_FragColor\.rgb/g, 'px') + '\nreturn px;');
+  ok([0, 0.3, 1].every((q) => bossCh(0.3, 0.7, q, 0.5, 30, 0, 0) === 0.3 * (1 - q) + 0.7 * q), 'boss shader with zero uniforms = plain fog (story)');
+  ok(near(bossCh(0.3, 0.7, 1, 1, 30, 0.8, 0), 0.38, 1e-9) && near(bossCh(0.3, 0.7, 1, 1, 130, 0.8, 0.5), 0.7, 1e-9), 'the boss clearing and outline fade out far away');
   const Y = (d) => { const [r, g, b] = d.map((v) => dec(Math.min(1, v))); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const RIM_MEAN = 0.225; // mean over a sphere's visible face of f·(0.35 + 0.65 f), f = 1 - cos(view angle)
   const WALL = 0.118; // luminance of the arena's fog wall behind a fight at night, measured in the browser (bosses.js FogWall: not lit, so equal day and night)
@@ -278,10 +304,9 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   const contrast = (hex, d, o, front = false) => {
     const { s, scene } = at({ h: 23, ...o }), alb = arr(new THREE.Color(hex)), L = light(s, 0.5, front ? 0 : 0.35), F = front ? 0 : RIM_MEAN;
     const body = shown(alb.map((v, i) => v * (L[i] + charLight.uBossFill.value) + arr(charLight.uCharRim.value)[i] * 1.15 * F));
-    const seen = 1 - step(BOSS_RIM.near, BOSS_RIM.far, d);
-    const fog = arr(scene.fog.color).map(enc), k = step(scene.fog.near, scene.fog.far, d) * (1 - charLight.uBossClear.value * seen);
-    const rim = (BOSS_RIM.base + (1 - BOSS_RIM.base) * F) * seen;
-    const px = Y(body.map((v, i) => v + (fog[i] - v) * k + arr(charLight.uBossRim.value)[i] * rim));
+    const fog = arr(scene.fog.color).map(enc), k = step(scene.fog.near, scene.fog.far, d);
+    const f = (Math.sqrt(0.1225 + 2.6 * F) - 0.35) / 1.3; // the view angle whose f·(0.35 + 0.65 f) is F
+    const px = Y(body.map((v, i) => bossCh(v, fog[i], k, 1 - f, d, charLight.uBossClear.value, arr(charLight.uBossRim.value)[i])));
     return { c: ratio(px, Y(fog)), wall: ratio(px, WALL), far: scene.fog.far };
   };
   const FOGS = [['clear', {}], ['forest', { x: -520, z: -200 }], ['dense', { x: -520, z: -200, wf: 2.4, dim: 0.25, tint: '#5f6a6c' }]];
