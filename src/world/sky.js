@@ -11,13 +11,16 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../core/noise.js';
 import { regionWeights } from './heightfield.js';
 import { REGIONS } from '../data/regions.js';
-import { charLight, landLight } from './restore.js';
+import { charLight, landLight, openGrade } from './restore.js';
 
 export const DAY_MINUTES = 24;
 export const DAWN = 4.6; // 04:36
 export const DUSK = 19.0; // 19:00
 export const SUN_MAX_ELEV = 35 * Math.PI / 180;
 export const BLOOD_FOG = '#3a1414';
+// Open world only (state.mode 'open'; the story and the title screen keep the values above):
+export const OPEN_GRAY = 0.45; // the dome, the day fog tint and the day view treat the ash haze as at most this grey (sky.gray itself is untouched)
+export const BOSS_FIGHT_SIGHT = 60; // m: a night boss fight can be read from this far without the lantern, whatever the fog
 
 /** Pure: is the night that starts on `day` a blood-moon night? (GDD 3.3) */
 export function isBloodMoonNight(day, clock = 0, everyOverride = 0) {
@@ -148,6 +151,13 @@ const HEMI_DAY = ['#b9c0c9', '#8f887b'], HEMI_NIGHT = ['#7f8cab', '#474a58'];
 // 인물 보조광(restore.js patchCharacter): 낮 / 밤 / 등불
 const CHAR_FILL = [0.30, 0.13, 0.20];
 const CHAR_FILL_FIGHT = 0.32; // night fill during an active boss fight (day is 0.30)
+const OPEN_NIGHT_CUT = 0.5; // share of the open-world dark lift that is dropped at night (night stays darker than day)
+const OPEN_NIGHT_HEMI = 0.7; // the same for the extra sky light (the forest and the rim keep a little, they are the darkest places)
+const BOSS_FILL_NIGHT = 0.22; // open world: a dormant boss at night (other characters 0.13)
+// open world, after-fog outline of a boss at night (restore.js charLight.uBossRim, display-space colour): dormant, fighting,
+// and the extra per fog brightness while fighting (weather mist makes the night fog paler than a lit body: the outline must win)
+const BOSS_RIM_C = new THREE.Color().setRGB(0.62, 0.74, 1.0), BOSS_RIM_K = [0.15, 0.1, 0.85];
+const BOSS_CLEAR = 0.8; // open world: share of the fog taken off a boss body during a night fight (restore.js uBossClear)
 // 건물·유적 보조광(restore.js patchLandmark): 낮 / 밤. 밤에는 자기 색의 일부를 스스로 내고 달빛 색을 조금 얹어 검은 실루엣이 되지 않게 한다.
 const LAND_FILL = [0.06, 0.34], LAND_LIFT = new THREE.Color(0.0045, 0.0055, 0.0085);
 // 실내(깊은목): 시각과 상관없이 같은 조명. 해는 위에서 비추는 약한 찬 빛으로만 쓴다(인물 그림자가 바닥에 붙는다).
@@ -176,6 +186,7 @@ export class Sky {
     this._bloodColor = new THREE.Color(BLOOD_FOG);
     this._spin = null;
     this._interior = false;
+    this._look = { hemi: 0, land: 0 }; // open-world day light on top of the key colours (_openLook)
 
     this.uniforms = {
       uTop: { value: new THREE.Color() }, uBottom: { value: new THREE.Color() },
@@ -322,6 +333,25 @@ export class Sky {
     this.game?.events?.emit?.('sky:bloodMoon', { on: want, day: nightDay(this.hours, this.day) });
   }
 
+  /**
+   * Open-world look (data/regions.js openLook), blended by the region weights around the focus: albedo grade uniforms
+   * (restore.js openGrade) and the extra day light in this._look. All zero when `on` is false.
+   */
+  _openLook(on, w, night) {
+    const L = this._look, g = openGrade.uGrade.value;
+    L.hemi = 0; L.land = 0;
+    let r = 0, gg = 0, b = 0, sat = 0, lift = 0;
+    if (on) for (let k = 0; k < w.length; k++) {
+      const o = REGIONS[k].openLook, wk = w[k];
+      if (!o || wk < 0.005) continue;
+      r += (o.tint[0] - 1) * wk; gg += (o.tint[1] - 1) * wk; b += (o.tint[2] - 1) * wk;
+      sat += o.sat * wk; lift += o.lift * wk; L.hemi += o.hemi * wk; L.land += o.land * wk;
+    }
+    g.set(r, gg, b, sat);
+    openGrade.uGradeLift.value = lift * (1 - OPEN_NIGHT_CUT * night);
+    L.hemi *= 1 - OPEN_NIGHT_HEMI * night; L.land *= 1 - night;
+  }
+
   /** Hide sky meshes while inside an interior (깊은목 floors). Lights stay for the interior. */
   setInterior(on) {
     this._interior = !!on;
@@ -354,6 +384,8 @@ export class Sky {
     const blood = this.bloodMoon ? 1 : 0;
 
     // region fog color + density at the focus (region blending matches the terrain)
+    const open = this.game?.state?.mode === 'open' && this.game.mode !== 'title';
+    const gray = open ? Math.min(this.gray, OPEN_GRAY) : this.gray;
     const w = regionWeights(focus.x, focus.z);
     this._regionFog.setRGB(0, 0, 0);
     let rMul = 0;
@@ -364,7 +396,9 @@ export class Sky {
       rMul += (REGIONS[k].fogMul || 1) * w[k];
     }
     const daylight = 1 - night;
-    const fogC = this._fogC.copy(c.fog).lerp(this._regionFog, 0.55 * daylight).lerp(this.fogTint, this.gray * 0.15 * (0.2 + 0.8 * daylight));
+    const inside = this._interior || !!this.game?.interior;
+    this._openLook(open && !inside, w, night); // 자유 탐험 밝기·색 보정(이야기·제목·실내에서는 0)
+    const fogC = this._fogC.copy(c.fog).lerp(this._regionFog, 0.55 * daylight).lerp(this.fogTint, lerp(gray, this.gray, night) * 0.15 * (0.2 + 0.8 * daylight));
     if (this.extraFogColor) fogC.lerp(this.extraFogColor, this.extraFogColor === this._bloodColor ? 0.55 : 0.5);
 
     // 밤에는 먼 산이 안개 색으로 녹는다. 하늘 위쪽이 그보다 어두우면 산이 하늘보다 밝게 뜨므로 하늘을 안개 색 쪽으로 맞춘다.
@@ -374,7 +408,7 @@ export class Sky {
     this.uniforms.uSunColor.value.copy(c.sun);
     this.uniforms.uNight.value = night;
     this.uniforms.uTime.value += dt;
-    this.uniforms.uGray.value = this.gray;
+    this.uniforms.uGray.value = gray;
     this.uniforms.uBlood.value += (blood - this.uniforms.uBlood.value) * Math.min(1, dt * 0.6);
     this.dome.position.copy(camera.position);
 
@@ -382,7 +416,7 @@ export class Sky {
     if (night > 0.5) this.sun.color.lerp(_tmpC.set('#8a9cc4'), 0.6);
     // three r155+ uses physical light units (diffuse ×1/π): without this gain the ground renders near black at noon.
     this.sun.intensity = c.sunI * (1 - this.dim) * LIGHT_GAIN;
-    this.hemi.intensity = c.hemi * LIGHT_GAIN;
+    this.hemi.intensity = c.hemi * LIGHT_GAIN * (1 + this._look.hemi);
     this.hemi.color.copy(this._hemiSky).lerp(this._hemiSkyN, night).lerp(c.top, 0.12);
     this.hemi.groundColor.copy(this._hemiGround).lerp(this._hemiGroundN, night);
     // 인물 보조광: 낮에는 옅은 따뜻한 테두리, 밤에는 달빛 테두리, 등불을 켜면 불빛 쪽으로
@@ -398,9 +432,16 @@ export class Sky {
       const rim = charLight.uCharRim.value.copy(RIM_DAY).lerp(c.sun, 0.35).lerp(RIM_NIGHT, night).lerp(RIM_LAMP, lampOn * 0.5);
       rim.multiplyScalar(lerp(lerp(0.30, 0.20, night), 0.36, lift) * (1 - 0.4 * this.dim));
     }
-    landLight.uLandFill.value = lerp(LAND_FILL[0], LAND_FILL[1], night);
+    landLight.uLandFill.value = lerp(Math.max(LAND_FILL[0], this._look.land), LAND_FILL[1], night);
     landLight.uLandLift.value.copy(LAND_LIFT).multiplyScalar(night);
-    const inside = this._interior || !!this.game?.interior;
+    {
+      // 보스 몸: 밤에는 등불 없이도 형체가 읽혀야 한다. 잠든 보스는 보조광만 조금 더, 싸움 중에는 안개 위에 얹는 달빛 테두리까지.
+      const fogV = Math.pow(Math.max(0, fogC.r * 0.2126 + fogC.g * 0.7152 + fogC.b * 0.0722), 1 / 2.4); // ≈ display value of the fog
+      const fightRim = Math.max(BOSS_RIM_K[0], BOSS_RIM_K[1] + BOSS_RIM_K[2] * fogV);
+      charLight.uBossFill.value = open ? Math.max(charLight.uCharFill.value, lerp(CHAR_FILL[0], BOSS_FILL_NIGHT, night)) : charLight.uCharFill.value;
+      charLight.uBossRim.value.copy(BOSS_RIM_C).multiplyScalar(open && !inside ? night * lerp(BOSS_RIM_K[0], fightRim, night * this._fightK) : 0);
+      charLight.uBossClear.value = open && !inside ? BOSS_CLEAR * night * this._fightK : 0;
+    }
     if (inside) {
       // 깊은목 안: 바깥 시계의 해·반구광이 새어 들어와 밤에는 층 전체가 검게 죽던 것을 막는다. 주변광은 abyss.js 의 반구광이 맡는다.
       this.sun.color.copy(INTERIOR.sunColor);
@@ -409,6 +450,7 @@ export class Sky {
       const lamp = this.game?.player?.lantern ? 1 : 0;
       charLight.uCharFill.value = INTERIOR.fill;
       charLight.uPlantFill.value = INTERIOR.fill;
+      charLight.uBossFill.value = INTERIOR.fill;
       charLight.uCharRim.value.copy(INTERIOR.rim).lerp(INTERIOR.rimLamp, lamp * 0.5).multiplyScalar(INTERIOR.rimK);
     }
     const lightDir = inside ? _tmpV.set(0.24, 0.95, 0.18).normalize() : this.sunDir.y > -0.03 ? this.sunDir : _tmpV.copy(this.sunDir).negate(); // moon light at night
@@ -422,12 +464,14 @@ export class Sky {
     if (fog && fog.isFog && !interior) {
       const dens = Math.max(0.2, this.fogMul) * Math.max(0.05, this.weatherFogMul) * Math.max(0.4, rMul) / 2.8;
       const lanternOn = this.lantern || !!this.game?.player?.lantern;
-      const farDay = (DAY_VIEW * (1.35 - 0.35 * this.gray)) / dens; // 낮에는 멀리 보여야 '저기 가 보고 싶다'가 생긴다
+      const farDay = (DAY_VIEW * (1.35 - 0.35 * gray)) / dens; // 낮에는 멀리 보여야 '저기 가 보고 싶다'가 생긴다
       // 밤 시야 (trait '야간 근무자의 눈' etc.): stats.derived.nightVision widens night sight (0.15 → +15 %)
       const nv = Math.max(0, Math.min(1, +(this.game?.sys?.stats?.derived?.nightVision) || 0));
       const farNight = ((lanternOn ? 60 : 25) * (1 + nv)) / Math.sqrt(dens);
       let far = lerp(farDay, farNight, Math.pow(night, 0.8));
       if (this.bloodMoon) far *= 0.85;
+      // 보스전: 안개 밀도와 핏빛 달을 모두 곱한 뒤에 바닥값을 건다(짙은 숲 안개에서도 같은 거리).
+      if (open && night > 0) far = Math.max(far, BOSS_FIGHT_SIGHT * this._fightK);
       fog.color.copy(fogC);
       fog.far = Math.max(12, far);
       fog.near = Math.max(1, far * 0.08);
