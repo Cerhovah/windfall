@@ -496,7 +496,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
       ok(differ === 0, `open beacon ${n}: the same after a reload (${differ} of 65536 cells differ)`);
       ok(W.jump < 600, `open beacon ${n}: the colour travels to the edge of the region, no large area changes within a tenth of a second (${W.jump} cells)`);
       // the cost of a step is the number of cells it writes (0.05 ms per thousand in the browser): counted, because a clock measures the load of the machine too
-      ok(W.cells < 4000 && W.last <= 65536 + 4000 && W.sec < 30, `open beacon ${n}: a wave step writes ${W.cells} cells at most, the last one ${W.last}; ${W.sec.toFixed(0)} s`);
+      ok(W.cells < 4000 && W.last <= 16000 && W.sec < 30, `open beacon ${n}: a wave step writes ${W.cells} cells at most, the last one ${W.last}; ${W.sec.toFixed(0)} s`);
     } else {
       const tx = (k) => Math.hypot(-1024 + ((k % 256) + 0.5) * 8 - T.center.x, -1024 + (((k / 256) | 0) + 0.5) * 8 - T.center.z);
       ok([...again].every((v, k) => (tx(k) <= 239 ? v === 255 : tx(k) >= 257 ? v === 0 : true)), 'story: after a reload the 240 m around the tower, as before');
