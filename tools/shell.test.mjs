@@ -417,7 +417,7 @@ section('HUD: key chips, cue, text size');
 
   // every in-play text size in style.css follows --ts and never drops under 12 px
   const css = readFileSync(new URL('../src/ui/style.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const HUDSEL = /(?:^|[\s,}])(?:\.hud-|\.hud\b|\.toast\b|#prompt\b|#banner\b|#subtitle\b|\.mr-line\b)/;
+  const HUDSEL = /(?:^|[\s,}])(?:\.hud-|\.hud\b|\.toast\b|\.key\b|#prompt\b|#banner\b|#subtitle\b|\.mr-line\b|#ui \.(?!title)|body #wf-combat-fx)/;
   let sized = 0; const bad = [];
   for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!HUDSEL.test(m[1])) continue;
@@ -427,6 +427,12 @@ section('HUD: key chips, cue, text size');
     }
   }
   ok(sized >= 40 && !bad.length, `${sized} HUD text sizes, all scaled with a 12 px floor` + (bad.length ? ': ' + bad.join(' | ') : ''));
+  // text that other files put on the screen with a style of their own: a rule here gives it the same scale (their colours and places stay theirs)
+  const injected = { 'progress.js': ['.ow-row', '.ow-hint'], 'combat.js': ['.wf-dmg', '.wf-cue', '.wf-combo'], 'cutscenes.js': ['.qx-timer', '.qx-skip', '.qx-tut .hd', '.qx-tut .row', '.qx-meter .lb'], 'npcs.js': ['.tori-bub'], 'collect.js': ['.ks-card'] };
+  for (const [f, sels] of Object.entries(injected)) {
+    const src = readFileSync(new URL('../src/systems/' + f, import.meta.url), 'utf8');
+    for (const q of sels) ok(src.includes(q.split(' ')[0].slice(1)) && [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].some((m) => m[1].split(',').some((x) => (x.trim().startsWith('#ui ') || x.trim().startsWith('body #')) && x.trim().endsWith(q)) && /font-size:\s*max\(12px/.test(m[2])), `${f} ${q}: follows the text size`);
+  }
   ok(/\.hud-hurt:not\(\.on\)\s*\{[^}]*animation-play-state:\s*paused[^}]*visibility:\s*hidden/.test(css), 'and it rests and is not painted the rest of the time');
   ok(/--ts:\s*1;/.test(css), '--ts has a value before the settings are read');
 }

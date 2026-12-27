@@ -45,8 +45,8 @@ export function codeLabel(code) {
   if (!code) return '';
   if (CODE_LABELS[code]) return CODE_LABELS[code];
   const m = /^(?:Key([A-Z])|Digit(\d)|Numpad(\d))$/.exec(code);
-  if (m) return m[1] || m[2] || `숫자판 ${m[3]}`;
-  return code; // F1..F24 and anything unusual read fine as they are
+  // F1..F24 and anything unusual read fine as they are. Kept in the table: the HUD and the prompt ask every frame.
+  return (CODE_LABELS[code] = m ? m[1] || m[2] || `숫자판 ${m[3]}` : code);
 }
 
 const ALT = new Set(['AltLeft', 'AltRight']);

@@ -61,7 +61,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .btn.ghost { background: transparent; color: var(--bone-soft); border-color: #3a3936; }
 .btn.danger { border-color: #6b2420; color: #e6b4ae; }
 .btn:disabled { opacity: .38; cursor: default; }
-.key { display: inline-block; min-width: 1.6em; padding: 0 6px; border-radius: 2px; border: 1px solid #5a5853; background: #1d1e21; color: var(--bone); font-size: .78em; font-weight: 700; text-align: center; margin: 0 2px; font-family: var(--mono); line-height: 1.5; }
+.key { display: inline-block; min-width: 1.6em; padding: 0 6px; border-radius: 2px; border: 1px solid #5a5853; background: #1d1e21; color: var(--bone); font-size: max(12px, .78em); font-weight: 700; text-align: center; margin: 0 2px; font-family: var(--mono); line-height: 1.5; }
 
 /* toasts (ui.toast) */
 #toasts { position: absolute; top: calc(220px + 40px * var(--tb)); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
@@ -74,7 +74,6 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 /* 보스 막대(두 번째 막대까지) 위에 앉는다 */
 #prompt { position: absolute; left: 50%; bottom: max(24%, calc(150px + 40px * var(--tb))); transform: translateX(-50%); background: rgba(12, 12, 14, .82); color: var(--bone); padding: 6px 16px; border: 1px solid #3a3936; font-size: max(12px, calc(16px * var(--ts))); display: none; }
 #prompt.show { display: block; animation: toastIn .2s; }
-#prompt .key, .hud .key { font-size: max(12px, .78em); }
 #prompt .more { display: block; margin-top: 3px; font-size: max(12px, calc(12px * var(--ts))); color: var(--bone-soft); text-align: center; white-space: nowrap; }
 
 /* banner (화 시작·끝) */
@@ -352,3 +351,28 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-cue.warn { border-color: rgba(200, 106, 98, .6); color: #f0c9c2; }
 .hud-cue .ar { display: inline-block; font-size: max(12px, calc(11px * var(--ts))); color: #c86a62; transition: transform .15s; }
 .hud-cue.nodir .ar { display: none; }
+
+/* 다른 파일이 제 스타일로 넣는 플레이 중 글자: 자리와 색은 그 파일 것이고, 글자 크기만 여기서 설정을 따르게 한다(앞에 붙은 id가 이긴다) */
+#ui .ow-row { font-size: max(12px, calc(13px * var(--ts))); }
+#ui .ow-row .up { font-size: max(12px, calc(12px * var(--ts))); }
+/* 첫 조작 안내: 지역 이름 아래, 세 줄이 접히지 않는 폭. 떠 있는 동안 알림과 전리품은 그 아래로 비켜선다 */
+#ui .ow-hint { font-size: max(12px, calc(14px * var(--ts))); line-height: 1.5; top: calc(8px + 150px * var(--tb)); width: max-content; }
+#ui:has(.ow-hint.on) #toasts, #ui:has(.ow-hint.on) .hud-loot { top: calc(50px + 205px * var(--tb)); }
+#ui .qx-timer { font-size: max(12px, calc(17px * var(--ts))); top: calc(20px + 38px * var(--tb)); }
+#ui .qx-skip { font-size: max(12px, calc(13px * var(--ts))); }
+#ui .qx-tut .hd, #ui .qx-meter .lb { font-size: max(12px, calc(11px * var(--ts))); }
+#ui .qx-tut .row { font-size: max(12px, calc(16px * var(--ts))); }
+#ui .qx-tut .row .key { font-size: max(12px, calc(13px * var(--ts))); }
+#ui .dlg-hint .key { font-size: max(12px, calc(10px * var(--ts))); }
+#ui .tori-bub { font-size: max(12px, calc(14px * var(--ts))); }
+#ui .tori-bub .tn { font-size: max(12px, .86em); }
+#ui .ks-card .ks-name { font-size: max(12px, calc(15px * var(--ts))); }
+#ui .ks-card { font-size: max(12px, calc(14px * var(--ts))); }
+#ui .ks-card .ks-sub { font-size: max(12px, calc(12px * var(--ts))); }
+body #wf-combat-fx .wf-dmg { font-size: max(12px, calc(15px * var(--ts))); }
+body #wf-combat-fx .wf-dmg.big { font-size: max(12px, calc(19px * var(--ts))); }
+body #wf-combat-fx .wf-dmg.absorbed { font-size: max(12px, calc(12px * var(--ts))); }
+body #wf-combat-fx .wf-cue { font-size: max(12px, calc(20px * var(--ts))); }
+body #wf-combat-fx .wf-cue.warn { font-size: max(12px, calc(15px * var(--ts))); }
+body #wf-combat-fx .wf-combo { font-size: max(12px, calc(14px * var(--ts))); }
+body #wf-combat-fx .wf-combo b { font-size: max(12px, calc(30px * var(--ts))); }
