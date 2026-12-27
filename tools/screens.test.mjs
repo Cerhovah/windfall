@@ -565,7 +565,8 @@ await t('rest menu: sub pages explain themselves, the way out stays outside the 
 });
 await t('HUD and photo mode: every weapon has its own icon; chips on paper use a dark text colour; long lines keep words whole', async () => {
   const { WEAPON_ICONS } = await import('../src/ui/hud.js'); const { WEAPON_ORDER } = await import('../src/data/weapons.js'); assert.deepEqual([...WEAPON_ICONS].sort(), [...WEAPON_ORDER].sort());
-  const ph = await readSrc('src/systems/photo.js'); for (const sel of ['.twp-chip', '.twp-chip.on', '.twp-row input[type=text]', '.twp-row select']) { const r = ph.split('\n').find((l) => l.startsWith(sel + ' {')); assert.ok(r && !/color: var\(/.test(r), sel + ': ' + r); }
+  const { fontPx } = await import('../src/systems/photo.js'); assert.equal(fontPx('500 10px "Pretendard", sans-serif'), 10); assert.equal(fontPx('12.5px serif'), 12.5);
+  const ph = await readSrc('src/systems/photo.js'); assert.ok(!/parseFloat\(ctx\.font\)/.test(ph), '글자 굵기를 크기로 읽지 않는다'); for (const sel of ['.twp-chip', '.twp-chip.on', '.twp-row input[type=text]', '.twp-row select']) { const r = ph.split('\n').find((l) => l.startsWith(sel + ' {')); assert.ok(r && !/color: var\(/.test(r), sel + ': ' + r); }
   const css = await readSrc('src/ui/style.css'), scr = await readSrc('src/ui/screens.css'); assert.ok(/#prompt \{[^}]*word-break: keep-all/.test(css)); assert.ok(/\.tw-pause \{[^}]*overflow-y: auto/.test(scr)); assert.ok(/\.hud\.open \.hud-skill\.maleum[^}]*display: none/.test(css));
 });
 

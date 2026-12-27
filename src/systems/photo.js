@@ -262,13 +262,16 @@ function fitText(ctx, text, maxW, size, weight, minSize) {
 export const WATERMARKS = ['title', 'maleum'];
 const WATERMARK_NAMES = { title: '제목', maleum: '마름' };
 
+/** Size in px of a canvas font string. It starts with the weight ('500 10px …'), so parseFloat() of it gave 500 and threw the title line up onto the postmark. */
+export function fontPx(font) { return parseFloat(/([\d.]+)px/.exec(font)?.[1]) || 10; }
+
 function drawWatermark(ctx, x, y, maxW, s, code, color, align = 'right', mark = 'title') {
   ctx.save();
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = 'bottom';
   const lines = code ? fitText(ctx, code, maxW, Math.round(10 * s), 500, Math.max(7, Math.round(6 * s))) : [];
-  const lh = parseFloat(ctx.font) * 1.25;
+  const lh = fontPx(ctx.font) * 1.25;
   let yy = y;
   for (let i = lines.length - 1; i >= 0; i--) { ctx.fillText(lines[i], x, yy); yy -= lh; }
   if (mark === 'maleum') {
