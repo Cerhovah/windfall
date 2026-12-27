@@ -295,6 +295,9 @@ section('health after loading and after a new game');
   const again = JSON.parse(JSON.stringify(full)); for (let i = 0; i < 5; i++) { g.loadState(again); statsSystem.onSave(g.state, g); } ok(hp()[0] === base + 30, 'nothing is lost by reloading five times');
   load(full); frame(); g.mode = 'title'; g.newGame(1, '새', { mode: 'open' }); ok(hp().join('/') === `${base}/${base}`, 'a new game after playing that save: full health of its own — ' + hp());
   load(fewer); frame(); g.mode = 'title'; g.newGame(1, '새', { mode: 'story' }); ok(hp()[0] === hp()[1] && player.stamina === statsSystem.derived.staminaMax, 'also after one with less, and in story mode — ' + hp());
+  // the next cycle hands the charms back after the new game has begun (loot.startNextCycle)
+  g.mode = 'play'; g.newGame(1, '다음', { mode: 'open' }); { const G = g.state.gear; G.owned.charms = ['neulbom_barnacle']; G.charms = ['neulbom_barnacle', null]; } itemsSystem.onLoad(g.state, g); events.emit('loot:cycle', { cycle: 1 });
+  ok(hp().join('/') === `${base + 30}/${base + 30}`, 'the next cycle begins with full health, charms and all — ' + hp());
   ok(errors.length === 0 || !errors.some((e) => /onLoad|onNewGame/.test(e)), 'no system failed: ' + errors.slice(-2));
 }
 

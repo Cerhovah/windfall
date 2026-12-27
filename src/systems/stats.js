@@ -285,6 +285,7 @@ export const statsSystem = {
     // 체력은 모든 시스템이 기록을 읽은 뒤에 한 번 더 맞춘다: 부적·계약은 stats보다 늦게 읽혀서, onLoad·onNewGame 안의 최대 체력은 아직 옛것이다
     ev.on('game:loaded', () => this._settleHp(this._savedHp));
     ev.on('game:new', () => this._settleHp());
+    ev.on('loot:cycle', () => this._settleHp()); // 다음 회차: 부적은 새 게임이 시작된 뒤에 돌아온다
   },
 
   /** cur: 저장된 체력(없으면 가득). */
