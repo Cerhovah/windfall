@@ -303,6 +303,8 @@ section('레벨 업 안내: 되돌아가게 하지 않는다');
   st().essence = many(2); G = goalAt(); ok(G.kind === 'poi', 'two, with a place close by: that first — ' + show(G));
   st().essence = many(3); G = PR.nextGoal();
   ok(G.kind === 'rest' && G.id === 'first' && /지도\(M\)에서 누르면 바로 간다$/.test(G.text), 'the third level ready: rest, and the map takes the player there — ' + show(G));
+  // a new site far ahead: it is the goal, and the line says that the lit one is a click away on the map; not once it is close
+  { const pp = [p.pos.x, p.pos.z]; done('chest01', 'chest03', 'ruin01'); G = goalAt(-164, 760); const far = dTo(BINUL), t1 = G; G = goalAt(-420, 560); ok(far > REST.fresh && t1.id === 'binul' && /^마을 쉼터에서 레벨을 올린다 \(빈울\) · 켜진 쉼터\(첫 흰 등\)는 지도\(M\)에서 바로 간다$/.test(t1.text) && G.id === 'binul' && !/지도/.test(G.text), `빈울 ${far.toFixed(0)} m ahead with three levels ready: ` + show(t1) + ' · close: ' + show(G)); delete st().pois.chest03; delete st().pois.ruin01; p.pos.set(pp[0], 5, pp[1]); G = goalAt(); }
   { const B0 = game.input.bindings.map; game.input.bindings.map = ['KeyN']; G = goalAt(); ok(/지도\(N\)/.test(G.text), 'the key follows rebinding'); game.input.bindings.map = []; G = goalAt(); ok(/· 지도에서 누르면/.test(G.text), 'no key bound: no empty brackets'); game.input.bindings.map = B0; }
   // two levels ready and nothing to do around here: rest, unless the lamp lies on the way (then once it is near)
   { fresh(1); done(...POIS.filter((P) => P.level <= 2).map((P) => P.id)); st().rest.visited.push('binul'); st().essence = many(2);

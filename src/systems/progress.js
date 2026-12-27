@@ -327,13 +327,13 @@ export const progressSystem = {
     return (news ? nu : lit) || null;
   },
   _mkRest(C, s) {
+    // 켜진 쉼터는 지도에서 눌러 바로 갈 수 있다(싸우는 중만 아니면). 멀 때는 그 길을 알려 준다: 멀리 있는 새 쉼터를 권할 때도 그쪽이 더 빠르다
+    const k = keyOf(this.game, 'map'), map = `지도${k ? `(${k})` : ''}에서`, can = typeof this.game.sys.restSites?.fastTravel === 'function';
     if (!s.open) {
-      const v = MAP_VILLAGES.find((q) => VILLAGE_SITE[q.id] === s.id);
-      return this._mk('rest', s.id, s.name, v ? `마을 쉼터에서 레벨을 올린다 (${v.name})` : `새 쉼터에 들러 레벨을 올린다 (${s.name})`, s);
+      const v = MAP_VILLAGES.find((q) => VILLAGE_SITE[q.id] === s.id), lit = can && s.d > REST.fresh ? C.sites.find((q) => q.open) : null;
+      return this._mk('rest', s.id, s.name, `${v ? `마을 쉼터에서 레벨을 올린다 (${v.name})` : `새 쉼터에 들러 레벨을 올린다 (${s.name})`}${lit ? ` · 켜진 쉼터(${lit.name})는 ${map} 바로 간다` : ''}`, s);
     }
-    // 켜진 쉼터는 지도에서 눌러 바로 갈 수 있다(싸우는 중만 아니면). 멀 때는 그 길을 알려 준다
-    const k = keyOf(this.game, 'map'), go = s.d > REST.tail && typeof this.game.sys.restSites?.fastTravel === 'function';
-    return this._mk('rest', s.id, s.name, `쉼터에서 레벨을 올린다 (${s.name})${go ? ` · 지도${k ? `(${k})` : ''}에서 누르면 바로 간다` : ''}`, s);
+    return this._mk('rest', s.id, s.name, `쉼터에서 레벨을 올린다 (${s.name})${can && s.d > REST.tail ? ` · ${map} 누르면 바로 간다` : ''}`, s);
   },
   /** 앞 번호부터 훑어 처음 맞는 것 [번호, 목표]. 아무것도 없으면 null(섬에 남은 일이 없다). kept: 지금 따라가고 있는(레벨 업이 아닌) 목표. 그대로 둘 것이면 레벨 업은 그 길을 두고 잰다. */
   _bestGoal(C, kept = null) {
