@@ -18,8 +18,21 @@ const WEAPON_ICON = {
   sickle: '<path d="M14 42 L24 22" stroke="#8a7458" stroke-width="4" stroke-linecap="round"/><path d="M24 22 C 20 8, 34 4, 42 12 C 34 10, 28 14, 26 22 Z" fill="#b9b3a8"/>',
   harpoon: '<path d="M8 44 L40 8" stroke="#8a7458" stroke-width="3.5" stroke-linecap="round"/><path d="M40 8 L33 10 L38 15 Z M36 12 L44 6" stroke="#c9c3b8" stroke-width="2.5" fill="#c9c3b8"/>',
   axe: '<path d="M14 44 L32 12" stroke="#8a7458" stroke-width="4.5" stroke-linecap="round"/><path d="M28 8 C 40 6, 46 16, 40 24 L 30 16 Z" fill="#a7a197"/>',
+  // 엇갈린 짧은 칼 두 자루
+  daggers: '<path d="M11 41 L17 34 M37 41 L31 34" stroke="#8a7458" stroke-width="4.5" stroke-linecap="round"/><path d="M12 31 L21 37 M36 31 L27 37" stroke="#7d776d" stroke-width="3" stroke-linecap="round"/><path d="M15 34 L36 6 L20 38 Z" fill="#b9b3a8"/><path d="M33 34 L12 6 L28 38 Z" fill="#c9c3b8"/>',
+  // 넓고 긴 날, 짧은 자루
+  greatsword: '<path d="M7 43 L14 35" stroke="#8a7458" stroke-width="5" stroke-linecap="round"/><path d="M9 29 L20 40" stroke="#7d776d" stroke-width="4" stroke-linecap="round"/><path d="M12 32 L34 8 L43 5 L40 14 L17 37 Z" fill="#b9b3a8"/><path d="M17 33 L38 10" stroke="#7d776d" stroke-width="1.6"/>',
+  // 쇠자루 끝에 단 등불 틀
+  mace: '<path d="M8 43 L26 24" stroke="#8a7458" stroke-width="4.5" stroke-linecap="round"/><path d="M22 20 L30 28" stroke="#7d776d" stroke-width="4" stroke-linecap="round"/><path d="M26 17 L33 7 L42 9 L43 18 L33 25 Z" fill="#a7a197"/><path d="M31 18 L36 11 M34 21 L40 14" stroke="#5f5a52" stroke-width="2"/>',
+  // 가는 자루, 잎사귀 모양 날(작살의 미늘은 없다)
+  spear: '<path d="M6 44 L31 16" stroke="#8a7458" stroke-width="3.5" stroke-linecap="round"/><path d="M27 14 L34 21" stroke="#7d776d" stroke-width="3" stroke-linecap="round"/><path d="M29 19 L31 9 L43 4 L39 16 Z" fill="#c9c3b8"/>',
+  // 짧은 손잡이에서 휘어 나간 사슬, 끝의 추
+  chain: '<path d="M8 42 L16 33" stroke="#8a7458" stroke-width="5" stroke-linecap="round"/><path d="M17 32 C 32 34, 38 28, 30 21 C 23 15, 28 8, 37 9" stroke="#b9b3a8" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-dasharray="3.2 6"/><path d="M17 32 C 32 34, 38 28, 30 21 C 23 15, 28 8, 37 9" stroke="#7d776d" stroke-width="1.4" fill="none"/><circle cx="40" cy="10" r="4.5" fill="#a7a197"/>',
 };
-const WEAPON_NAME = { pipe: '쇠파이프', sickle: '굽은 낫', harpoon: '장대작살', axe: '장작패기 도끼' };
+export const WEAPON_ICONS = Object.keys(WEAPON_ICON);
+const WEAPON_NAME = { pipe: '쇠파이프', sickle: '굽은 낫', harpoon: '장대작살', axe: '장작패기 도끼', daggers: '쌍단검', greatsword: '대검', mace: '철퇴', spear: '창', chain: '채찍사슬' };
+/** 나침반과 지도에서 제 모양을 갖는 표식: 들판의 사건은 떨어뜨린 경험치(✦)와 색만 달라 헷갈렸다. */
+export const MARK_ICON = { worldEvent: '❖' };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 function ring(label, key) {
@@ -169,6 +182,9 @@ export const hudSystem = {
     // 이야기 시스템은 text에 작은 HTML(보조 줄)을 넣는다(전작 호환)
     this.questEl.innerHTML = '';
     const tx = h('div'); tx.innerHTML = text || '';
+    // '다음: …' 줄: 토막 사이의 가운뎃점은 CSS가 그린다. 줄이 바뀌는 자리의 점은 보이지 않는다(줄 끝이나 줄 앞에 점만 남지 않는다).
+    const nx = tx.querySelector?.('.ow-next');
+    if (nx && nx.children.length) { nx.classList.add('parts'); nx.replaceChildren(h('span', {}, nx.firstChild.textContent.replace(/ · $/, '')), ...nx.children); }
     this.questEl.append(h('div.qt', {}, title || ''), tx);
   },
   /** 필수 할당 한 줄(daily). null이면 숨긴다. */
@@ -184,6 +200,7 @@ export const hudSystem = {
       const el = this.markerEls.get(id); if (el) { el.remove(); this.markerEls.delete(id); }
       return;
     }
+    if (MARK_ICON[id]) m = { ...m, icon: MARK_ICON[id] };
     this.markers.set(id, m);
     if (!this.markerEls.has(id)) { const el = h('div.mark'); this.strip.appendChild(el); this.markerEls.set(id, el); }
     const el = this.markerEls.get(id);

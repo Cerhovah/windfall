@@ -394,7 +394,7 @@ await t('settings: goal, tips and glide rows exist and work; a stolen key names 
   delete SC.applyExtraSettings;
 });
 await t('rest sites: smiths, shops, respec and waiting in the open menu; story menu unchanged', () => {
-  const menu = (g, id) => { const S = SITES.find((x) => x.id === id); RS.menu = { S, panel: new El('div'), list: new El('div'), note: new El('div'), close() { RS.menu = null; } }; RS._renderMain(); return RS.menu; };
+  const menu = (g, id) => { const S = SITES.find((x) => x.id === id); RS.menu = { S, panel: new El('div'), list: new El('div'), foot: new El('div'), note: new El('div'), page: 'main', close() { RS.menu = null; } }; RS._renderMain(); return RS.menu; };
   assert.deepEqual(SMITH_SITES_OPEN, ['smithy', 'moss', 'icecamp']); assert.equal(SHOP_VILLAGE_OPEN.icecamp, 'bingmak');
   for (const [id, smith, shop, respec] of [['smithy', 1, 1, 1], ['moss', 1, 1, 1], ['icecamp', 1, 1, 1], ['yeommak', 0, 1, 1], ['endfire', 0, 0, 1], ['binul', 0, 0, 0]]) {
     const M = menu(openGame(), id);
@@ -483,6 +483,97 @@ await t('a broken contract heals after two rests and can be signed again (open);
   const s = openGame('story'); CT.sign('hime', 0, { open: true }); CT.breakContract('hime');
   for (let i = 0; i < 4; i++) s.events.emit('rest', { site: 'moss', kind: 'hearth' });
   assert.ok(s.state.contracts.curses.includes('hime') && s.state.contracts.broken.hime, '이야기 모드: 저주는 쉬어서 풀리지 않는다');
+});
+
+// ================================================================ 공개 전 점검에서 나온 것: 지도 누르기 · 키 배치 · 계약 창 · 퀵아이템 · 쉼터 메뉴
+const readSrc = async (p) => (await import('node:fs')).readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+await t('map: a shelter or vista within reach of the pointer takes the click, even under a goal, bounty or own mark; the hover names both', async () => {
+  const lamp = { id: 'binul', name: '문 앞', kind: 'lamp', x: -300, z: 400, found: true };
+  const M = { commit() {}, draw() {}, version: 1, waypoint: null, set: 0, setWaypoint(x, z) { this.set++; this.waypoint = x === null ? null : { x, z }; }, explored: () => 0, regionRows: () => [], villages: () => [], beacons: () => [], bosses: () => [], restSites: () => [lamp], seenAt: () => true, pois: () => [] };
+  const draw = (mode, markers, interior) => { const g = openGame(mode); if (interior) g.interior = interior; g.sys.hud = { markers }; SC._map = M; SC._mapState = null; M.set = 0; M.waypoint = null; const b = body(); SC._renderMap(b); const tip = b.all().find((e) => e.has('tw-map-tip')); return { g, b, q: b.all().filter((e) => e.has('tw-map-q')), site: b.all().find((e) => e.has('tw-map-site')), read: (e) => { for (const f of e._on.mouseenter || []) f(); return tip.textContent; } }; };
+  let went = null; const ft = RS.fastTravel; RS.fastTravel = (id) => { went = id; }; SC.confirm = async () => true; SC._closeAll = () => {};
+  const settle = async () => { for (let i = 0; i < 6; i++) await null; };
+  const marks = () => new Map([['next', { x: -296, z: 402, icon: '◇', color: '#ffe2a0', label: '다음 · 저울' }], ['far', { x: 500, z: 500, icon: '◆', label: '의뢰 · 사냥' }]]);
+  for (const mode of ['open', 'story']) {
+    const o = draw(mode, marks()); if (mode === 'open') assert.ok(o.read(o.q[0]).includes('다음 · 저울') && o.read(o.q[0]).includes('문 앞'), o.read(o.q[0]));
+    if (mode === 'open') { assert.ok(o.read(o.site).includes('문 앞') && o.read(o.site).includes('다음 · 저울'), o.read(o.site)); }
+    went = null; o.q[0].click(); await settle(); assert.ok(went === 'binul' && M.set === 0, `${mode}: 쉼터 위의 표식을 누르면 쉼터로 간다(${went}, ${M.set})`);
+    went = null; o.q[1].click(); await settle(); assert.ok(went === null && M.set === 1, '떨어진 표식은 전처럼 표식을 찍는다');
+    assert.ok(o.q[0].has('off') && /^-\d+px$/.test(o.q[0].style.marginTop) && !o.q[1].has('off'), '표식은 쉼터 위로 비켜 서고, 겹치지 않으면 제자리다');
+  }
+  // 들판의 사건은 나침반·지도·범례가 같은 모양이고, 떨어뜨린 경험치(✦)와 다르다
+  { const { MARK_ICON, hudSystem } = await import('../src/ui/hud.js'); const H = Object.create(hudSystem); Object.assign(H, { markers: new Map(), markerEls: new Map(), strip: new El('div') }); for (const id of ['worldEvent', 'xpdrop']) H.setMarker(id, { x: 700, z: -700, icon: '✦', color: '#8fd3c9', label: id });
+    const o = draw('open', H.markers), leg = (t2) => o.b.all().find((e) => e.has('tw-map-legend')).children.find((e) => e.textContent.endsWith(t2)).textContent; assert.deepEqual(o.q.map((e) => e.textContent), [MARK_ICON.worldEvent, '✦']); assert.notEqual(MARK_ICON.worldEvent, '✦'); assert.equal(leg('들판의 사건'), o.q[0].textContent + '들판의 사건'); assert.equal(leg('떨어뜨린 경험치'), '✦떨어뜨린 경험치'); assert.equal(H.strip.children[0].textContent, MARK_ICON.worldEvent); }
+  const L = draw('open', marks()).b.textContent; for (const w of ['다음 목표', '받은 의뢰', '들판의 사건', '떨어뜨린 경험치', '직접 찍은 표식']) assert.ok(L.includes(w), '범례: ' + w);
+  assert.ok(!/받은 의뢰|들판의 사건|다음 목표/.test(draw('story', marks()).b.textContent), '이야기 모드의 범례는 그대로');
+  { const p0 = M.pois; M.pois = () => [{ id: '?a', type: 'unknown', name: '?', x: 0, z: 0, level: 12, hard: true, found: true, label: '모르는 장소(버거움)', icon: '?', color: '#f55' }, { id: '?b', type: 'unknown', name: '?', x: 90, z: 0, level: 2, found: true, label: '모르는 장소', icon: '?', color: '#fff' }]; const t2 = draw('open', new Map()).b.all().find((e) => e.has('lg')).textContent; assert.ok(t2.includes('모르는 장소(버거움)') && t2.replace('모르는 장소(버거움)', '').includes('모르는 장소'), t2); M.pois = p0; }
+  // 깊은목 아래에서 편 지도: 어디에 있는지 말로 적고, 나는 구덩이 어귀에 선다
+  const D = draw('open', new Map([['next', { x: 5, z: -300, icon: '◇', label: '다음 · 뿌리' }], ['abyssNext', { x: 9, z: 9, icon: '▼', label: '아래로' }], ['xpdrop', { x: 40, z: -280, icon: '✦', label: '떨어뜨린 경험치 9' }], ['bounty', { x: 500, z: 500, icon: '◆', label: '의뢰 · 사냥' }]]), { abyss: true, k: 3, floor: 3 }); assert.deepEqual(D.q.map((e) => e.textContent), ['◆'], '아래층의 자리는 땅 위 지도에 찍지 않는다'); assert.ok(/깊은목 아래 B\d/.test(D.b.textContent), D.b.textContent.slice(-200)); assert.ok(!/깊은목 아래 B/.test(L));
+  D.g.player.pos.set(400, -1200, -700); const me = D.b.all().find((e) => e.has('tw-map-me')); SC._updateMapLive(); assert.deepEqual([me.style.left, me.style.top].map((v) => Math.round(parseFloat(v))), SC._mapView.toPct(0, 0).map(Math.round));
+  RS.fastTravel = ft; delete SC.confirm; delete SC._closeAll; SC._map = null; SC._mapState = null; SC._mapView = null;
+  // 아래층 쉼터는 섬 지도에 자리가 없다(발견해도 엉뚱한 땅의 안개가 걷히지 않는다)
+  openGame(); const pts = RS.mapPoints(); assert.ok(pts.some((p) => p.interior) && pts.filter((p) => p.interior).every((p) => p.x === null && p.z === null) && pts.filter((p) => !p.interior).every((p) => Number.isFinite(p.x)));
+});
+await t('settings: a click outside the waiting row cancels and says so; only a click on the row binds a mouse button; reset keeps damage numbers on', () => {
+  assert.equal(SETTINGS_DEFAULTS.damageNumbers, true, "'기본 켬'이면 처음 값도 켬이다");
+  const g = openGame(); Object.assign(g.input.bindings, { attackL: ['Mouse0'], lantern: ['KeyL'], flask: ['KeyC'], skillM: ['KeyG'] });
+  const k = body(), draw = () => { k.innerHTML = ''; SC._setCtrl(k, draw); }; SC._keyNote = ''; draw();
+  const row = (name) => k.all().find((e) => e.has('tw-key-row') && e.textContent.startsWith(name)).all().find((e) => e.tagName === 'button');
+  const press = (target, button = 0) => { let eaten = false; SC._captureM({ target, button, preventDefault() { eaten = true; }, stopPropagation() { eaten = true; } }); return eaten; };
+  row('등불').click(); assert.ok(row('등불').has('capture')); const other = row('소금물 병');
+  assert.equal(press(other), false, '누른 곳의 클릭은 그대로 넘어간다'); assert.ok(!SC._capture && !row('등불').has('capture') && row('등불').textContent === 'L' && row('소금물 병') === other, '단추가 되돌아오고 목록은 다시 그려지지 않는다');
+  assert.deepEqual([g.input.bindings.attackL, g.input.bindings.lantern], [['Mouse0'], ['KeyL']]); assert.ok(k.all().find((e) => e.has('tw-keynote'))?.textContent.includes("'등불'"), k.textContent.slice(0, 200));
+  row('등불').click(); SC._capture({ code: 'Escape', preventDefault() {}, stopPropagation() {} }); assert.deepEqual(g.input.bindings.lantern, ['KeyL']);
+  row('등불').click(); assert.equal(press(row('등불'), 1), true); assert.deepEqual(g.input.bindings.lantern, ['Mouse1'], '제 칸 위에서 누른 단추만 건다');
+  // 자유 탐험에 없는 스킬의 이름은 알림에 나오지 않는다. 퀵아이템 칸의 키도 되찾을 줄이 있다
+  row('등불').click(); SC._capture({ code: 'KeyG', preventDefault() {}, stopPropagation() {} }); assert.ok(!k.textContent.includes('마름 스킬'), k.textContent.slice(0, 200));
+  for (let i = 1; i <= 4; i++) assert.ok(row(`퀵아이템 ${i}번 칸`));
+});
+await t('screens show the bound keys, not the default ones; the controls help has the weapon skill and the glide', () => {
+  const g = openGame(); const B = g.input.bindings; Object.assign(B, { forward: ['KeyI'], left: ['KeyJ'], back: ['KeyK'], right: ['KeyL'], swap: ['KeyO'], useItem: ['KeyU'], map: ['KeyN'], inventory: ['KeyY'], journal: ['KeyH'], weaponSkill: ['KeyP'], skill1: ['Digit8'], skill2: ['Digit9'], jump: ['KeyB'], hotbar1: ['Digit1'], hotbar2: ['Digit2'], hotbar3: ['Digit3'], hotbar4: ['Digit4'] });
+  const op = SC._open; SC._open = (el) => { g.modal = el; return () => {}; };
+  SC.openControls(); let x = g.modal.textContent; assert.ok(x.includes('IJKL / 마우스') && !x.includes('WASD') && x.includes('무기 기술P') && x.includes('활공') && x.includes('I 급강하, K 감속') && x.includes('U / 1~4'), x);
+  g.settings.invertAir = true; SC.openControls(); assert.ok(g.modal.textContent.includes('K 급강하, I 감속')); g.settings.invertAir = false;
+  { const st = openGame('story'); st.player.abilities = { cloak: false }; SC._open = (el) => { st.modal = el; return () => {}; }; SC.openControls(); assert.ok(!st.modal.textContent.includes('활공'), '이야기 모드: 날개를 얻기 전에는 활공 줄이 없다'); st.player.abilities.cloak = true; SC.openControls(); assert.ok(st.modal.textContent.includes('활공')); openGame(); SC.game = g; SC._open = (el) => { g.modal = el; return () => {}; }; }
+  let b = body(); SC._renderGear(b); x = b.textContent; assert.ok(x.includes('O 교체') && !x.includes('X 교체') && x.includes('U로 쓰고 1~4로 고른다'), x.slice(0, 200)); B.hotbar1 = ['KeyZ']; b = body(); SC._renderGear(b); assert.ok(b.textContent.includes('Z · 2 · 3 · 4로 고른다'));
+  b = body(); SC._renderSkills(b); assert.ok(b.textContent.includes('계약 스킬 · 8 / 9')); b = body(); SC._renderContracts(b); assert.ok(b.textContent.includes('8 · 빈 슬롯') && !b.textContent.includes('Q · '), b.textContent.slice(0, 200));
+  SC._book = null; const rb = SC._renderBookTab; SC._renderBookTab = () => {}; SC.openBook('status'); x = g.modal.all().find((e) => e.has('tw-foot')).textContent; assert.ok(x.includes('Y 상태') && x.includes('N 지도') && !x.includes('Tab'), x); SC._book = null; SC._renderBookTab = rb; SC._open = op;
+  // 두 번째 슬롯이 열린 뒤에는 '레벨 8에 열린다'고 하지 않는다. 큰 수에는 자릿점
+  g.state.contracts.open = 1; b = body(); SC._renderContracts(b); assert.ok(b.textContent.includes('레벨 8에 두 번째 슬롯이 열린다')); g.state.contracts.open = 2; b = body(); SC._renderContracts(b); assert.ok(!b.textContent.includes('두 번째 슬롯이 열린다'));
+  g.state.salt = 17480; SC.openSmith(); assert.ok(g.modal.textContent.includes('17,480') && !g.modal.textContent.includes('17480')); SC.openShop('native', { village: 'binul' }); assert.ok(g.modal.textContent.includes('17,480'));
+});
+await t('contract window: before signing it says what the skill does, what the taboo is and what breaking it costs', () => {
+  document.head = new El('head'); const g = openGame(); let back = 0; for (const id of ['hime', 'dolabom', 'ippalmun', 'kkoribaram']) g.setFlag(`god.${id}.met`, true);
+  CT.openSwap({ onClose: () => back++ }); const x = g.modal.textContent; let shown = 0;
+  for (const c of CT.list().filter((e) => x.includes(e.skill))) { shown++; assert.ok(x.includes(c.skillText) && x.includes('금기: ' + c.taboo) && x.includes('어기면 ' + c.curse), c.id); } assert.ok(shown >= 1, x);
+  g.modal.btn(/닫기/).click(); assert.equal(back, 1, '닫으면 연 곳(쉼터 메뉴)으로 돌아간다'); document.head = null;
+});
+await t('open mode: the health charm is not named after levels; an empty quick slot speaks and moves to an owned item; the smith shows the real attack at the top', () => {
+  const g = openGame(); assert.ok(!/레벨|숙성/.test(I.charmInfo('ripener').name) && I.shopList('native', 'binul').find((e) => e.id === 'ripener').name === I.charmInfo('ripener').name, I.charmInfo('ripener').name);
+  g.state.gear.owned.charms.push('ripener'); let b = body(); SC._renderGear(b); assert.ok(b.textContent.includes(I.charmInfo('ripener').name) && !/레벨 촉진제|숙성 촉진제/.test(b.textContent));
+  for (const k of ['ampoule', 'emberPot', 'saltPinch', 'oilCan', 'tonic', 'whetstone', 'essenceLump']) g.state.items[k] = 0;
+  g.player.state = 'idle'; g.time = 10; g.msgs.length = 0; I._quickSayT = 0; g.state.gear.quickIdx = 0; I.useQuick(); assert.equal(g.msgs.length, 1); assert.ok(/없다/.test(g.msgs[0])); I.useQuick(); assert.equal(g.msgs.length, 1, '연달아 눌러도 한 번만');
+  g.time = 20; g.state.items.tonic = 2; I.useQuick(); const cur = () => g.state.gear.quick[g.state.gear.quickIdx]; assert.ok(cur() === 'tonic' && g.state.items.tonic === 2 && g.msgs.at(-1).includes('바꿨다'), `${cur()} ${g.msgs.at(-1)}`);
+  g.state.gear.weapons[0].lv = I.upgradeMax(); assert.equal(I.upgradeInfo(0).apNow, I.weaponAP(g.state.gear.weapons[0])); SC.openSmith(); assert.ok(g.modal.textContent.includes(`공격력 ${Math.round(I.weaponAP(g.state.gear.weapons[0]))}`), g.modal.textContent.slice(0, 200));
+  const s = openGame('story'); assert.equal(I.charmInfo('ripener').name, '숙성 촉진제'); s.time = 10; s.msgs.length = 0; I._quickSayT = 0; s.state.items.ampoule = 0; I.useQuick(); assert.ok(!s.msgs.some((m) => /바꿨다|가진 퀵아이템/.test(m)), '이야기 모드는 그대로');
+});
+await t('rest menu: sub pages explain themselves, the way out stays outside the scrolling list, windows opened from it come back to it', () => {
+  const menu = (g, id) => { const S = SITES.find((x) => x.id === id); RS.menu = { S, panel: new El('div'), list: new El('div'), foot: new El('div'), note: new El('div'), page: 'main', close() { RS.menu = null; } }; RS._renderMain(); return RS.menu; };
+  const g = openGame(); let M = menu(g, 'smithy'); assert.ok(M.foot.btn(/떠나기/) && !M.list.btn(/떠나기/));
+  g.sys.combat = { weaponSkills: () => [{ id: 'a', name: '밀어 찍기', desc: '설명', stamina: 10, cd: 5, active: true }, { id: 'b', name: '받아치기', desc: '설명', stamina: 10, cd: 5 }] }; g.keyLabel = (a) => (a === 'weaponSkill' ? 'P' : 'F');
+  RS._renderSkills(); assert.ok(/무기마다 기술 하나/.test(M.note.textContent) && M.note.textContent.includes('P'), M.note.textContent); assert.ok(M.foot.btn(/돌아가기/) && !M.list.btn(/돌아가기/)); M.foot.btn(/돌아가기/).click(); assert.ok(M.foot.btn(/떠나기/) && !/무기마다/.test(M.note.textContent));
+  RS._renderCraft(); assert.ok(M.note.textContent.length > 5, '제작 쪽의 설명'); M.foot.btn(/돌아가기/).click();
+  // 레벨 업 창은 닫으면 쉼터 메뉴를 다시 여는 약속을 받는다
+  const lv = ST.openLevelUp; let opt = null; ST.openLevelUp = (o) => { opt = o; }; M.list.btn(/^레벨 업/).click(); assert.equal(typeof opt?.onClose, 'function'); ST.openLevelUp = lv;
+  RS.menu = null;
+});
+await t('HUD and photo mode: every weapon has its own icon; chips on paper use a dark text colour; long lines keep words whole', async () => {
+  const { WEAPON_ICONS } = await import('../src/ui/hud.js'); const { WEAPON_ORDER } = await import('../src/data/weapons.js'); assert.deepEqual([...WEAPON_ICONS].sort(), [...WEAPON_ORDER].sort());
+  const { fontPx } = await import('../src/systems/photo.js'); assert.equal(fontPx('500 10px "Pretendard", sans-serif'), 10); assert.equal(fontPx('12.5px serif'), 12.5);
+  const ph = await readSrc('src/systems/photo.js'); assert.ok(!/parseFloat\(ctx\.font\)/.test(ph), '글자 굵기를 크기로 읽지 않는다'); for (const sel of ['.twp-chip', '.twp-chip.on', '.twp-row input[type=text]', '.twp-row select']) { const r = ph.split('\n').find((l) => l.startsWith(sel + ' {')); assert.ok(r && !/color: var\(/.test(r), sel + ': ' + r); }
+  const css = await readSrc('src/ui/style.css'), scr = await readSrc('src/ui/screens.css'); assert.ok(/#prompt \{[^}]*word-break: keep-all/.test(css)); assert.ok(/\.tw-pause \{[^}]*overflow-y: auto/.test(scr)); assert.ok(/\.hud\.open \.hud-skill\.maleum[^}]*display: none/.test(css));
+  assert.ok(/> \.wf-perks \.wf-perkcell \{[^}]*animation: wfPerkIn/.test(css) && /@keyframes wfPerkIn[^\n]*pointer-events: none/.test(css), '새로 생긴 특기 카드는 잠깐 눌리지 않는다: 단추마다 걸어야 듣는다');
+  assert.ok(/\.hud-row\.sugar \.lbl \{[^}]*white-space: nowrap/.test(css), '이야기 모드의 당도 이름표는 글자를 140%로 키워도 한 줄이다');
 });
 
 console.log(`\n${n} checks passed`);

@@ -105,6 +105,7 @@ export const LAMPS = {
  *   essenceMul, maleumCdMul, flaskMul(병 회복 가산), staminaRegenAdd(기력 회복 가산), blockStaminaAdd(막기 기력 가산),
  *   detectAdd(거둠이 탐지 가산), weightAdd(장비 무게 가산)
  */
+/** openName: 자유 탐험에서 보이는 이름(이야기 속 이름이 자유 탐험에서는 다른 효과로 읽힐 때만 적는다). charmName()으로 읽는다. */
 export const CHARMS = {
   salt_knot: { id: 'salt_knot', name: '소금 매듭', origin: 'native', tier: 'common', fx: { defense: 4 }, text: '방어 +4', price: { salt: 40 } },
   shell_bell: { id: 'shell_bell', name: '조개 방울', origin: 'native', tier: 'common', fx: { dodgeCostAdd: -2 }, text: '구르기 기력 −2', price: { salt: 40 } },
@@ -117,7 +118,7 @@ export const CHARMS = {
   white_seal: { id: 'white_seal', name: '흰 도장', origin: 'maleum', tier: 'rare', fx: { parryWindowAdd: 0.03 }, text: '튕겨내기 판정 +0.03초', price: { hp: 8 } },
   receipt: { id: 'receipt', name: '접수표', origin: 'maleum', tier: 'rare', fx: { essenceMul: 0.25 }, text: '진액 +25%', price: { hp: 8 } },
   ledger_page: { id: 'ledger_page', name: '장부 쪽', origin: 'maleum', tier: 'rare', fx: { maleumCdMul: -0.30 }, text: '마름 스킬 재사용 −30%', price: { hp: 8 } },
-  ripener: { id: 'ripener', name: '숙성 촉진제', origin: 'maleum', tier: 'rare', fx: { hpMax: 20 }, text: '최대 체력 +20', price: { hp: 8 } },
+  ripener: { id: 'ripener', name: '숙성 촉진제', openName: '체력 촉진제', origin: 'maleum', tier: 'rare', fx: { hpMax: 20 }, text: '최대 체력 +20', price: { hp: 8 } },
   // ---- 전리품 부적(적 종류마다 하나. 효과마다 대가나 발동 조건이 붙는다)
   // 단계: 같은 부적이 또 나오면 조각이 되고, 조각 3개에 2단계(t2·r2: 효과가 세진다), 6개를 더 모으면 3단계(r3: 새 규칙이 하나 붙는다).
   husk_thorn: { id: 'husk_thorn', name: '쭉정이 가시', origin: 'drop', tier: 'rare', from: 'chaff', proc: 'nth_hit', n: 4, mul: 1.5, offMul: 0.92, text: '네 번째 타격마다 피해 +50%', cost: '나머지 세 번은 피해 −8%',
@@ -170,6 +171,8 @@ export const CHARMS = {
   root_knot: { id: 'root_knot', name: '뿌리 매듭', origin: 'drop', tier: 'legend', from: 'cycle:root', proc: 'land_shock', radius: 4, fx: { fallDmgMul: -1, dodgeCostAdd: 2 }, text: '낙하 피해를 받지 않는다(죽을 높이는 그대로다). 높은 곳에서 착지하면 4 m 안의 적이 넘어진다', cost: '구르기 기력 +2', play: true,
     r2: { radius: 6 }, t2: '낙하 피해를 받지 않는다(죽을 높이는 그대로다). 높은 곳에서 착지하면 6 m 안의 적이 넘어진다', r3: '착지한 뒤 3초 안의 첫 타격은 등 뒤 타격이 된다' },
 };
+/** 화면에 적을 부적 이름. open: 자유 탐험인가 */
+export function charmName(id, open) { const C = CHARMS[id]; return C ? (open && C.openName) || C.name : ''; }
 /** 부적 단계: 조각 3개에 2단계, 6개를 더 모으면 3단계. 전리품 부적(r3가 있는 것)만 오른다. */
 export const CHARM_RANK_MAX = 3;
 export const SHARD_NEED = [3, 6];

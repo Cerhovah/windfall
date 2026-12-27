@@ -9,10 +9,11 @@ import {
   weaponAPCalc, reqMet as reqMetCalc, UPGRADE_COSTS, UPGRADE_MAX, OPEN_UPGRADE_EXTRA, OPEN_UPGRADE_MAX, OPEN_UPGRADE_TIER, weightTierOf, ARMOR, armorPieceWeight, LAMPS, CHARMS, CHARM_SLOTS_MAX, CHARM_SLOTS_BASE,
   charmSlotsForChapter, MALEUM_CHARM_SUGAR_SEC, CONSUMABLES, FLASK_BASE, FLASK_MAX, FLASK_SHARDS_PER, OIL_MAX, QUICK_DEFAULT, QUICK_POOL,
   FOODS, MATERIALS, MALEUM_SHOP, MALEUM_SHOP_CAP, NATIVE_SHOP, nativePrice, GATHER_TYPES, ITEMS, CHARM_SETS, RECIPES, charmLine,
-  charmDef, charmRankOf, charmRankable, shardProgress, CHARM_RANK_MAX, SHARD_NEED, SITUATION,
+  charmDef, charmName, charmRankOf, charmRankable, shardProgress, CHARM_RANK_MAX, SHARD_NEED, SITUATION,
 } from '../data/items.js';
 import { sysSay, sysLine, sfx } from './stats.js';
 import { NATIVE_SKILLS } from '../data/maleum.js';
+import { josa } from '../data/npcs.js';
 import { isOpen, chapterEq } from './progress.js';
 import { plain, OPEN_SHARD_XP } from '../data/strings.js';
 
@@ -600,7 +601,7 @@ export const itemsSystem = {
     const g = this.game, st = g.state, e = st.gear.weapons[idx];
     if (!e) return { can: false, reason: 'none' };
     const max = this.upgradeMax(), next = (e.lv || 0) + 1;
-    if (next > max) return { lv: e.lv, max, can: false, reason: 'max' };
+    if (next > max) return { lv: e.lv, max, can: false, reason: 'max', apNow: this.weaponAP(e) };
     const open = isOpen(g);
     const c = open ? openUpgradeCost(next > UPGRADE_MAX ? OPEN_UPGRADE_EXTRA[next - UPGRADE_MAX - 1] : UPGRADE_COSTS[next - 1]) : UPGRADE_COSTS[next - 1];
     const needTier = open ? OPEN_UPGRADE_TIER[next] || 1 : 0;
@@ -727,7 +728,7 @@ export const itemsSystem = {
     if (!C) return null;
     const rank = this.charmRank(id), rankable = charmRankable(id), shards = G.shards?.[id] | 0;
     return {
-      ...C, rank, rankable, shards, next: rankable ? shardProgress(shards) : null, line: charmLine(id, rank),
+      ...C, name: charmName(id, isOpen(this.game)), rank, rankable, shards, next: rankable ? shardProgress(shards) : null, line: charmLine(id, rank),
       nextLine: rankable && rank < CHARM_RANK_MAX ? (rank === 1 ? C.t2 || C.text : C.r3) : '', equipped: G.charms.includes(id),
     };
   },
@@ -825,6 +826,8 @@ export const itemsSystem = {
       const i = st.gear.quick.findIndex((q) => !(st.items[q] > 0));
       if (i >= 0) { st.gear.quick[i] = id; g.events.emit('quick:select', { idx: st.gear.quickIdx, id: st.gear.quick[st.gear.quickIdx] }); }
     }
+    // 자유 탐험: 고른 칸이 비어 있으면 방금 얻은 것이 든 칸을 고른다(기본 칸의 물건을 가진 적이 없어 V가 듣지 않았다)
+    if (n > 0 && isOpen(g) && CONSUMABLES[id]?.quick && !this._quickReady(st.gear.quick[st.gear.quickIdx]) && this._quickReady(id)) { const i = st.gear.quick.indexOf(id); if (i >= 0) this.selectQuick(i); }
     g.events.emit('item', { id, n: st.items[id] - before, total: st.items[id] });
     return st.items[id] - before > 0 || n <= 0;
   },
@@ -939,7 +942,28 @@ export const itemsSystem = {
     }
     return false;
   },
-  useQuick() { const G = this.game.state.gear; return this.useItem(G.quick[G.quickIdx]); },
+  useQuick() {
+    const g = this.game, G = g.state.gear, id = G.quick[G.quickIdx];
+    // 자유 탐험: 고른 칸에 남은 것이 없으면 가진 것이 있는 칸으로 바꾸고 알린다. 바꾼 것을 곧바로 쓰지는 않는다(무엇이 나갈지 보고 누르게)
+    if (isOpen(g) && !((g.state.items[id] || 0) > 0) && g.player && g.player.state !== 'dead' && g.player.state !== 'locked') {
+      const none = plain(g, CONSUMABLES[id]?.name || ''), to = this._pickQuick();
+      if ((this._quickSayT || 0) <= (g.time || 0)) {
+        this._quickSayT = (g.time || 0) + 1;
+        g.ui?.toast?.(to ? `${none ? `${josa(none, '이', '가')} 없다. ` : ''}${josa(plain(g, CONSUMABLES[to].name), '으로', '로')} 바꿨다.` : '가진 퀵아이템이 없다.');
+      }
+      return false;
+    }
+    return this.useItem(id);
+  },
+  /** 지금 쓸 수 있는 퀵아이템인가: 가진 것이 있고, 소금 한 줌이면 뿌리는 법을 안다 */
+  _quickReady(id) { return !!id && (this.game.state.items[id] || 0) > 0 && (id !== 'saltPinch' || this._knowsSalt()); },
+  /** 가진 것이 든 다음 칸을 고른다. 칸에 없으면 가진 것을 지금 칸에 넣는다. 고른 id, 없으면 null */
+  _pickQuick() {
+    const G = this.game.state.gear;
+    for (let k = 1; k < 4; k++) { const i = (G.quickIdx + k) % 4; if (this._quickReady(G.quick[i])) { this.selectQuick(i); return G.quick[i]; } }
+    const id = QUICK_POOL.find((q) => this._quickReady(q));
+    return id && this.setQuick(G.quickIdx, id) ? id : null;
+  },
 
   useItem(id) {
     const g = this.game, st = g.state, p = g.player, I = st.items;
@@ -1101,7 +1125,7 @@ export const itemsSystem = {
     const list = stock.filter((e) => !village || !e.village || e.village === village).map((e) => {
       const trust = st.trust?.[e.village || village] || 0;
       const price = nativePrice(e.salt, sugar, trust);
-      const name = plain(g, (e.kind === 'weapon' ? WEAPONS : e.kind === 'mat' ? MATERIALS : e.kind === 'armor' ? ARMOR : e.kind === 'lamp' ? LAMPS : e.kind === 'charm' ? CHARMS : CONSUMABLES)[e.id].name);
+      const name = plain(g, e.kind === 'charm' ? charmName(e.id, isOpen(g)) : (e.kind === 'weapon' ? WEAPONS : e.kind === 'mat' ? MATERIALS : e.kind === 'armor' ? ARMOR : e.kind === 'lamp' ? LAMPS : CONSUMABLES)[e.id].name);
       const desc = plain(g, e.kind === 'weapon' ? WEAPONS[e.id].desc || '' : e.kind === 'mat' ? MATERIALS[e.id].desc : e.kind === 'armor' ? ARMOR[e.id].desc : e.kind === 'lamp' ? LAMPS[e.id].desc : e.kind === 'charm' ? charmLine(e.id) : CONSUMABLES[e.id].desc);
       let reason = null;
       if (st.salt < price) reason = 'salt';
