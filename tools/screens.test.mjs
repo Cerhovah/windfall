@@ -501,11 +501,14 @@ await t('map: a shelter or vista within reach of the pointer takes the click, ev
     went = null; o.q[1].click(); await settle(); assert.ok(went === null && M.set === 1, '떨어진 표식은 전처럼 표식을 찍는다');
     assert.ok(o.q[0].has('off') && /^-\d+px$/.test(o.q[0].style.marginTop) && !o.q[1].has('off'), '표식은 쉼터 위로 비켜 서고, 겹치지 않으면 제자리다');
   }
+  // 들판의 사건은 나침반·지도·범례가 같은 모양이고, 떨어뜨린 경험치(✦)와 다르다
+  { const { MARK_ICON, hudSystem } = await import('../src/ui/hud.js'); const H = Object.create(hudSystem); Object.assign(H, { markers: new Map(), markerEls: new Map(), strip: new El('div') }); for (const id of ['worldEvent', 'xpdrop']) H.setMarker(id, { x: 700, z: -700, icon: '✦', color: '#8fd3c9', label: id });
+    const o = draw('open', H.markers), leg = (t2) => o.b.all().find((e) => e.has('tw-map-legend')).children.find((e) => e.textContent.endsWith(t2)).textContent; assert.deepEqual(o.q.map((e) => e.textContent), [MARK_ICON.worldEvent, '✦']); assert.notEqual(MARK_ICON.worldEvent, '✦'); assert.equal(leg('들판의 사건'), o.q[0].textContent + '들판의 사건'); assert.equal(leg('떨어뜨린 경험치'), '✦떨어뜨린 경험치'); assert.equal(H.strip.children[0].textContent, MARK_ICON.worldEvent); }
   const L = draw('open', marks()).b.textContent; for (const w of ['다음 목표', '받은 의뢰', '들판의 사건', '떨어뜨린 경험치', '직접 찍은 표식']) assert.ok(L.includes(w), '범례: ' + w);
   assert.ok(!/받은 의뢰|들판의 사건|다음 목표/.test(draw('story', marks()).b.textContent), '이야기 모드의 범례는 그대로');
   { const p0 = M.pois; M.pois = () => [{ id: '?a', type: 'unknown', name: '?', x: 0, z: 0, level: 12, hard: true, found: true, label: '모르는 장소(버거움)', icon: '?', color: '#f55' }, { id: '?b', type: 'unknown', name: '?', x: 90, z: 0, level: 2, found: true, label: '모르는 장소', icon: '?', color: '#fff' }]; const t2 = draw('open', new Map()).b.all().find((e) => e.has('lg')).textContent; assert.ok(t2.includes('모르는 장소(버거움)') && t2.replace('모르는 장소(버거움)', '').includes('모르는 장소'), t2); M.pois = p0; }
   // 깊은목 아래에서 편 지도: 어디에 있는지 말로 적고, 나는 구덩이 어귀에 선다
-  const D = draw('open', new Map(), { abyss: true, k: 3, floor: 3 }); assert.ok(/깊은목 아래 B\d/.test(D.b.textContent), D.b.textContent.slice(-200)); assert.ok(!/깊은목 아래 B/.test(L));
+  const D = draw('open', new Map([['next', { x: 5, z: -300, icon: '◇', label: '다음 · 뿌리' }], ['abyssNext', { x: 9, z: 9, icon: '▼', label: '아래로' }], ['xpdrop', { x: 40, z: -280, icon: '✦', label: '떨어뜨린 경험치 9' }], ['bounty', { x: 500, z: 500, icon: '◆', label: '의뢰 · 사냥' }]]), { abyss: true, k: 3, floor: 3 }); assert.deepEqual(D.q.map((e) => e.textContent), ['◆'], '아래층의 자리는 땅 위 지도에 찍지 않는다'); assert.ok(/깊은목 아래 B\d/.test(D.b.textContent), D.b.textContent.slice(-200)); assert.ok(!/깊은목 아래 B/.test(L));
   D.g.player.pos.set(400, -1200, -700); const me = D.b.all().find((e) => e.has('tw-map-me')); SC._updateMapLive(); assert.deepEqual([me.style.left, me.style.top].map((v) => Math.round(parseFloat(v))), SC._mapView.toPct(0, 0).map(Math.round));
   RS.fastTravel = ft; delete SC.confirm; delete SC._closeAll; SC._map = null; SC._mapState = null; SC._mapView = null;
   // 아래층 쉼터는 섬 지도에 자리가 없다(발견해도 엉뚱한 땅의 안개가 걷히지 않는다)
@@ -531,6 +534,7 @@ await t('screens show the bound keys, not the default ones; the controls help ha
   const op = SC._open; SC._open = (el) => { g.modal = el; return () => {}; };
   SC.openControls(); let x = g.modal.textContent; assert.ok(x.includes('IJKL / 마우스') && !x.includes('WASD') && x.includes('무기 기술P') && x.includes('활공') && x.includes('I 급강하, K 감속') && x.includes('U / 1~4'), x);
   g.settings.invertAir = true; SC.openControls(); assert.ok(g.modal.textContent.includes('K 급강하, I 감속')); g.settings.invertAir = false;
+  { const st = openGame('story'); st.player.abilities = { cloak: false }; SC._open = (el) => { st.modal = el; return () => {}; }; SC.openControls(); assert.ok(!st.modal.textContent.includes('활공'), '이야기 모드: 날개를 얻기 전에는 활공 줄이 없다'); st.player.abilities.cloak = true; SC.openControls(); assert.ok(st.modal.textContent.includes('활공')); openGame(); SC.game = g; SC._open = (el) => { g.modal = el; return () => {}; }; }
   let b = body(); SC._renderGear(b); x = b.textContent; assert.ok(x.includes('O 교체') && !x.includes('X 교체') && x.includes('U로 쓰고 1~4로 고른다'), x.slice(0, 200)); B.hotbar1 = ['KeyZ']; b = body(); SC._renderGear(b); assert.ok(b.textContent.includes('Z · 2 · 3 · 4로 고른다'));
   b = body(); SC._renderSkills(b); assert.ok(b.textContent.includes('계약 스킬 · 8 / 9')); b = body(); SC._renderContracts(b); assert.ok(b.textContent.includes('8 · 빈 슬롯') && !b.textContent.includes('Q · '), b.textContent.slice(0, 200));
   SC._book = null; const rb = SC._renderBookTab; SC._renderBookTab = () => {}; SC.openBook('status'); x = g.modal.all().find((e) => e.has('tw-foot')).textContent; assert.ok(x.includes('Y 상태') && x.includes('N 지도') && !x.includes('Tab'), x); SC._book = null; SC._renderBookTab = rb; SC._open = op;
@@ -568,6 +572,7 @@ await t('HUD and photo mode: every weapon has its own icon; chips on paper use a
   const { fontPx } = await import('../src/systems/photo.js'); assert.equal(fontPx('500 10px "Pretendard", sans-serif'), 10); assert.equal(fontPx('12.5px serif'), 12.5);
   const ph = await readSrc('src/systems/photo.js'); assert.ok(!/parseFloat\(ctx\.font\)/.test(ph), '글자 굵기를 크기로 읽지 않는다'); for (const sel of ['.twp-chip', '.twp-chip.on', '.twp-row input[type=text]', '.twp-row select']) { const r = ph.split('\n').find((l) => l.startsWith(sel + ' {')); assert.ok(r && !/color: var\(/.test(r), sel + ': ' + r); }
   const css = await readSrc('src/ui/style.css'), scr = await readSrc('src/ui/screens.css'); assert.ok(/#prompt \{[^}]*word-break: keep-all/.test(css)); assert.ok(/\.tw-pause \{[^}]*overflow-y: auto/.test(scr)); assert.ok(/\.hud\.open \.hud-skill\.maleum[^}]*display: none/.test(css));
+  assert.ok(/> \.wf-perks \.wf-perkcell \{[^}]*animation: wfPerkIn/.test(css) && /@keyframes wfPerkIn[^\n]*pointer-events: none/.test(css), '새로 생긴 특기 카드는 잠깐 눌리지 않는다: 단추마다 걸어야 듣는다');
 });
 
 console.log(`\n${n} checks passed`);

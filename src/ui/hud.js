@@ -31,6 +31,8 @@ const WEAPON_ICON = {
 };
 export const WEAPON_ICONS = Object.keys(WEAPON_ICON);
 const WEAPON_NAME = { pipe: '쇠파이프', sickle: '굽은 낫', harpoon: '장대작살', axe: '장작패기 도끼', daggers: '쌍단검', greatsword: '대검', mace: '철퇴', spear: '창', chain: '채찍사슬' };
+/** 나침반과 지도에서 제 모양을 갖는 표식: 들판의 사건은 떨어뜨린 경험치(✦)와 색만 달라 헷갈렸다. */
+export const MARK_ICON = { worldEvent: '❖' };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 function ring(label, key) {
@@ -198,6 +200,7 @@ export const hudSystem = {
       const el = this.markerEls.get(id); if (el) { el.remove(); this.markerEls.delete(id); }
       return;
     }
+    if (MARK_ICON[id]) m = { ...m, icon: MARK_ICON[id] };
     this.markers.set(id, m);
     if (!this.markerEls.has(id)) { const el = h('div.mark'); this.strip.appendChild(el); this.markerEls.set(id, el); }
     const el = this.markerEls.get(id);

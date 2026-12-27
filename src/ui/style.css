@@ -74,7 +74,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 
 /* interaction prompt */
 /* 보스 막대(두 번째 막대까지) 위에 앉는다 */
-#prompt { position: absolute; left: 50%; bottom: max(24%, calc(150px + 40px * var(--tb))); transform: translateX(-50%); background: rgba(12, 12, 14, .82); color: var(--bone); padding: 6px 16px; border: 1px solid #3a3936; font-size: max(12px, calc(16px * var(--ts))); display: none; width: max-content; max-width: min(92vw, calc(860px * var(--tb))); text-align: center; word-break: keep-all; }
+#prompt { position: absolute; left: 50%; bottom: max(24%, calc(150px + 40px * var(--tb))); transform: translateX(-50%); background: rgba(12, 12, 14, .82); color: var(--bone); padding: 6px 16px; border: 1px solid #3a3936; font-size: max(12px, calc(16px * var(--ts))); display: none; width: max-content; max-width: min(92vw, calc(860px * var(--tb))); text-align: center; word-break: keep-all; text-wrap: balance; }
 #prompt.show { display: block; animation: toastIn .2s; }
 #prompt .more { display: block; margin-top: 3px; font-size: max(12px, calc(12px * var(--ts))); color: var(--bone-soft); text-align: center; }
 
@@ -422,8 +422,9 @@ body #wf-combat-fx .wf-combo b { font-size: max(12px, calc(30px * var(--ts))); }
 #ui .wf-sys.wf-level:has(> .wf-perks) > .wf-line.wf-dim, #ui .wf-sys.wf-level > .wf-rule:has(+ .wf-line + .wf-perks) { display: none; }
 #ui .wf-sys.wf-level > .wf-line:has(+ .wf-perks) { grid-column: 2 !important; color: #e0b25a; }
 #ui .wf-sys.wf-level:has(> .wf-perks) > .wf-stats { grid-column: 1; grid-row: 5; }
-#ui .wf-sys.wf-level > .wf-perks { grid-column: 2 !important; grid-row: 5; grid-template-columns: minmax(0, 1fr); align-content: start; animation: wfPerkIn .7s ease-out; }
-#ui .wf-sys.wf-level > .wf-perks .wf-perkcell { min-height: 0; border-color: #e0b25a; }
-@keyframes wfPerkIn { 0% { opacity: 0; pointer-events: none; } 99% { opacity: 1; pointer-events: none; } 100% { pointer-events: auto; } }
+#ui .wf-sys.wf-level > .wf-perks { grid-column: 2 !important; grid-row: 5; grid-template-columns: minmax(0, 1fr); align-content: start; }
+/* 카드마다 건다: '#ui button'이 pointer-events를 auto로 두므로 묶음에 걸면 단추는 그대로 눌린다 */
+#ui .wf-sys.wf-level > .wf-perks .wf-perkcell { min-height: 0; border-color: #e0b25a; animation: wfPerkIn .7s ease-out; }
+@keyframes wfPerkIn { 0% { opacity: .3; pointer-events: none; } 99% { opacity: 1; pointer-events: none; } 100% { pointer-events: auto; } }
 /* 창이 열려 있는 동안 첫 조작 안내가 창을 덮지 않는다 */
 #ui:has(#modal-layer.show) .ow-hint { visibility: hidden; }

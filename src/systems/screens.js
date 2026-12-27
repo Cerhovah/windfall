@@ -17,6 +17,7 @@ import { OPEN_SLOT2_LEVEL, OPEN_SWAP_COIN } from './contracts.js';
 import { BASIC_SMITH_CAP, SHARD_SHOP } from './items.js';
 import { injectStyle } from './bells.js';
 import { infoK } from './abyss.js';
+import { MARK_ICON } from '../ui/hud.js';
 
 // ------------------------------------------------------------------ shared helpers (exports kept for other modules)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -149,6 +150,8 @@ export const BEACONS = [[1, -760, 380], [2, 930, 880], [3, 800, -420], [4, -760,
 const PICK_PX = 13;
 /** 지도의 표식이 비켜 서는 자리(px), 가까운 것부터. 위로 비킨 표식은 아래로 짧은 줄을 내린다. */
 const MARK_SHIFT = [[0, 0], [0, -15], [15, 0], [-15, 0], [0, 15], [14, -14], [-14, -14], [14, 14], [-14, 14], [0, -30], [28, 0], [-28, 0]];
+/** 깊은목 안에서는 그 층의 좌표를 가리키는 표식(아래로 가는 길, 다음 목표, 떨어뜨린 경험치) */
+const INSIDE_MARKS = ['abyssNext', 'next', 'xpdrop'];
 /** 깊은목의 구덩이 어귀(섬 한가운데) */
 const PIT = { x: 0, z: 0 };
 
@@ -1155,7 +1158,7 @@ export const screensSystem = {
     // 아직 이름을 모르는 곳('?'이거나 안개 속)은 이름으로 견줄 수 없으므로 자리만 보고, 표식의 말에 권장 레벨을 덧붙인다(이름은 여전히 숨긴다).
     // 쉼터나 전망 지점이 바로 곁에 있으면 말풍선은 둘 다 적고, 누르면 그곳으로 옮겨 간다(표식은 layout이 그 위로 비켜 그린다).
     for (const [key, m] of game.sys.hud?.markers || []) {
-      if (!Number.isFinite(m.x) || (deep >= 0 && key === 'abyssNext')) continue; // 아래층의 계단은 이 지도의 자리가 아니다
+      if (!Number.isFinite(m.x) || (deep >= 0 && INSIDE_MARKS.includes(key))) continue; // 아래층의 자리는 이 지도에서 엉뚱한 땅에 떨어진다
       const label = m.label || '', U = under.find((u) => Math.hypot(u.x - m.x, u.z - m.z) < 2 && (label.startsWith(u.name) || label.endsWith(u.name)));
       const hid = U ? null : veiled.find((u) => Math.hypot(u.x - m.x, u.z - m.z) < 2);
       const lead = U && !label.startsWith(U.name) ? label.slice(0, -U.name.length) : '';
@@ -1266,7 +1269,7 @@ export const screensSystem = {
       h('div', {}, h('i.dot.lamp'), '쉼터(흰 등)'), h('div', {}, h('i.dot.hearth'), '쉼터(화덕)'),
       h('div', {}, h('i.gl', {}, '⌂'), '마을'), h('div', {}, h('i.gl.boss', {}, '☠'), '보스'), h('div', {}, h('i.gl.beacon', {}, '▲'), '봉화탑'),
       ...[...kinds.values()].map((P) => h('div', {}, h('i.gl', { style: { color: P.color } }, P.icon), P.label)),
-      ...(isOpen(game) ? [['◇', '#ffe2a0', '다음 목표'], ['◆', '#d98a3a', '받은 의뢰'], ['❖', '#8fd3c9', '들판의 사건'], ['✦', '#d9c27a', '떨어뜨린 경험치']].map(([ic, color, text]) => h('div', {}, h('i.gl', { style: { color } }, ic), text)) : []),
+      ...(isOpen(game) ? [['◇', '#ffe2a0', '다음 목표'], ['◆', '#d98a3a', '받은 의뢰'], [MARK_ICON.worldEvent, '#8fd3c9', '들판의 사건'], ['✦', '#d9c27a', '떨어뜨린 경험치']].map(([ic, color, text]) => h('div', {}, h('i.gl', { style: { color } }, ic), text)) : []),
       h('div', {}, h('i.sw.road'), '길'), h('div', {}, h('i.sw.fog'), '가 보지 않은 곳'));
     const total = h('div.tw-map-total', {}, `둘러본 땅 ${Math.round(M.explored() * 100)}%`);
     const help = h('div.tw-fine', {}, `끌어서 옮기고 휠로 확대한다. 쉼터${spots.length ? '나 발견한 전망 지점을' : '를'} 누르면 빠른 이동, 빈 곳을 누르면 표식을 찍는다.`); // 범례가 긴 쪽(자유 탐험)은 지역 칸에, 짧은 쪽은 범례 아래에
@@ -1513,7 +1516,7 @@ export const screensSystem = {
     const kb = (a) => (game.input.bindings[a] || []).map(keyLabel).join(' / ') || '없음';
     const move = ['forward', 'left', 'back', 'right'].map((a) => this._k(a));
     const moveKeys = move.join(move.every((k) => k.length === 1) ? '' : ' · ');
-    const inv = !!game.settings.invertAir; // 활공 상하 반전
+    const inv = !!game.settings.invertAir; // 활공 상하 반전. 활공 줄은 날개가 있을 때만 적는다(이야기 모드는 나중에 얻는다)
     const rows = [
       ['이동 / 시점', `${moveKeys} / 마우스`], ['달리기', kb('sprint')], ['구르기', kb('dodge')], ['점프 / 펼치기', kb('jump')], ['약공격', kb('attackL')], ['강공격(길게: 차지)', kb('attackH')],
       ['막기 / 튕겨내기', `${kb('guard')} (누르는 순간 0.14초)`], ['락온 / 대상 전환', `${kb('lock')} / 휠`], ['무기 기술', kb('weaponSkill')], ['계약 스킬', `${kb('skill1')} · ${kb('skill2')}`], ['마름 스킬', kb('skillM')],
@@ -1522,7 +1525,7 @@ export const screensSystem = {
     ].filter(([a]) => !(a === '마름 스킬' && isOpen(game)));
     const el = h('div.panel.tw.tw-controls', {}, head('조작', '공격과 구르기 입력은 0.25초 동안 기억된다.', ref),
       h('div.tw-body', {}, h('div.tw-keys', {}, ...rows.map(([a, k]) => h('div.tw-key-row', {}, h('span.nm', {}, a), h('span.k', {}, k)))),
-        h('div.tw-row.tw-glide', {}, h('span.lbl', {}, '활공'), h('span.val', {}, `공중에서 ${this._k('jump')} 키로 날개를 펴고 접는다. 아무것도 누르지 않으면 가장 멀리 난다. ${move[inv ? 2 : 0]} 급강하, ${move[inv ? 0 : 2]} 감속, ${move[1]} · ${move[3]} 방향.`))));
+        !isOpen(game) && !game.player?.abilities?.cloak ? null : h('div.tw-row.tw-glide', {}, h('span.lbl', {}, '활공'), h('span.val', {}, `공중에서 ${this._k('jump')} 키로 날개를 펴고 접는다. 아무것도 누르지 않으면 가장 멀리 난다. ${move[inv ? 2 : 0]} 급강하, ${move[inv ? 0 : 2]} 감속, ${move[1]} · ${move[3]} 방향.`))));
     ref.close = this._open(el, { onClose: () => { this._sheetClose = null; } });
     this._sheetClose = ref.close;
   },
