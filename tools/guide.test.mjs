@@ -308,7 +308,8 @@ section('레벨 업 안내: 되돌아가게 하지 않는다');
   { fresh(1); done(...POIS.filter((P) => P.level <= 2).map((P) => P.id)); st().rest.visited.push('binul'); st().essence = many(2);
     const A = BEACONS.find((q) => q.n === 1), ux = (FIRST.x - A.x) / Math.hypot(FIRST.x - A.x, FIRST.z - A.z), uz = (FIRST.z - A.z) / Math.hypot(FIRST.x - A.x, FIRST.z - A.z);
     G = goalAt(A.x + ux * 40, A.z + uz * 40); const d1 = dTo(FIRST); ok(d1 > REST.near && G.kind === 'rest', `nothing near but a beacon, the lamp ${d1.toFixed(0)} m behind: rest — ` + show(G));
-    G = goalAt(FIRST.x + ux * 230, FIRST.z + uz * 230); const k1 = G.kind; G = goalAt(FIRST.x + ux * 140, FIRST.z + uz * 140); ok(k1 === 'beacon' && G.kind === 'rest' && G.id === 'first', `the lamp on the way to it: ${k1} at 230 m, ${G.kind} at 140 m`); }
+    G = goalAt(FIRST.x + ux * 230, FIRST.z + uz * 230); const k1 = G.kind; G = goalAt(FIRST.x + ux * 140, FIRST.z + uz * 140); ok(k1 === 'beacon' && G.kind === 'rest' && G.id === 'first', `the lamp on the way to it: ${k1} at 230 m, ${G.kind} at 140 m`);
+    st().essence = many(3); PR._goal = null; G = goalAt(FIRST.x + ux * 230, FIRST.z + uz * 230); const k3 = G.kind; G = goalAt(FIRST.x + ux * 140, FIRST.z + uz * 140); ok(k3 === 'beacon' && G.kind === 'rest', `three levels ready change nothing about that: ${k3} at 230 m, ${G.kind} at 140 m`); }
   // the way the map does it really is open from the field
   ok(typeof restSitesSystem.fastTravel === 'function' && restSitesSystem.isUnlocked('first') && restSitesSystem.isVisited('first') && !restSitesSystem.isUnlocked('gate'), 'a lit site can be travelled to, an unlit one cannot');
   // near the lamp one level is enough, and there is nothing to say about the map

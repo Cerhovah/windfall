@@ -103,9 +103,9 @@ export const GOAL = { every: 2, near: 250, far: 500, keepNear: 300, keepFar: 600
 /**
  * 레벨 업 안내(_restGoal)의 수치(m). 올릴 수 있는 단계가
  *   하나면   쉼터가 near(아직 켜지 않은 쉼터는 fresh) 안이고, 들렀다 다음 할 일로 가도 detour보다 덜 돌 때
- *   둘이면   쉼터가 near(fresh) 안일 때. 더 멀면 둘레에 할 일이 없을 때만(다음 할 일의 번호가 busy보다 뒤). 가는 길에 있는 쉼터는 가까워진 다음에
+ *   둘이면   쉼터가 near(fresh) 안일 때. 더 멀면 둘레에 할 일이 없을 때만(다음 할 일의 번호가 busy보다 뒤)
  *   셋부터는 어디에 있든
- * 권한다. 다른 할 일이 없으면 언제나 권한다.
+ * 권한다. 먼 쉼터라도 다음 할 일로 가는 길이 그 곁을 지나면 가까워진 다음에 권한다. 다른 할 일이 없으면 언제나 권한다.
  *   more   켜진 쉼터가 near보다 멀 때, 켜지 않은 쉼터가 이만큼만 더 멀면 그쪽을 고른다. 켜진 것에서 apart보다 멀어야 한다(바로 옆이면 가 볼 뜻이 없다)
  *   hold   이 안에 할 일이 있으면 그것부터 끝낸다    keep 놓아주는 거리의 여유    tail 이보다 멀면 지도에서 바로 가는 법을 함께 적는다
  */
@@ -310,10 +310,14 @@ export const progressSystem = {
     if (o) {
       const od = C.dist(o.x, o.z);
       if (o.kind === 'poi' && od <= REST.hold && s.d > od) return null; // 눈앞의 일부터
-      const extra = s.d + Math.hypot(o.x - s.x, o.z - s.z) - od;
-      const near = s.d <= (s.open ? REST.near : REST.fresh), onWay = extra <= REST.detour;
+      const so = Math.hypot(o.x - s.x, o.z - s.z), near = s.d <= (s.open ? REST.near : REST.fresh), onWay = s.d + so - od <= REST.detour;
       if (C.ready === 1 && !(near && onWay)) return null;
-      if (C.ready === 2 && !near && (rank <= REST.busy || onWay)) return null;
+      if (!near) {
+        if (C.ready === 2 && (rank <= REST.busy || onWay)) return null;
+        // 다음 할 일로 가는 길이 쉼터 곁(near의 0.8배 안)을 지나면 가까워진 다음에 권한다
+        const k = Math.max(0, Math.min(1, ((s.x - C.p.x) * (o.x - C.p.x) + (s.z - C.p.z) * (o.z - C.p.z)) / (od * od || 1)));
+        if (Math.hypot(C.p.x + (o.x - C.p.x) * k - s.x, C.p.z + (o.z - C.p.z) * k - s.z) <= REST.near * 0.8) return null;
+      }
     }
     this._restFrom = s.d;
     return this._mkRest(C, s);
