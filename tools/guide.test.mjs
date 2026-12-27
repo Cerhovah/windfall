@@ -143,7 +143,7 @@ await tick(3);
   console.log('  ' + show(G));
   ok(G && G.kind === 'poi' && ['chest01', 'vista01'].includes(G.id), 'fresh start: chest01 or vista01 — ' + show(G));
   ok(['kind', 'text', 'x', 'z', 'id'].every((k) => G[k] !== undefined) && Number.isFinite(G.x) && Number.isFinite(G.z), 'shape {kind, text, x, z, id}');
-  ok(hud.quest[0] === '목표' && /^<div class="[^"]*">다음: <span>[^<]+<\/span>( · <span>[^<]+<\/span>)*<\/div>/.test(hud.quest[1]) && hud.quest[1].split('</div>')[0].replace(/<[^>]+>/g, '') === '다음: ' + G.text, 'first tracker line within 3 s: ' + hud.quest[1].slice(0, 90));
+  ok(hud.quest[0] === '목표' && /^<div class="[^"]*">다음: [^<]+( · <span>[^<]+<\/span>)+<\/div>/.test(hud.quest[1]) && hud.quest[1].split('</div>')[0].replace(/<[^>]+>/g, '') === '다음: ' + G.text, 'first tracker line within 3 s: ' + hud.quest[1].slice(0, 90));
   ok(/보스 0\/4/.test(hud.quest[1]) && /봉화 0\/5/.test(hud.quest[1]) && /최종 던전: 보스 3체 필요/.test(hud.quest[1]), 'the main objectives stay below it');
   const M = hud.markers.next;
   ok(M && M.icon === '◇' && M.x === G.x && M.z === G.z && /^다음/.test(M.label), 'one compass marker ◇ on the goal: ' + JSON.stringify(M));

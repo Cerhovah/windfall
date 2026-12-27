@@ -737,8 +737,9 @@ export const progressSystem = {
     const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
     const head = O.filter((o) => o.id !== 'final');
     const fin = O.find((o) => o.id === 'final');
-    // 긴 줄은 ' · '에서 넘긴다: '지도(M)'와 '에서'가 두 줄로 갈라지지 않게
-    let html = G ? `<div class="ow-obj ow-next">다음: ${G.text.split(' · ').map((t, i, L) => (L.length > 1 ? `<span>${esc(t)}</span>` : esc(t))).join(' · ')}</div>` : '';
+    // 긴 줄은 ' · '에서 넘긴다: '지도(M)'와 '에서'가 두 줄로 갈라지지 않게. 첫 토막은 '다음:'과 한 줄에 둔다
+    const next = G ? `다음: ${esc(G.text)}`.split(' · ') : [];
+    let html = G ? `<div class="ow-obj ow-next">${next[0]}${next.slice(1).map((t) => ` · <span>${t}</span>`).join('')}</div>` : '';
     html += `<div class="ow-obj">${head.map((o) => `<span class="${o.done ? 'done' : ''}">${esc(o.text)}</span>`).join(' · ')}</div>`;
     if (fin) html += `<div class="ow-obj${fin.done ? ' done' : ''}">${esc(fin.text)}</div>`;
     html += bl.map((t) => `<div class="ow-obj ow-bounty">${esc(t)}</div>`).join('');
