@@ -169,21 +169,22 @@ function buildVista() {
 
 function buildShrine() {
   const P = [];
-  P.push({ geo: cyl(8.2, 8.8, 0.6, 8), color: C.stoneDark, m: xform([0, -0.05, 0]) });
-  P.push({ geo: cyl(6.2, 6.6, 0.4, 8), color: C.stone, m: xform([0, 0.42, 0]) });
+  // 바닥판: 걷는 높이(지면)에 맞춰 그린다. 높이가 따로 없어서 두껍게 쌓으면 발이 돌 속에 잠긴다
+  P.push({ geo: cyl(8.2, 8.5, 0.6, 8), color: C.stoneDark, m: xform([0, -0.25, 0]) });
+  P.push({ geo: cyl(6.2, 6.4, 0.6, 8), color: C.stone, m: xform([0, -0.21, 0]) });
   // 뒤쪽 제단 기둥(멀리서 보이는 표식)
-  P.push({ geo: cyl(1.5, 1.8, 0.9, 4), color: C.stone, m: xform([0, 1.0, -5.2], [0, Math.PI / 4, 0]) });
+  P.push({ geo: cyl(1.5, 1.8, 1.6, 4), color: C.stone, m: xform([0, 0.65, -5.2], [0, Math.PI / 4, 0]) });
   P.push({ geo: cyl(0.7, 1.15, 11.5, 4), color: C.stonePale, m: xform([0, 7.1, -5.2], [0, Math.PI / 4, 0]) });
   P.push({ geo: cone(0.95, 1.6, 4), color: C.stoneDark, m: xform([0, 13.6, -5.2], [0, Math.PI / 4, 0]) });
   P.push({ geo: box(1.9, 0.3, 0.3), color: C.ember, m: xform([0, 9.4, -4.55]) });
   P.push({ geo: box(0.3, 1.9, 0.3), color: C.ember, m: xform([0, 9.4, -4.55]) });
   // 손을 대는 제단
-  P.push({ geo: box(1.6, 1.0, 1.0), color: C.stonePale, m: xform([0, 1.1, -3.0]) });
+  P.push({ geo: box(1.6, 1.7, 1.0), color: C.stonePale, m: xform([0, 0.75, -3.0]) });
   P.push({ geo: box(1.9, 0.18, 1.3), color: C.stoneDark, m: xform([0, 1.68, -3.0]) });
   // 화로 기둥 넷
   for (let i = 0; i < 4; i++) {
     const a = Math.PI / 4 + (i / 4) * TAU, x = Math.sin(a) * 6.9, z = Math.cos(a) * 6.9;
-    P.push({ geo: cyl(0.22, 0.3, 2.8, 5), color: C.stoneDark, m: xform([x, 1.6, z]) });
+    P.push({ geo: cyl(0.22, 0.32, 3.1, 5), color: C.stoneDark, m: xform([x, 1.45, z]) });
     P.push({ geo: cyl(0.5, 0.3, 0.4, 6), color: C.iron, m: xform([x, 3.2, z]) });
     P.push({ geo: cone(0.3, 0.55, 4), color: C.ember, m: xform([x, 3.6, z]) });
   }
