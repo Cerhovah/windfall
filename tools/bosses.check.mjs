@@ -638,7 +638,8 @@ section('open world: the back of the whale');
   }
   { // it opens again by itself, and a fresh fight starts with an open one
     const Q = rider(), { b } = Q, h = () => { const h0 = b.hp; b.blow.applyHit({ dmg: 10, poiseDmg: 0, kind: 'light', bossReduced: true, swing: new Set() }); return h0 - b.hp; };
-    b.shutT = 2; ok(h() === 5, 'whale: shut'); Q.go(2.2); ok(h() === 15, 'whale: open again after the time');
+    Q.go(0.1); ok(b.lid.visible === false, 'whale: no lid on the open blowhole');
+    b.shutT = 2; ok(h() === 5, 'whale: shut'); Q.go(0.1); ok(b.lid.visible === true, 'whale: a lid shows that the blowhole is shut'); Q.go(2.1); ok(h() === 15 && b.lid.visible === false, 'whale: open again after the time, the lid is gone');
     b.shutT = 9; b.ride.t = 4; b.resetStats(); ok(b.shutT === 0 && b.ride.t === 0 && b.ride.dmg === 0, 'whale: a new try starts fresh');
     release(Q.S);
   }
@@ -648,7 +649,7 @@ section('open world: the back of the whale');
     Q.up(); Q.go(25, () => { if (b.act) ids.add(b.act.id); if (w.pos.y < b.pos.y + 3) { off++; Q.up(); } return false; });
     ok(!ids.has('shake') && ids.size > 0 && !R.cues.length, `story whale: 25 s on the back, attacks ${[...ids].join()}`);
     ok(Math.abs(lose(b.blow) - 15) < 1e-9 && Math.abs(lose(b) - 10) < 1e-9 && b.parts.every((p) => p.yaw === b.yaw), 'story whale: part values on the back as before');
-    ok(!b.openTune, 'story whale: no open values');
+    ok(!b.openTune && b.shutT === 0 && b.lid.visible === false, 'story whale: no open values, no lid');
     release(Q.S);
   }
 }

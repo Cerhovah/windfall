@@ -1544,6 +1544,12 @@ class NeulbomBoss extends BossBase {
     const body = new THREE.Mesh(b.build(), this.matSkin);
     body.castShadow = true; body.receiveShadow = true;
     this.body = new THREE.Group(); this.body.add(body); R.add(this.body);
+    // 닫힌 숨구멍의 덮개(자유 탐험: 등에 탄 사람을 털어 낸 뒤 약점이 아닌 동안만 보인다)
+    const lid = new GeoBuilder();
+    lid.add(new THREE.CylinderGeometry(0.42, 0.95, 0.4, 7), COL.rot, 0, 6.24, 8.5);
+    lid.add(new THREE.BoxGeometry(1.5, 0.12, 0.14), COL.rotDark, 0, 6.46, 8.5, 0, 0.35, 0);
+    this.lid = new THREE.Mesh(lid.build(), this.matSkin); this.lid.receiveShadow = true; this.lid.visible = false;
+    this.body.add(this.lid);
     // head (pivot at the neck)
     this.head = new THREE.Group(); this.head.position.set(0, 2.4, 15); this.body.add(this.head);
     const hb = new GeoBuilder();
@@ -1979,6 +1985,7 @@ class NeulbomBoss extends BossBase {
     this.headPitch += (hp - this.headPitch) * Math.min(1, dt * (A?.phase === 'active' ? 10 : 3));
     this.jaw += (jaw - this.jaw) * Math.min(1, dt * 4);
     this.head.rotation.x = this.headPitch;
+    this.lid.visible = this.shutT > 0 && (this.state === 'fight' || this.state === 'transition');
     this.jawG.rotation.x = this.jaw;
     let roll = this.phase >= 2 && this.fighting ? 0.06 * Math.sin(t * 0.6) : 0;
     if (A?.id === 'surge' && A.phase === 'windup') roll = 0.16 * Math.sin(A.t * 9);
