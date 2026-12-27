@@ -902,6 +902,7 @@ section('끄기 · 이야기 모드');
   game.loadState(story); game.mode = 'play';
   ok(PR.nextGoal() === null, 'story: nextGoal() is null');
   events.emit('enemy:windup', { enemy: { pos: p.pos.clone() }, attack: { tells: { flash: true } } }); events.emit('enemy:broken', {}); events.emit('weapon:get', {});
+  { const s0 = p.state; p.state = 'glide'; p.input.move.y = 1; PR._stuck = PR._try = null; wait(60); p.state = s0; p.input.move.y = 0; ok(!cues.length && !PR._stuck && !PR._try, 'story: a minute of gliding against a wall, no word about steering or the map'); }
   st().essence = 99999; game.sky.hours = 19; wait(30);
   ok(!hud.markers.next && !hud.markers.abyssNext && !hud.markers.xpdrop, 'story: no goal marker, none left over');
   ok(cues.length === 0 && !emitted.includes('progress:canLevel') && !/다음:/.test(hud.quest?.[1] || ''), 'story: no tips, no level-ready line, no goal line');
