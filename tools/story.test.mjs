@@ -187,11 +187,21 @@ async function playthrough(policy, { midSave = true } = {}) {
   game.mode = 'play';
   const log = [];
   ev.on('quest:done', (e) => log.push(e.id));
+  // the talks at the start and the end of a quest hold the unasked saves back (game._saveHolds), and a beaten boss is stored before the next scene
+  const talks = { n: 0, open: [], running: 0, held: 0 }, wins = [];
+  const undo = [];
+  const watch = (o, k) => { const f = o[k]; if (typeof f !== 'function') return; o[k] = async function (...a) { talks.running++; try { return await f.apply(this, a); } finally { talks.running--; } }; undo.push(() => { o[k] = f; }); };
+  for (const q of D.QUESTS) { watch(q, 'onStart'); watch(q, 'onDone'); for (const s of q.steps) { watch(s, 'onDone'); for (const x of s.all || []) watch(x, 'onDone'); } }
+  { const say = game.sys.dialog.say; game.sys.dialog.say = async (...a) => { if (talks.running) { talks.n++; if (!S.storyBusy()) talks.open.push([a[0], ...[].concat(a[1])].join(' ').slice(0, 40)); } return say(...a); }; }
+  game.save = () => { game._saves = (game._saves || 0) + 1; if (game._killed) { wins.push([game._killed, JSON.parse(JSON.stringify(game.state.quests)), game.cutsceneDepth]); game._killed = null; } };
+  ev.on('boss:dead', (e) => { game._killed = e.id; });
   const dt = 1 / 30;
   let T = 0, botT = 0;
   const p = game.player;
   const flush = () => new Promise((r) => setImmediate(r));
-  const tick = () => { T += dt; game.time = T; game.frame++; S.update(dt, game); for (let k = 0; k < 4; k++) S.fixed(dt / 4); };
+  // how long at a stretch the unasked saves are held back while the player walks freely
+  let heldAt = null;
+  const tick = () => { if (!S.storyBusy() || game.cutsceneDepth) heldAt = null; else { heldAt ??= T; talks.held = Math.max(talks.held, T - heldAt); } T += dt; game.time = T; game.frame++; S.update(dt, game); for (let k = 0; k < 4; k++) S.fixed(dt / 4); };
   const use = (rt, label) => { for (const it of rt.interacts) { const lb = typeof it.label === 'function' ? it.label() : it.label; if ((!label || lb === label) && (!it.enabled || it.enabled())) { it.onInteract(game); return true; } } return false; };
   const goto = (x, z) => { p.state = 'idle'; p.pos.set(x, Math.max(0, height(x, z)) + 0.2, z); };
   let tutStep = 0;
@@ -245,7 +255,8 @@ async function playthrough(policy, { midSave = true } = {}) {
     if (game.flag('ending.done') && game.flag('q.M22') === 'done' && !S.cine.creditsActive && !S.scriptCount) break;
   }
   for (let i = 0; i < 120; i++) { tick(); await flush(); }
-  return { game, S, log, T };
+  undo.forEach((f) => f());
+  return { game, S, log, T, talks, wins };
 }
 
 const runs = {};
@@ -264,6 +275,10 @@ for (const policy of ['first', 'last']) {
   ok(`[${policy}] doha processed`, !!g.flag('doha.processed'));
   ok(`[${policy}] relic quests S01–S04 done`, ['S01', 'S02', 'S03', 'S04'].every((id) => g.flag('q.' + id) === 'done'), sideDone.join(' '));
   ok(`[${policy}] S08 S09 S12 done`, ['S08', 'S09', 'S12'].every((id) => g.flag('q.' + id) === 'done'));
+  { const step = { scale: 'M03', neulbom: 'M09', minkyu: 'M12', root: 'M22' };
+    for (const [boss, q] of Object.entries(step)) { const w = r.wins.find((x) => x[0] === boss), i = D.QUESTS.find((x) => x.id === q).steps.findIndex((s) => s.ctrl === 'boss'); ok(`[${policy}] ${boss}: the win is stored at once, before the next scene`, !!w && w[1][q]?.s === i + 1 && w[2] === 0, JSON.stringify(w && [w[1][q], w[2]])); } }
+  ok(`[${policy}] ${r.talks.n} talks at the start or end hold the unasked saves back`, r.talks.n > 10 && !r.talks.open.length && !r.S.storyBusy(), r.talks.open.join());
+  ok(`[${policy}] never for long (${r.talks.held.toFixed(1)} s, lines read at once)`, r.talks.held < 20);
   ok(`[${policy}] no stray cutscene`, g.cutsceneDepth === 0 && g.mode === 'play');
 }
 const A = runs.first.game, B = runs.last.game;
@@ -273,6 +288,68 @@ ok('terms accepted → a companion is taken', !!A.flag('terms.lost'));
 ok('choices diverge: whale', !!A.flag('neulbom.kill') && !!B.flag('neulbom.sleep'));
 ok('choices diverge: mumyeong', !!A.flag('mumyeong.ally') && !!B.flag('mumyeong.enemy'));
 ok('quota: 3 helped → cull choice keeps one', ['byeongtae', 'boreum', 'yunchae'].filter((id) => A.flag('taken.' + id)).length === 2);
+
+// ================================================================ boss steps: the fight starts well inside the ring, and nobody stays outside a closed one
+{
+  const { BOSS_COMMON } = await import('../src/data/bosses.js');
+  const steps = D.QUESTS.filter((q) => q.main).flatMap((q) => q.steps.filter((s) => s.ctrl === 'boss').map((s) => ({ q, s })));
+  ok('four boss steps', steps.length === 4, steps.map((x) => x.q.id).join());
+  for (const { q, s } of steps) {
+    const { game, ev } = makeGame('first'), p = game.player, b = s.boss;
+    // as bosses.js: the wall closes with the start, from then on nobody gets through; the live arena may lie elsewhere (the root's: deep under the ground)
+    const A = { x: b.interior ? 40 : b.x, y: b.interior ? -900 : 50, z: b.interior ? -20 : b.z, r: b.r, interior: b.interior };
+    const starts = [], aborts = [];
+    game.sys.bosses = {
+      active: null, open() {}, isDead: () => false, arenaOf: () => A, registerMate() {},
+      start(id) { this.active = { bossId: id }; starts.push(Math.hypot(p.pos.x - A.x, p.pos.z - A.z)); ev.emit('boss:start', { id }); },
+      abort(why) { this.active = null; aborts.push(why); },
+    };
+    game.sys.abyss = {}; game.physics = { interior: !!b.interior };
+    const S = { game, _abyssFloor: () => 4 };
+    const fresh = () => { game.sys.bosses.active = null; starts.length = aborts.length = 0; return CONTROLLERS.boss(S, { step: s, vars: {}, advance() {} }); };
+    /** Walk in from direction a, from `from` metres out, at a run; a closed wall stops him at its inside or outside, as he stands. */
+    const walk = (c, a, from, to = 0) => { for (let d = from; d > to; d -= 6 / 30) { if (!(game.sys.bosses.active && Math.abs(d - A.r) < 0.6)) p.pos.set(A.x + Math.sin(a) * d, A.y, A.z + Math.cos(a) * d); c.update(1 / 30); if (starts.length) break; } };
+    let worst = 0;
+    for (let k = 0; k < 8; k++) {
+      const c = fresh(); p.state = 'idle'; walk(c, k * Math.PI / 4, A.r + 30);
+      worst = Math.max(worst, starts[0] ?? 999);
+      // he dies, the fight is called off, he comes back the same way: again from the inside
+      game.sys.bosses.active = null; starts.length = 0; p.pos.set(A.x + 200, A.y, A.z); ev.emit('player:revive', {}); c.on['player:revive'](); c.update(1 / 30);
+      ok(`${b.id}: nothing starts far away`, !starts.length);
+      walk(c, k * Math.PI / 4 + 1, A.r + 30); worst = Math.max(worst, starts[0] ?? 999);
+    }
+    ok(`${b.id}: starts inside the ring, first time and after a death, from eight sides`, worst <= A.r - BOSS_COMMON.triggerInset + 0.01 && worst > A.r - BOSS_COMMON.triggerInset - 1, worst.toFixed(2) + ' of ' + A.r);
+    let c = fresh(); p.pos.set(A.x + A.r + 2, A.y, A.z); for (let i = 0; i < 60; i++) c.update(1 / 30);
+    ok(`${b.id}: not from outside the wall`, !starts.length);
+    c = fresh(); p.pos.set(A.x + 3, A.y + 20, A.z); for (const st of ['glide', 'air']) { p.state = st; c.update(1 / 30); } ok(`${b.id}: not while he is still flying in`, !starts.length);
+    p.state = 'idle'; p.pos.y = A.y; c.update(1 / 30); ok(`${b.id}: once he has landed`, starts.length === 1);
+    // he gets out over the closed wall: the fight ends, and begins again when he walks in
+    for (let i = 0; i < 90; i++) c.update(1 / 30); ok(`${b.id}: a fight goes on inside`, !aborts.length);
+    p.pos.set(A.x + A.r + 5, A.y, A.z); for (let i = 0; i < 20; i++) c.update(1 / 30); ok(`${b.id}: a moment outside is nothing`, !aborts.length);
+    for (let i = 0; i < 20; i++) c.update(1 / 30); ok(`${b.id}: left outside the closed wall: the fight ends`, aborts.join() === 'left');
+    starts.length = 0; walk(c, 2, A.r + 10); ok(`${b.id}: and starts again inside`, starts.length === 1 && starts[0] < A.r - BOSS_COMMON.triggerInset + 0.01);
+    c.dispose();
+    // bosses._gates() watches the same line and can be a step earlier than the quest: the same fight all the same
+    const mates = [], vars = {}; game.sys.bosses.active = null; game.sys.bosses.registerMate = (m) => { mates.push(m.id); }; game.sys.npcs = { get: (id) => ({ name: id, pos: p.pos }) };
+    c = CONTROLLERS.boss(S, { step: s, vars, advance() {} }); game.sys.bosses.active = { bossId: b.id }; c.on['boss:start']({ id: b.id }); c.update(1 / 30);
+    ok(`${b.id}: started by the boss system itself: the mates are in it, the next try has the short start`, mates.length === (b.id === 'scale' ? 3 : 0) && vars.bossTried === 1, mates.join());
+    c.dispose();
+  }
+}
+
+// ================================================================ chapter 6 raid: enemies are pooled, the second wave is counted as it stands
+{
+  const { game } = makeGame('first'), v = {};
+  let nid = 0; const pool = Array.from({ length: 6 }, () => ({ id: -1, alive: false, inUse: false, hp: 0 }));
+  const spawn = () => { const e = pool.find((x) => !x.inUse); if (!e) return null; e.id = ++nid; e.alive = e.inUse = true; e.hp = 10; return e; };
+  const c = CONTROLLERS.sweetGangRaid({ game, say: async () => {} }, { vars: v, enemy: spawn });
+  const run = (sec) => { for (let i = 0; i < sec * 30; i++) c.update(1 / 30); }, left = () => +v.raidText.match(/남은 적 (\d+)/)[1];
+  run(2); ok('raid: six in the first wave', v.wave === 0 && left() === 6, v.raidText);
+  for (const e of pool) { e.alive = false; e.hp = 0; } run(0.2); for (const e of pool) e.inUse = false; // the corpses go back to the pool
+  run(2.2); ok('raid: five in the second, in the same bodies', v.wave === 1 && left() === 5, v.raidText);
+  run(5); ok('raid: it is not over while they stand', !v.raidDone && left() === 5, v.raidText);
+  for (const e of pool) { e.alive = false; e.hp = 0; } run(3); ok('raid: over after the second wave', !!v.raidDone);
+}
 
 // ================================================================ harvest ending (sugar 100)
 {

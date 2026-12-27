@@ -133,20 +133,28 @@ export const codesSystem = {
     const preview = h('div.wf-code-preview');
     const actions = h('div.tw-row');
     const status = h('div.tw-sub');
-    let decoded = null;
+    let decoded = null, run = 0;
     const show = (rows) => { preview.innerHTML = ''; for (const [k, v] of rows) preview.appendChild(h('div.tw-row', {}, h('span.lbl', {}, k), h('span.val', {}, v))); };
     const check = async () => {
+      const mine = ++run; // 읽는 동안 글이 또 바뀌면 앞의 확인은 버린다
       decoded = null; actions.innerHTML = ''; preview.innerHTML = ''; status.textContent = '';
       const code = cleanCode(input.value);
       if (!code) return;
       const kind = detectKind(code);
       if (!kind) { status.textContent = '코드 형식이 맞지 않는다.'; return; }
       if (kind !== 'S' && kind !== 'G') { status.textContent = '이 섬에서는 열 수 없는 코드다.'; return; }
-      try { decoded = await decodeCode(code); } catch (e) { status.textContent = e.message || '코드가 손상되었다.'; return; }
+      let got = null, bad = null;
+      try { got = await decodeCode(code); } catch (e) { bad = e.message || '코드가 손상되었다.'; }
+      if (mine !== run) return;
+      if (!got) { status.textContent = bad; return; }
+      decoded = got;
       status.textContent = kind === 'S' && decoded.data?.mode === 'open' ? '자유 탐험 기록 전체.' : CODE_KINDS[kind].desc;
       show(summarize(kind, decoded.data));
       if (kind === 'S') {
+        const busy = game.mode === 'title' ? 0 : game.slot; // 지금 하고 있는 칸에 넣으면 다음 저장이 그대로 덮어쓴다
+        if (busy) status.textContent += ` 지금 하고 있는 ${busy}번 칸에는 타이틀에서만 넣을 수 있다.`;
         for (const s of slotSummaries()) {
+          if (s.slot === busy) continue;
           actions.appendChild(h('button.btn.sm' + (s.empty ? '' : '.ghost'), { onclick: async () => {
             if (!s.empty) {
               const ok = await (game.sys.screens?.confirm?.({ text: `${s.slot}번 칸의 '${s.name}' 기록을 덮어쓴다.`, yes: '덮어쓰기', no: '취소', danger: true }) ?? Promise.resolve(window.confirm('덮어쓴다.')));
@@ -173,7 +181,7 @@ export const codesSystem = {
       }
     };
     input.addEventListener('input', check);
-    input.addEventListener('keydown', (e) => e.stopPropagation());
+    input.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }); // Esc는 다른 창처럼 닫는다
     const el = h('div.panel.tw.wf-codes', {},
       h('div.tw-head', {}, h('div.tw-title', {}, h('h2', {}, '코드'), h('div.tw-sub', {}, game.mode !== 'title' && game.state?.mode === 'open' ? '세이브 코드를 붙여 넣는다.' : '세이브 코드나 유령 순위 코드를 붙여 넣는다.')), h('button.tw-x', { onclick: () => ref.close() }, '×')),
       h('div.tw-body', {}, input, status, preview, actions,

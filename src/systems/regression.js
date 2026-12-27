@@ -713,7 +713,7 @@ export const regressionSystem = {
   _writeMirror(L) {
     const data = { ...JSON.parse(JSON.stringify(L)), _owner: this._owner() };
     this._mirror = { slot: this.game.slot, L: data };
-    if (!HAS_DOM) return;
+    if (!HAS_DOM || this.game.slotTaken?.()) return; // another tab plays this slot now: its ledger stays
     try { localStorage.setItem(LEDGER_KEY(this.game.slot), JSON.stringify(data)); } catch (_) { /* memory mirror kept */ }
   },
 

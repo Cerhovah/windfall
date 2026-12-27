@@ -4,7 +4,7 @@
 // 없으면 state를 직접 읽고 쓰는 대체 경로로 동작한다.
 import { h } from '../ui/ui.js';
 import '../ui/screens.css';
-import { exportSaveCode } from '../core/save.js';
+import { exportSaveCode, slotSummaries } from '../core/save.js';
 import { WorldMap } from './worldMap.js';
 import { regionAt } from '../world/heightfield.js';
 import { REGIONS } from '../data/regions.js';
@@ -458,7 +458,7 @@ export const screensSystem = {
     if (this._pauseOpen) return;
     if (game.sys.regression?.isRewinding?.()) return;
     this._pauseOpen = true;
-    try { game.save(); } catch (_) { /* save errors are toasted by game */ }
+    try { game.save({ quiet: true }); } catch (_) { /* save errors are toasted by game */ }
     const st = game.state;
     let region = '';
     try { region = REGIONS[game.regionAtPlayer()]?.name || ''; } catch (_) { region = ''; }
@@ -468,11 +468,14 @@ export const screensSystem = {
     const open = isOpen(game);
     let bossN = 0;
     try { bossN = game.sys.progress?.bossesDown?.() | 0; } catch (_) { bossN = 0; }
+    const takenBox = h('div'), note = h('div.tw-fine');
+    let menu = null;
     const el = h('div.panel.tw.tw-pause', {},
       h('div.tw-pause-top', {},
         h('div.tw-pause-ch', {}, open ? `레벨 ${st.ripen || 1} · 보스 ${bossN}/4` : `제${ch}화 ${chapterTitle(ch)}`),
         h('div.tw-pause-meta', {}, [region, `${st.day || 1}일째`, fmtPlayTime(st.playTime), open ? '' : `작황 시계(죽을수록 오른다) ${st.ledger?.clock ?? 0}/10`].filter(Boolean).join(' · '))),
-      h('div.tw-pause-menu', {},
+      takenBox,
+      menu = h('div.tw-pause-menu', {},
         h('button.btn', { onclick: go(() => ref.close()) }, '계속'),
         h('button.btn', { onclick: go(() => { ref.close(); this.openBook('status'); }) }, '탭 책'),
         h('button.btn', { onclick: go(() => { ref.close(); this.openBook('map'); }) }, '지도'),
@@ -481,13 +484,45 @@ export const screensSystem = {
         h('button.btn', { onclick: go(() => this.openControls()) }, '조작 안내'),
         h('button.btn.ghost', { onclick: go(() => this._saveCode()) }, '세이브 코드 발급'),
         h('button.btn.ghost', { onclick: go(async () => {
-          const ok = await this.confirm({ text: '타이틀로 돌아간다. 마지막으로 쉰 쉼터의 기록은 남는다.', yes: '타이틀로', no: '계속' });
+          const ok = await this.confirm({ text: game.lastSave === 'taken' ? '타이틀로 돌아간다. 이 탭에서 한 것은 저장되지 않는다.' : game.lastSave === 'blocked' ? '타이틀로 돌아간다. 저장하지 못한 상태다. 브라우저 탭을 닫으면 마지막 저장 뒤에 한 것이 사라진다.' : '타이틀로 돌아간다. 마지막으로 쉰 쉼터의 기록은 남는다.', yes: '타이틀로', no: '계속' });
           if (!ok) return;
-          try { game.save(); } catch (_) { /* ignore */ }
+          try { game.save({ quiet: true }); } catch (_) { /* ignore */ }
           this.returnToTitle();
         }) }, '타이틀로')),
-      h('div.tw-fine', {}, open ? '저장됨.' : '저장됨. 되감김 장부는 불러오기로 되돌릴 수 없다.'));
-    ref.close = this._open(el, { onClose: () => { this._pauseOpen = false; } });
+      note);
+    // 방금 한 저장이 어떻게 끝났는지 그대로 적는다(game.lastSave). 다른 탭이 이 칸을 이어 갔으면 여기서 고른다.
+    this._pauseNote = () => {
+      const how = game.lastSave;
+      note.textContent = how === 'taken' ? '이 탭은 저장하지 않는다.' : how === 'blocked' ? '저장하지 못했다. 세이브 코드를 발급해 복사해 둔다.' : open ? '저장됨.' : '저장됨. 되감김 장부는 불러오기로 되돌릴 수 없다.';
+      note.style.color = how === 'ok' ? '' : '#e6b4ae';
+      takenBox.innerHTML = '';
+      if (how === 'taken') takenBox.appendChild(this._takenCard(() => this._pauseNote?.()));
+      Object.assign(menu.style, how === 'taken' ? { display: 'grid', gridTemplateColumns: '1fr 1fr' } : { display: '', gridTemplateColumns: '' }); // 두 줄로: 720 높이 화면에도 다 들어간다
+    };
+    this._pauseNote();
+    ref.close = this._open(el, { onClose: () => { this._pauseOpen = false; this._pauseNote = null; } });
+  },
+  /** 일시정지 메뉴 안: 다른 탭이 이 칸을 이어 했다. 그쪽 저장을 불러오거나, 이 탭의 것을 남긴다. */
+  _takenCard(done) {
+    const game = this.game, T = game.sys.title, slot = game.slot;
+    let row = null;
+    try { row = slotSummaries().find((s) => s.slot === slot && !s.empty && !s.damaged) || null; } catch (_) { row = null; }
+    const line = row ? `다른 탭: ${(T?._meta?.(row) || '').replace('자유 탐험 · ', '')} · ${fmtPlayTime(row.playTime)}` : '';
+    return h('div.tw-card', { style: { marginBottom: '.7em' } },
+      h('div.tw-desc', {}, '다른 탭에서 이 기록을 이어 했다. 어느 쪽을 남길지 고른다.'),
+      line ? h('div.tw-sub', {}, line) : null,
+      h('button.btn.sm.accent', { onclick: () => {
+        sfx(game, 'ui');
+        // 타이틀에서 이어하기를 누른 것과 같은 길
+        this.returnToTitle(); T?.continueSlot?.(slot);
+      } }, '다른 탭의 저장 불러오기'),
+      h('button.btn.sm.ghost', { onclick: async () => {
+        sfx(game, 'ui');
+        const ok = await this.confirm({ text: '이 탭의 진행으로 저장한다. 다른 탭에서 한 것은 사라진다.', yes: '이 탭으로 저장', no: '취소', danger: true });
+        if (!ok) return;
+        try { game.keepThisGame(); } catch (_) { /* 결과는 아래 글이 알린다 */ }
+        done();
+      } }, '이 탭의 진행 남기기'));
   },
   async _saveCode() {
     const game = this.game;

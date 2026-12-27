@@ -10,6 +10,7 @@ import { height } from '../world/heightfield.js';
 import { patchRestore } from '../world/restore.js';
 import { BELL_SPOTS, CREDITS, CHAPTERS, ENDINGS, SPOT, endingOptions } from '../data/quests.js';
 import { MAIN_NPCS } from '../data/npcs.js';
+import { BOSS_COMMON } from '../data/bosses.js';
 import { STORY_LETTERS, RIPEN_WHISPER } from '../data/letters.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -702,7 +703,7 @@ function hasEnemies(g) { return typeof g.sys.enemies?.spawn === 'function'; }
 // enemies are pooled: a freed corpse is reused (new id, alive again) by unrelated world spawns.
 // Remember the id each object had when the story spawned it, and treat a changed id / freed slot as gone.
 const SPAWN_IDS = new WeakMap();
-function tagSpawn(e) { if (e && typeof e === 'object' && !SPAWN_IDS.has(e)) SPAWN_IDS.set(e, e.id); return e; }
+function tagSpawn(e) { if (e && typeof e === 'object') SPAWN_IDS.set(e, e.id); return e; }
 function ownSpawn(e) {
   if (!e || e.inUse === false) return false;
   if (!SPAWN_IDS.has(e)) tagSpawn(e);
@@ -1642,22 +1643,35 @@ export const CONTROLLERS = {
     const g = S.game, v = ctx.vars;
     const B = ctx.step?.boss || {};
     const bosses = g.sys.bosses;
-    let started = false, fb = null, fbT = 0, mates = false;
+    let started = false, fb = null, fbT = 0, mates = false, outT = 0;
+    // The fight closes the fog wall at once, so it starts only when the player is well inside the ring, by the same measure as bosses._gates().
+    // Started from outside, the wall shut him out for good. In the air he has not arrived yet: he could glide out over the wall again.
+    const inside = (x, z, r) => {
+      const p = g.player;
+      return Math.hypot(p.pos.x - x, p.pos.z - z) < (r || 30) - BOSS_COMMON.triggerInset && p.state !== 'glide' && p.state !== 'air';
+    };
     const inArena = () => {
       // bosses.arenaOf(id) → {x, y?, z, r} is the live arena (B4 sits inside the abyss at abyss.arena(3))
       let A = null;
       try { A = bosses?.arenaOf?.(B.id) || null; } catch (_) { A = null; }
       if (A && Number.isFinite(A.x) && Number.isFinite(A.z)) {
         if (B.interior && !g.physics?.interior) return false;
-        return Math.hypot(g.player.pos.x - A.x, g.player.pos.z - A.z) < (A.r || B.r || 30) + 4 && (!Number.isFinite(A.y) || Math.abs(g.player.pos.y - A.y) < 40);
+        return inside(A.x, A.z, A.r || B.r) && (!Number.isFinite(A.y) || Math.abs(g.player.pos.y - A.y) < 40);
       }
       if (B.interior) return !!g.physics?.interior && S._abyssFloor() >= B.interior;
-      return Math.hypot(g.player.pos.x - B.x, g.player.pos.z - B.z) < (B.r || 30) + 4;
+      return inside(B.x, B.z, B.r);
+    };
+    // the trial's mates stand in the ring with him: the scale weighs them too
+    const joinMates = () => {
+      if (B.id !== 'scale' || mates) return;
+      mates = true;
+      try { for (const id of ['jihan', 'minkyu', g.flag('party.fourth') || 'yunchae']) { const n = g.sys.npcs?.get?.(id); if (n) bosses.registerMate?.({ id, name: n.name, pos: n.pos }); } } catch (_) { /* ignore */ }
     };
     try { bosses?.open?.(B.id); } catch (_) { /* ignore */ }
     if (bosses?.isDead?.(B.id)) { setTimeout(() => ctx.advance(), 0); }
     return {
-      on: { 'player:revive': () => { started = false; }, 'boss:start': (e) => { if (e?.id === B.id) started = true; } },
+      // bosses._gates() watches the same line and is sometimes a step earlier: the fight is the same then
+      on: { 'player:revive': () => { started = false; }, 'boss:start': (e) => { if (e?.id === B.id) { started = true; v.bossTried = 1; joinMates(); } } },
       update(dt) {
         if (B.interior && !g.sys.abyss && !g.physics?.interior) {
           // no abyss interior: fight at the throat's rim
@@ -1666,14 +1680,15 @@ export const CONTROLLERS = {
         const near = B.interior && !g.sys.abyss ? true : inArena();
         if (typeof bosses?.start === 'function') {
           if (near && !bosses.active && !started && !bosses.isDead?.(B.id)) {
-            if (B.id === 'scale' && !mates) {
-              mates = true;
-              try { for (const id of ['jihan', 'minkyu', g.flag('party.fourth') || 'yunchae']) { const n = g.sys.npcs?.get?.(id); if (n) bosses.registerMate?.({ id, name: n.name, pos: n.pos }); } } catch (_) { /* ignore */ }
-            }
+            joinMates();
             try { bosses.start(B.id, { short: !!v.bossTried }); } catch (e) { console.error('[boss start]', e); }
             started = true; v.bossTried = 1;
           }
           if (started && !bosses.active && !near) started = false;
+          // Out over the closed wall after all (glided, thrown): he can neither reach the boss nor get back in. The fight ends and starts anew inside.
+          const A = bosses.active?.bossId === B.id && bosses.active.fighting !== false && g.player.state !== 'dead' ? bosses.arenaOf?.(B.id) : null;
+          outT = A && Math.hypot(g.player.pos.x - A.x, g.player.pos.z - A.z) > A.r + 1.2 ? outT + dt : 0;
+          if (outT > 1) { outT = 0; bosses.abort?.('left'); }
           return;
         }
         // fallback: stand-in enemies

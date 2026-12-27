@@ -84,12 +84,46 @@ const store = {
 
 export function storageAvailable() { return storageOk; }
 
-/** Save text → state, or null when the text is not a whole save. */
+// ---- several tabs with one slot. A page only writes over what it knows: see takenElsewhere.
+const TAB = (slot) => `windfall.tab.v1.slot${slot}`; // the page that opened or wrote the slot last
+const PAGE = (() => { try { return crypto.getRandomValues(new Uint32Array(2)).join('-'); } catch (_) { return String(Date.now()); } })();
+const seen = {}; // slot → { text, tab } as this page's game last read or wrote them. Looking at a slot (title rows, code window) does not count.
+
+/** This page plays the slot from now on: what is stored there now is known to it, and any other page playing the same slot can tell. */
+export function claimSlot(slot) {
+  if (store.get(TAB(slot)) !== PAGE) store.set(TAB(slot), PAGE);
+  seen[slot] = { text: store.get(KEY(slot)), tab: store.get(TAB(slot)) };
+}
+
+/**
+ * Has another page (tab, window) written this slot, or begun to play it, since this page last read or wrote it? Then no save of this page may
+ * go there unasked. Compared by content, never by the clock. An empty slot is not taken: there is nothing in it to lose.
+ */
+export function takenElsewhere(slot) {
+  const text = store.get(KEY(slot)), s = seen[slot];
+  return text !== null && (!s || text !== s.text || store.get(TAB(slot)) !== s.tab);
+}
+
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const isPos = (v) => Array.isArray(v) && v.length >= 3 && [0, 1, 2].every((i) => Number.isFinite(v[i]));
+/** A save with these parts broken cannot be started. Where the hero stands and what time it is can be made up; without the flags the progress is gone. */
+function mend(s) {
+  if (!isObj(s.flags)) return null;
+  const fresh = newState(s.name, s.mode), p = isObj(s.player) ? s.player : (s.player = {});
+  if (!isPos(p.pos)) p.pos = isPos(p.safe) ? p.safe.slice() : fresh.player.pos;
+  if (p.safe != null && !isPos(p.safe)) p.safe = p.pos.slice();
+  if (p.yaw != null && !Number.isFinite(p.yaw)) p.yaw = 0;
+  if (!isObj(p.cosmetic)) p.cosmetic = fresh.player.cosmetic;
+  for (const k of ['time', 'day', 'playTime']) if (!Number.isFinite(s[k])) s[k] = fresh[k];
+  return s;
+}
+
+/** Save text → state, or null when the text is not a save that can be played. */
 function parseSave(json) {
   if (!json) return null;
   try {
     const s = JSON.parse(json);
-    return s && typeof s === 'object' && !Array.isArray(s) ? migrate(s) : null;
+    return isObj(s) ? mend(migrate(s)) : null;
   } catch (_) { return null; }
 }
 
@@ -107,7 +141,7 @@ export function writeSlot(slot, state) {
   // storage full: the current save matters more than the spare one (kept when it is the only readable copy)
   if (!ok && prevOk) { store.del(BAK(slot)); ok = store.set(KEY(slot), json); }
   storageOk = ok;
-  if (ok) { good[slot] = json; delete memory[slot]; } else memory[slot] = json;
+  if (ok) { good[slot] = json; delete memory[slot]; claimSlot(slot); } else memory[slot] = json;
   return ok;
 }
 
@@ -127,6 +161,8 @@ export function inspectSlot(slot) {
 }
 
 export function readSlot(slot) { return inspectSlot(slot).state; }
+/** The save before the stored one, or null: for a save that reads well but cannot be opened. */
+export function readSpare(slot) { return parseSave(store.get(BAK(slot))); }
 
 export function deleteSlot(slot) {
   store.del(KEY(slot));
@@ -134,7 +170,8 @@ export function deleteSlot(slot) {
   // the per-slot ledger mirror (regression) and hearth backup (restSites) belong to the old character too
   store.del(`windfall.ledger.v1.slot${slot}`);
   store.del(`windfall.hearth.v1.slot${slot}`);
-  delete memory[slot]; delete good[slot];
+  store.del(TAB(slot));
+  delete memory[slot]; delete good[slot]; delete seen[slot];
 }
 
 /** One row per slot: { slot, empty } | { slot, damaged, name } (unreadable: never shown as empty) | the save's summary (recovered: read from the backup). */

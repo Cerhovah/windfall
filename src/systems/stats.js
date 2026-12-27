@@ -282,6 +282,19 @@ export const statsSystem = {
     ev.on('flag', (p) => { if (p && typeof p.key === 'string') this._checkT = 0; });
     ev.on('charSetup:done', () => this._syncOrigin(true));
     ev.on('origin', () => this._syncOrigin(true));
+    // 체력은 모든 시스템이 기록을 읽은 뒤에 한 번 더 맞춘다: 부적·계약은 stats보다 늦게 읽혀서, onLoad·onNewGame 안의 최대 체력은 아직 옛것이다
+    ev.on('game:loaded', () => this._settleHp(this._savedHp));
+    ev.on('game:new', () => this._settleHp());
+    ev.on('loot:cycle', () => this._settleHp()); // 다음 회차: 부적은 새 게임이 시작된 뒤에 돌아온다
+  },
+
+  /** cur: 저장된 체력(없으면 가득). */
+  _settleHp(cur) {
+    const p = this.game?.player;
+    if (!p) return;
+    this._recompute(this.game);
+    p.hp = Math.min(this.derived.hpMax, cur > 0 ? cur : this.derived.hpMax);
+    p.stamina = Math.min(this.derived.staminaMax, cur > 0 ? p.stamina : this.derived.staminaMax);
   },
 
   onNewGame(state, game) {
@@ -298,6 +311,7 @@ export const statsSystem = {
     this._memDirty = true;
     this._pkDodgeT = 0; this._pkAtk = null; this._pkSig = null;
     this._recompute(game);
+    this._savedHp = state.hp?.cur;
     if (game.player) game.player.hp = Math.min(this.derived.hpMax, state.hp?.cur > 0 ? state.hp.cur : this.derived.hpMax);
   },
 
