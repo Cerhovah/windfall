@@ -723,7 +723,7 @@ function setter() {
  * into a 16×9 px corner of the canvas, right before the title draws its own full picture over it in the same frame: nothing of it is ever on
  * screen. Each slice reveals, draws and puts back within one call; between two slices the scene is exactly what its owners left.
  * Two halves as in prewarm(): the outdoor fog, then the dungeon fog. Order: look (list what there is) → queue (ask for the shaders, only where the
- * driver links them beside the page) → draw → look again, until nothing new turns up.
+ * driver links them beside the page) → draw → shade (the shadow shaders, see _shade) → look again, until nothing new turns up.
  * The size of a slice follows the machine: one more shader each time the title kept its pace, half as many after a frame that took much longer
  * than usual.
  */
@@ -741,6 +741,7 @@ export class WarmUp {
     this.done = false;
     this.phase = 'look';
     this.queue = []; this.jobs = [];
+    this.casters = new Map(); this.shades = []; // shadowKey → an object with it; the keys not prepared yet
     this.seen = new WeakMap(); // object → the material it was listed with (a mode may swap it)
     this.keys = [new Set(), new Set()];
     this.total = 0; this.at = 0; this.rest = 3; this.n = 2; this.worst = 0; this.drew = false; this.sync = null; this.fails = 0; this.waited = 0; this.rounds = 0;
@@ -819,7 +820,10 @@ export class WarmUp {
           this.waited = 0;
         }
         this._draw(lights, fog, put, undo);
-        if (!this.jobs.length) this.phase = 'look';
+        if (!this.jobs.length) this.phase = this.shades.length ? 'shade' : 'look';
+      } else if (this.phase === 'shade') {
+        this._shade(lights, put, undo);
+        if (!this.shades.length) this.phase = 'look';
       }
     } catch (e) {
       console.error('[prewarm]', e);
@@ -842,7 +846,8 @@ export class WarmUp {
       if (o.name === 'terrain') return; // its hidden meshes are coarser or finer copies of what is on screen anyway
       if (isDrawn(o) && this.seen.get(o) !== o.material) {
         this.seen.set(o, o.material);
-        const k = warmKey(o);
+        const k = warmKey(o), s = shadowKey(o);
+        if (s && !this.casters.has(s)) { this.casters.set(s, o); this.shades.push(s); }
         // outdoors every object (its buffers go up with it); below ground only what adds a shader there, or is seen nowhere else
         if (out) halves[0].push({ o, half: 0, k });
         if (inn && (!out || !listed.has(k))) { halves[1].push({ o, half: 1, k }); listed.add(k); }
@@ -860,9 +865,9 @@ export class WarmUp {
   /** Draw the next few objects of one half: about `n` new shaders, or many objects that only bring their buffers. */
   _draw(lights, fog, put, undo) {
     const g = this.g, r = g.renderer, scene = g.scene, half = this.jobs[0].half, objs = [];
-    const shown = scene.children = lights.slice();
+    scene.children = lights;
     scene.fog = FOGS[half](fog);
-    let w = 0, casts = false;
+    let w = 0;
     while (this.jobs.length && this.jobs[0].half === half && (w === 0 || w < this.n)) {
       const j = this.jobs.shift(), o = j.o;
       if (!inScene(o, scene)) continue; // taken away since it was listed
@@ -870,14 +875,36 @@ export class WarmUp {
       if (r.compile) compileOnly(r, scene, g.camera, [o]); // the shaders are asked for here, and waited for in render() below
       w += (r.info?.programs?.length || 0) - before + (this.keys[half].has(j.k) ? 0.05 : 0.3) + (o.geometry.attributes?.position?.count || 0) / 200000;
       this.keys[half].add(j.k);
+      objs.push(o);
+    }
+    if (objs.length) this._shoot(objs, lights, put, undo);
+  }
+
+  /**
+   * three draws every shadow with one shared material and only looks for its shader when the kind of mesh changes from one object to the next
+   * (single, instanced, instanced with colours): which shaders that makes hangs on the order things are drawn in, and the order in a slice is
+   * not the order in play. So every sort of caster is drawn once more, each right after one of another kind.
+   */
+  _shade(lights, put, undo) {
+    const objs = [], all = [...this.casters];
+    for (let i = 0; this.shades.length && i < this.n; i++) {
+      const s = this.shades.shift(), other = all.find(([k, o]) => k[0] !== s[0] && inScene(o, this.g.scene))?.[1], o = this.casters.get(s);
+      if (other && inScene(o, this.g.scene)) objs.push(other, o); // all of one kind: it never changes
+    }
+    if (objs.length) this._shoot(objs, lights, put, undo);
+  }
+
+  /** The slice itself: these objects alone, in this order, in the corner of the canvas. */
+  _shoot(objs, lights, put, undo) {
+    const g = this.g, r = g.renderer, scene = g.scene;
+    let casts = false;
+    for (const o of objs) {
       put(o, 'visible', true); put(o, 'frustumCulled', false);
       if (o.isInstancedMesh && o.count === 0 && o.instanceMatrix?.count > 0) put(o, 'count', 1);
       put(o, 'children', []);
       casts = casts || o.castShadow;
-      objs.push(o);
     }
-    if (!objs.length) return;
-    shown.push(...objs);
+    scene.children = lights.concat(objs);
     put(scene, 'matrixWorldAutoUpdate', false); // where things stand does not matter here, and their owners' matrices stay untouched
     if (r.getViewport && r.setViewport) { const vp = r.getViewport(new THREE.Vector4()); undo.push(() => r.setViewport(vp)); r.setViewport(0, 0, 16, 9); }
     if (r.shadowMap && !casts) put(r.shadowMap, 'autoUpdate', false); // the shadow pass does not read the fog: only for what casts one
@@ -891,6 +918,13 @@ const FOGS = [(fog) => (fog?.isFog ? fog : outdoorFog()), (fog) => (fog?.isFogEx
 const inScene = (o, scene) => { while (o.parent) o = o.parent; return o === scene; };
 /** Objects with the same key are drawn by the same programs. */
 const warmKey = (o) => [].concat(o.material).map((m) => m.id).join() + (o.isInstancedMesh ? 'i' : '') + (o.instanceColor ? 'c' : '') + Object.keys(o.geometry.attributes || {});
+
+/** Casters with the same key ask for the same shader of three's shared shadow material; the first letter is the kind of mesh. A cut-out texture gets a material of its own: ''. */
+const shadowKey = (o) => {
+  const [m = {}] = [].concat(o.material);
+  if (!o.castShadow || !o.isMesh || (m.alphaTest > 0 && (m.map || m.alphaMap))) return '';
+  return `${o.isInstancedMesh ? (o.instanceColor ? 'c' : 'i') : '-'}${m.map ? 'm' : '-'}${m.shadowSide ?? m.side}`;
+};
 
 /** Cover the page with the empty loading screen; after a second it says what it waits for. off() fades it out as after loading. */
 function coverScreen() {

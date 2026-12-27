@@ -2,6 +2,7 @@
 //   slices        : run to the end, every hidden object drawn once under each fog it is seen in, always in the 16×9 corner
 //   between slices: scene, fog, viewport, shadow switch and state are what they were, also when a render or a system throws
 //   the title     : a slice comes before the title's own picture in the same frame; none while it measures itself; size follows the pace
+//   shadow shaders: every sort of caster gets its own, in whatever order the slices and the game draw them
 //   linking aside : with KHR_parallel_shader_compile everything is asked for first and nothing drawn before it is linked
 //   early start   : cover at once, the game stands still, the rest is done, a word only after a second, then the cover lifts
 //   context loss  : in the middle of the title and behind the cover (from the beginning), in a running game (all at once)
@@ -38,6 +39,13 @@ console.error = (...a) => errors.push(a.map(String).join(' '));
 const { Game, WarmUp } = await import('../src/game.js');
 const { Input } = await import('../src/core/input.js');
 
+/** The shadow pass of three as far as shaders go: one material for all, which looks for its shader only when the kind of mesh changes. */
+const shadows = (root, m) => root.traverseVisible((o) => {
+  if (!o.isMesh || !o.castShadow) return;
+  const kind = o.isInstancedMesh ? (o.instanceColor ? 'colours' : 'instanced') : 'single';
+  if (kind !== m.kind) { m.kind = kind; m.have.add([kind, o.material.map ? 'uv' : '', o.material.side].join()); }
+});
+
 // ---------------------------------------------------------------- a small world with something of everything
 let made = 0;
 function world({ aside = false, systems = [] } = {}) {
@@ -56,7 +64,7 @@ function world({ aside = false, systems = [] } = {}) {
   const want = (o, s) => { const k = `${o.material.id}:${s.fog.isFogExp2 ? 'exp2' : 'linear'}`; if (have.has(k)) return; have.add(k); programs.push({ k, ready: !aside, isReady() { return this.ready; } }); };
   const lights = (s) => { let n = 0; s.traverseVisible((o) => { if (o.isLight) n++; }); return n; };
   const r = {
-    vp: new THREE.Vector4(0, 0, 1280, 720), shadowMap: { autoUpdate: true }, info: { programs }, extensions: { has: () => aside }, broken: 0,
+    vp: new THREE.Vector4(0, 0, 1280, 720), shadowMap: { autoUpdate: true }, info: { programs }, extensions: { has: () => aside }, broken: 0, shade: { kind: null, have: new Set() },
     getViewport(v) { return v.copy(this.vp); }, setViewport(x, y, w, h) { if (x.isVector4) this.vp.copy(x); else this.vp.set(x, y, w, h); },
     compile(o, cam, target) { const s = target || o; o.traverse((x) => { if (x.material) { want(x, s); log.push(['ask', x.name, lights(s)]); } }); },
     render(s) {
@@ -64,6 +72,7 @@ function world({ aside = false, systems = [] } = {}) {
       const names = [], wait = [];
       s.traverseVisible((o) => { if (o.isMesh) { names.push(o.name); if (programs.some((p) => !p.ready && p.k.startsWith(o.material.id + ':'))) wait.push(o.name); } });
       const e = { small: this.vp.z === 16, fog: s.fog.isFogExp2 ? 'exp2' : 'linear', names, wait, lights: lights(s), count: inst.count, shadow: this.shadowMap.autoUpdate };
+      if (e.shadow) shadows(s, this.shade);
       drawn.push(e); log.push([e.small ? 'slice' : 'picture', names.join()]);
     },
   };
@@ -111,6 +120,21 @@ section('objects that come and go in the meantime');
   const mat = new THREE.MeshBasicMaterial(); W.g.warm.restart(); W.g.warm.step(); while (W.g.warm.phase !== 'look') W.g.warm.step(); W.inst.material = mat; const k = W.small('linear', 'enemy.torso').length; W.run();
   ok(W.small('linear', 'enemy.torso').length === k + 1, 'a material swapped in is made as well');
   const X = world(); let n = 0; X.g.systems = [{ name: 'endless', prewarm() { X.scene.add(X.mesh('new' + n++)); } }]; const c = X.run(); ok(X.g.warm.done && c < 200, `something that never stops making objects does not keep it running (${c})`);
+}
+
+section('the shadow shaders do not hang on the order things are drawn in');
+{
+  const W = world(), kinds = [], geo = new THREE.BufferGeometry(), map = new THREE.Texture();
+  for (const kind of ['single', 'instanced', 'colours']) for (const over of [{}, { map }, { side: THREE.DoubleSide }]) {
+    const m = new THREE.MeshBasicMaterial(over), o = kind === 'single' ? new THREE.Mesh(geo, m) : new THREE.InstancedMesh(geo, m, 4);
+    if (kind === 'colours') o.setColorAt(0, new THREE.Color(1, 0, 0));
+    o.name = 'caster' + kinds.length; o.castShadow = true; o.visible = false; kinds.push(o); W.scene.add(o);
+  }
+  const before = W.snap(); W.g.warm.n = 1; W.run(); ok(W.g.warm.done && W.snap() === before && W.errs().length === 0, 'done, everything back');
+  const known = W.r.shade.have.size; let pairs = 0;
+  for (const a of kinds) for (const b of kinds) { const s = new THREE.Scene(); for (const o of [a, b]) { const c = o.clone(); c.visible = true; s.add(c); } shadows(s, W.r.shade); pairs++; }
+  ok(pairs === 81 && known === 9 && W.r.shade.have.size === known, `any two casters one after the other in play: no new shader (${known} at the title, ${W.r.shade.have.size - known} later)`);
+  const X = world(); let seen = 0; X.g.warm._shoot = ((f) => function (o, ...a) { if (this.phase === 'shade') seen++; return f.call(this, o, ...a); })(X.g.warm._shoot); X.run(); ok(X.g.warm.done && seen === 0, 'casters of one kind only: nothing extra to draw');
 }
 
 section('undo always runs');
