@@ -309,7 +309,8 @@ export const restSitesSystem = {
   },
   mapPoints() {
     // interior is a boolean (screens filters on !!s.interior; B1 is k 0); k / floor tell which abyss floor
-    return SITES.map((S) => ({ id: S.id, n: S.n, name: S.name, kind: S.kind, x: S.x, z: S.z, interior: S.interior != null, k: S.interior ?? null, floor: S.interior != null ? S.interior + 1 : null, unlocked: this.isUnlocked(S), visited: this.isVisited(S.id), last: this.game.state.rest?.last === S.id }));
+    // An abyss lamp has no place on the island map: its x/z lie under unrelated land, and the map lifted the fog there when it was found.
+    return SITES.map((S) => ({ id: S.id, n: S.n, name: S.name, kind: S.kind, x: S.interior != null ? null : S.x, z: S.interior != null ? null : S.z, interior: S.interior != null, k: S.interior ?? null, floor: S.interior != null ? S.interior + 1 : null, unlocked: this.isUnlocked(S), visited: this.isVisited(S.id), last: this.game.state.rest?.last === S.id }));
   },
 
   /** Where to stand when waking/arriving at a site. */
@@ -542,16 +543,30 @@ export const restSitesSystem = {
     const lamp = S.kind === 'lamp';
     const note = h('div.note');
     const list = h('div.list');
+    const foot = h('div.foot'); // 떠나기·돌아가기: 넘겨 보는 목록 밖이라 언제나 보인다
     const open = isOpen(g);
     const panel = h(`div.ws-rest.${lamp ? 'lamp' : 'hearth'}${open ? '.plain' : ''}`, {},
       h('h3', {}, lamp && !open ? `[안내] ${S.name}` : S.name, h('span.kind', {}, lamp ? '쉼터 · 흰 등' : '쉼터 · 화덕')),
       h('div.sub', {}, open ? '쉬면 체력과 병이 차고, 쓰러뜨린 적이 돌아온다. 죽으면 마지막으로 쉰 쉼터에서 다시 시작한다.'
         : lamp ? byStage(g, ['마름 쉼터입니다. 편히 쉬십시오.', '마름 쉼터. 휴식 허가.', '쉬어라. 익어라.']) : '불이 낮게 타고 있다. 누군가 장작을 아껴 두었다.'),
-      list, note);
+      list, foot, note);
     const close = g.ui.openModal(panel, { onClose: () => { this.menu = null; } });
-    this.menu = { S, panel, list, note, close };
+    this.menu = { S, panel, list, foot, note, close, page: 'main' };
     this._renderMain();
   },
+
+  /** 하위 화면을 열 때: 앞 화면의 안내 글을 비우고 목록을 맨 위로 올린다. 같은 화면을 다시 그릴 때는 그대로 둔다. */
+  _page(name) {
+    const M = this.menu;
+    if (M.page === name) return;
+    M.page = name; M.note.textContent = ''; M.list.scrollTop = 0;
+  },
+  _back() {
+    return this._btn('돌아가기', '', () => { const M = this.menu; if (!M) return; M.confirmRest = M.confirmEat = M.confirmRespec = M.confirmCycle = M.confirmEcho = false; M.page = ''; this._page('main'); this._renderMain(); });
+  },
+  _fill(items, last) { const M = this.menu; M.list.replaceChildren(...items); M.foot.replaceChildren(last); },
+  /** 쉼터에서 연 창을 닫으면 쉼터 메뉴로 돌아온다. */
+  _reopen(S) { return () => { if (!this.menu && this.game.mode === 'play' && this._here(S)) this.openMenu(S.id); }; },
 
   _btn(text, cost, fn, disabled = false) {
     return h('button', { onclick: (e) => { e.stopPropagation(); if (!disabled) fn(); }, disabled }, text, cost ? h('span.cost', {}, cost) : null);
@@ -610,8 +625,7 @@ export const restSitesSystem = {
     }, fight));
     const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length;
     items.push(this._btn('빠른 이동', ftN ? `${ftN}곳` : '', () => this._renderTravel(), !ftN || !!g.sys.bosses?.active));
-    items.push(this._btn('떠나기', '', () => M.close()));
-    M.list.replaceChildren(...items);
+    this._fill(items, this._btn('떠나기', '', () => M.close()));
   },
 
   /** 자유 탐험의 쉼터 메뉴(쉬기 다음 줄부터). 흰 등·화덕 공통: 레벨 업, 계약. 화덕: 밥, 흉터 치유, 마을이면 상점·대장간. */
@@ -625,10 +639,10 @@ export const restSitesSystem = {
       const pts = st.stats?.pts | 0; // 능력치를 다시 나누다 만 점수
       const tag = pts > 0 ? `남은 능력치 점수 ${pts}` : (st.ripen || 1) >= (ST.levelMax?.() ?? 99) ? '최고 레벨' : can ? '올릴 수 있다' : `경험치 ${Math.max(0, need - xp).toLocaleString()} 부족`;
       // 레벨 업 화면을 닫으면 쉼터 메뉴로 돌아온다
-      items.push(this._btn('레벨 업', tag, () => this._handOff(() => ST.openLevelUp({ onClose: () => { if (!this.menu && g.mode === 'play' && this._here(S)) this.openMenu(S.id); } }))));
+      items.push(this._btn('레벨 업', tag, () => this._handOff(() => ST.openLevelUp({ onClose: this._reopen(S) }))));
     }
     const C = g.sys.contracts;
-    if (C?.openSwap) items.push(this._btn('계약', '', () => this._handOff(() => C.openSwap())));
+    if (C?.openSwap) items.push(this._btn('계약', '', () => this._handOff(() => C.openSwap({ onClose: this._reopen(S) }))));
     if (!lamp) {
       const day = g.sky?.day ?? 1;
       const ate = st.rest.meals?.[S.id] === day;
@@ -644,7 +658,7 @@ export const restSitesSystem = {
       if (shopVillage && SC?.openShop) items.push(this._btn('상점', `은화 ${Math.round(st.salt || 0).toLocaleString()}`, () => this._handOff(() => SC.openShop('native', { village: shopVillage }))));
     }
     const pend = ST?.perkPending?.() | 0;
-    if (pend > 0 && ST?.openPerkChoice) items.push(this._btn('특기 고르기', `${pend}개 남음`, () => this._handOff(() => ST.openPerkChoice())));
+    if (pend > 0 && ST?.openPerkChoice) items.push(this._btn('특기 고르기', `${pend}개 남음`, () => this._handOff(() => ST.openPerkChoice({ onClose: this._reopen(S) }))));
     if (typeof g.sys.combat?.weaponSkills === 'function' && this._skillRows().length) items.push(this._btn('무기 기술', '둘 중 하나', () => this._renderSkills()));
     if (g.sys.items?.recipes) {
       const rs = g.sys.items.recipes();
@@ -657,8 +671,7 @@ export const restSitesSystem = {
     }, fight));
     const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length + this.travelSpots().length;
     items.push(this._btn('빠른 이동', fight ? '보스전 중에는 이동할 수 없다' : ftN ? `${ftN}곳` : '다른 쉼터를 아직 발견하지 못했다', () => this._renderTravel(), !ftN || fight));
-    items.push(this._btn('떠나기', '', () => M.close()));
-    M.list.replaceChildren(...items);
+    this._fill(items, this._btn('떠나기', '', () => M.close()));
     if (fight) M.note.textContent = '보스와 싸우는 중이다. 보스를 쓰러뜨리거나 자리를 벗어나야 쉬기와 빠른 이동을 쓸 수 있다.';
     else if (!M.note.textContent) M.note.textContent = '경험치는 레벨에만 쓰고, 은화는 상점과 대장간에서 쓴다.';
   },
@@ -667,6 +680,7 @@ export const restSitesSystem = {
   _renderContracts() {
     const M = this.menu, g = this.game, C = g.sys.contracts;
     if (!M || !C) return;
+    this._page('contracts');
     let list = [];
     try { list = C.list() || []; } catch (_) { list = []; }
     const CS = (() => { try { return C.state?.() || g.state.contracts || {}; } catch (_) { return g.state.contracts || {}; } })();
@@ -685,20 +699,20 @@ export const restSitesSystem = {
         items.push(this._btn(`${x.name} → ${key}칸${cur ? ` (${nameOf(cur)} 해지)` : ''}`, cost ? '진액 200' : '', () => {
           let ok = false;
           try { ok = C.sign(x.id, s) !== false; } catch (e) { console.error('[restSites contract]', e); }
-          if (ok) { M.note.textContent = `${josa(x.name, '과', '와')} 계약했다. 금기: ${x.taboo || '—'}`; this._renderMain(); }
+          if (ok) { M.note.textContent = `${josa(x.name, '과', '와')} 계약했다. 금기: ${x.taboo || '—'}`; M.page = 'main'; this._renderMain(); }
           else M.note.textContent = cost && ess < cost ? '진액이 모자라다. 교체 비용은 200이다.' : '이 칸에는 맺을 수 없다.';
         }, cost > 0 && ess < cost));
       }
     }
     if (!items.length) M.note.textContent = '바꿔 맺을 수 있는 신이 없다. 먼저 사당에서 만나야 한다.';
-    items.push(this._btn('돌아가기', '', () => this._renderMain()));
-    M.list.replaceChildren(...items);
+    this._fill(items, this._back());
   },
 
   /** 시간 보내기: 아침까지 / 해 질 녘까지. 쉬기와 똑같이 차고 돌아온다. */
   _renderWait() {
     const M = this.menu;
     if (!M) return;
+    if (M.confirmRest) M.page = 'wait'; else this._page('wait'); // 금기 경고는 지우지 않는다
     const items = [];
     let blood = false;
     for (const [k, U] of Object.entries(REST_UNTIL)) {
@@ -706,8 +720,7 @@ export const restSitesSystem = {
       if (w.reason === 'blood') { blood = true; continue; }
       items.push(this._btn(M.confirmRest ? `그래도 ${U.label.replace('쉬기', '쉰다')}` : U.label, `${w.next ? '다음 날 ' : ''}${U.hour}시 · ${Math.max(1, Math.round(w.hours))}시간`, () => this._doRest(k), !w.ok));
     }
-    items.push(this._btn('돌아가기', '', () => { M.confirmRest = false; M.note.textContent = ''; this._renderMain(); }));
-    M.list.replaceChildren(...items);
+    this._fill(items, this._back());
     if (blood) M.note.textContent = '핏빛 달이 떠 있다. 이 밤이 지나야 시간을 보낼 수 있다. 그냥 쉬는 것은 된다.';
     else if (!M.confirmRest) M.note.textContent = '쉬기와 같다. 체력과 병이 차고, 쓰러뜨린 적이 돌아온다.';
   },
@@ -726,7 +739,7 @@ export const restSitesSystem = {
     const r = ST.respec();
     if (!r?.ok) { M.confirmRespec = false; M.note.textContent = r?.reason === 'salt' ? '은화가 모자라다.' : '돌려받을 능력치가 없다.'; this._renderMain(); return; }
     const S = M.S;
-    this._handOff(() => ST.openLevelUp({ onClose: () => { if (!this.menu && g.mode === 'play' && this._here(S)) this.openMenu(S.id); } }));
+    this._handOff(() => ST.openLevelUp({ onClose: this._reopen(S) }));
   },
 
   /** contracts.wouldViolate(action) -> god id | null (taboo pre-check), with contracts.warn(god). */
@@ -742,6 +755,7 @@ export const restSitesSystem = {
   _renderTravel() {
     const M = this.menu;
     if (!M) return;
+    this._page('travel');
     const items = [];
     for (const x of SITES) {
       if (x.id === M.S.id || !this.isUnlocked(x) || !this.isVisited(x.id)) continue;
@@ -750,8 +764,7 @@ export const restSitesSystem = {
     const spots = this.travelSpots();
     if (spots.length) items.push(h('div.sec', {}, '전망 지점'));
     for (const p of spots) items.push(this._btn(p.name || '전망 지점', '전망 지점', () => { M.close(); this.fastTravelTo(p); }));
-    items.push(this._btn('돌아가기', '', () => this._renderMain()));
-    M.list.replaceChildren(...items);
+    this._fill(items, this._back());
   },
 
   /** 가진 무기마다 고를 수 있는 기술 [{weaponId, weaponName, skills:[{id,name,desc,stamina,cd}], pick}] (기술이 둘 이상인 무기만) */
@@ -773,8 +786,8 @@ export const restSitesSystem = {
   _renderSkills() {
     const M = this.menu, g = this.game, st = g.state;
     if (!M) return;
-    // 목록이 길어 스크롤되어도 보이게 '돌아가기'를 맨 위에 둔다
-    const items = [this._btn('돌아가기', '', () => { M.note.textContent = ''; this._renderMain(); })];
+    this._page('skills');
+    const items = [];
     for (const row of this._skillRows()) {
       items.push(h('div.sec', {}, row.weaponName));
       row.skills.forEach((S, i) => {
@@ -791,14 +804,15 @@ export const restSitesSystem = {
         items.push(b);
       });
     }
-    M.list.replaceChildren(...items);
-    if (!M.note.textContent) M.note.textContent = '무기마다 기술 하나를 골라 쓴다. 막기를 누른 채 강공격, 또는 Z.';
+    this._fill(items, this._back());
+    if (!M.note.textContent) M.note.textContent = `무기마다 기술 하나를 골라 쓴다. 막기를 누른 채 강공격, 또는 ${this._key('weaponSkill', 'Z')}.`;
   },
 
   /** 제작 목록: 약초 달이기 · 숫돌 깎기 · 불씨 단지 빚기 */
   _renderCraft() {
     const M = this.menu, g = this.game, I = g.sys.items;
     if (!M || !I?.recipes) return;
+    this._page('craft');
     const items = [];
     for (const r of I.recipes()) {
       items.push(this._btn(`${r.label} — ${r.name} (${r.have}/${r.max})`, r.needText, () => {
@@ -807,10 +821,11 @@ export const restSitesSystem = {
         this._renderCraft();
       }, !r.can));
     }
-    items.push(this._btn('돌아가기', '', () => this._renderMain()));
-    M.list.replaceChildren(...items);
-    if (!M.note.textContent) M.note.textContent = '약초는 달이고, 재얼음은 깎는다. 만든 것은 V로 쓴다.';
+    this._fill(items, this._back());
+    if (!M.note.textContent) { const k = this._key('useItem', 'V'); M.note.textContent = `약초는 달이고, 재얼음은 깎는다. 만든 것은 ${josa(k, '으로', '로')} 쓴다.`; }
   },
+  /** 화면에 적는 키: 바꾼 키를 따른다. */
+  _key(action, dflt) { return this.game.keyLabel?.(action) || dflt; },
 
   _handOff(fn) {
     const M = this.menu;
@@ -964,25 +979,31 @@ export const restSitesSystem = {
 
   _css() {
     injectStyle('ws-rest-css', `
-      .ws-rest{min-width:300px;max-width:400px;padding:18px 20px 16px;background:rgba(16,13,11,.95);border:1px solid #6b4a32;color:#d8cfc2;font-family:var(--font);box-shadow:0 12px 40px rgba(0,0,0,.6);border-radius:2px}
-      .ws-rest.lamp{border-color:#8fa6c8;color:#cfe3ff;font-family:"D2Coding","Consolas",monospace;background:rgba(8,10,16,.92)}
-      .ws-rest h3{margin:0 0 4px;font-size:18px;font-weight:600;letter-spacing:1px}
-      .ws-rest .sub{font-size:13px;opacity:.7;margin-bottom:12px}
-      .ws-rest button{display:block;width:100%;text-align:left;margin:4px 0;padding:9px 12px;background:transparent;border:1px solid rgba(216,207,194,.22);color:inherit;font:inherit;font-size:15px;cursor:pointer;border-radius:1px}
+      .ws-rest{box-sizing:border-box;display:flex;flex-direction:column;min-width:min(300px,94vw);max-width:min(94vw,calc(400px*var(--ts,1)));max-height:94vh;padding:18px 20px 16px;background:rgba(16,13,11,.95);border:1px solid #6b4a32;color:#d8cfc2;font-family:var(--font);box-shadow:0 12px 40px rgba(0,0,0,.6);border-radius:2px;--edge:255,150,80;--bg:#100d0b}
+      .ws-rest.lamp{border-color:#8fa6c8;color:#cfe3ff;font-family:"D2Coding","Consolas",monospace;background:rgba(8,10,16,.92);--edge:160,195,255;--bg:#080a10}
+      .ws-rest>*{flex:none}
+      .ws-rest h3{margin:0 0 4px;font-size:max(12px,calc(18px*var(--ts,1)));font-weight:600;letter-spacing:1px}
+      .ws-rest .sub{font-size:max(12px,calc(13px*var(--ts,1)));opacity:.7;margin-bottom:12px;word-break:keep-all}
+      .ws-rest button{display:block;width:100%;text-align:left;margin:4px 0;padding:9px 12px;background:transparent;border:1px solid rgba(216,207,194,.22);color:inherit;font:inherit;font-size:max(12px,calc(15px*var(--ts,1)));cursor:pointer;border-radius:1px}
       .ws-rest.hearth button:hover:not(:disabled){background:rgba(255,122,42,.12);border-color:#ff7a2a}
       .ws-rest.lamp button:hover:not(:disabled){background:rgba(207,227,255,.08);border-color:#cfe3ff}
       .ws-rest button:disabled{opacity:.35;cursor:default}
-      .ws-rest .cost{float:right;opacity:.6;font-size:13px}
-      .ws-rest .note{margin-top:10px;font-size:13.5px;line-height:1.65;color:#d8c8b0;font-style:italic;min-height:1.6em;word-break:keep-all}
+      .ws-rest .cost{float:right;opacity:.6;font-size:max(12px,calc(13px*var(--ts,1)))}
+      .ws-rest .note{margin-top:8px;font-size:max(12px,calc(13.5px*var(--ts,1)));line-height:1.65;color:#d8c8b0;font-style:italic;min-height:1.6em;word-break:keep-all}
       .ws-rest.lamp .note{color:#a9bcd8;font-style:normal}
       .ws-rest.plain{font-family:var(--font)}
       .ws-rest.plain .note{font-style:normal}
-      .ws-rest h3 .kind{float:right;font-size:11px;font-weight:400;letter-spacing:1px;opacity:.6;border:1px solid currentColor;padding:1px 6px;margin-top:3px}
-      .ws-rest .list{max-height:62vh;overflow-y:auto}
-      .ws-rest.plain .list{max-height:74vh}
-      .ws-rest .sec{font-size:12px;letter-spacing:2px;opacity:.65;margin:10px 0 2px}
+      .ws-rest h3 .kind{float:right;font-size:max(12px,calc(11px*var(--ts,1)));font-weight:400;letter-spacing:1px;opacity:.6;border:1px solid currentColor;padding:1px 6px;margin-top:3px}
+      /* 목록만 넘겨 본다. 위나 아래에 더 있으면 그쪽 가장자리가 밝아지고 넘김 막대가 보인다 */
+      .ws-rest .list{flex:0 1 auto;min-height:5.5em;overflow-y:auto;background:linear-gradient(var(--bg) 40%,transparent) top/100% 30px no-repeat local,linear-gradient(transparent,var(--bg) 60%) bottom/100% 30px no-repeat local,linear-gradient(rgba(var(--edge),.34),transparent) top/100% 14px no-repeat scroll,linear-gradient(transparent,rgba(var(--edge),.34)) bottom/100% 14px no-repeat scroll}
+      .ws-rest .list::-webkit-scrollbar{width:10px}
+      .ws-rest .list::-webkit-scrollbar-thumb{background:rgba(var(--edge),.5)}
+      .ws-rest .list::-webkit-scrollbar-track{background:rgba(255,255,255,.06)}
+      .ws-rest .foot{margin-top:4px;padding-top:4px;border-top:1px solid rgba(216,207,194,.14)}
+      .ws-rest .sec{font-size:max(12px,calc(12px*var(--ts,1)));letter-spacing:2px;opacity:.65;margin:10px 0 2px}
       .ws-rest button.on{border-color:currentColor;background:rgba(216,207,194,.08)}
-      .ws-rest button .desc{display:block;clear:both;font-size:12.5px;line-height:1.5;opacity:.75;margin-top:4px;white-space:normal;word-break:keep-all}
-      .ws-rest button .chip{font-size:11px;border:1px solid currentColor;padding:0 5px;margin-left:8px;opacity:.8}`);
+      .ws-rest button .desc{display:block;clear:both;font-size:max(12px,calc(12.5px*var(--ts,1)));line-height:1.5;opacity:.75;margin-top:4px;white-space:normal;word-break:keep-all}
+      .ws-rest button .chip{font-size:max(12px,calc(11px*var(--ts,1)));border:1px solid currentColor;padding:0 5px;margin-left:8px;opacity:.8}
+      @media (max-height:800px){.ws-rest{padding:14px 18px 10px}.ws-rest .sub{margin-bottom:8px}.ws-rest button{margin:3px 0;padding:6px 12px}.ws-rest .note{margin-top:4px}}`);
   },
 };
