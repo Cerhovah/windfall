@@ -429,6 +429,7 @@ export class Game {
     if (taken) { if (quiet) this._toldTaken = true; else this._tellTaken(); }
     else if (ok) this._warnedStorage = false;
     else if (!this._warnedStorage) { this._warnedStorage = true; this.whenShown(() => this.ui.toast('저장이 막혀 있다. 세이브 코드를 복사해 두어야 한다.', '', 5000)); }
+    this.sys?.screens?._pauseNote?.(); // an open pause menu says how this save ended, not the one it was opened with
     this.events.emit('game:saved', { ok });
     return ok;
   }

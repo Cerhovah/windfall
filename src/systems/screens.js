@@ -484,7 +484,7 @@ export const screensSystem = {
         h('button.btn', { onclick: go(() => this.openControls()) }, '조작 안내'),
         h('button.btn.ghost', { onclick: go(() => this._saveCode()) }, '세이브 코드 발급'),
         h('button.btn.ghost', { onclick: go(async () => {
-          const ok = await this.confirm({ text: game.lastSave === 'taken' ? '타이틀로 돌아간다. 이 탭에서 한 것은 저장되지 않는다.' : game.lastSave === 'blocked' ? '타이틀로 돌아간다. 저장하지 못한 상태다. 이 창을 닫으면 저장 뒤에 한 것이 사라진다.' : '타이틀로 돌아간다. 마지막으로 쉰 쉼터의 기록은 남는다.', yes: '타이틀로', no: '계속' });
+          const ok = await this.confirm({ text: game.lastSave === 'taken' ? '타이틀로 돌아간다. 이 탭에서 한 것은 저장되지 않는다.' : game.lastSave === 'blocked' ? '타이틀로 돌아간다. 저장하지 못한 상태다. 브라우저 탭을 닫으면 마지막 저장 뒤에 한 것이 사라진다.' : '타이틀로 돌아간다. 마지막으로 쉰 쉼터의 기록은 남는다.', yes: '타이틀로', no: '계속' });
           if (!ok) return;
           try { game.save({ quiet: true }); } catch (_) { /* ignore */ }
           this.returnToTitle();

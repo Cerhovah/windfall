@@ -313,6 +313,7 @@ section('one slot in two tabs');
   let noted = 0; g.sys.screens = { _pauseNote: () => { noted++; } }; g.mode = 'paused'; g._checkTaken();
   ok(noted === 1 && t.paused === 1, 'an open pause menu is written anew');
   g.sys = {}; g.mode = 'title'; g._toldTaken = false; g._checkTaken(); ok(t.paused === 1 && noted === 1, 'nothing on the title');
+  g.sys = { screens: { _pauseNote: () => { noted++; } } }; g.save(); ok(noted === 2, 'a save made while the pause menu is open: the menu says how it ended'); g.sys = {};
 
   // the two ways out
   g.mode = 'paused'; g.state.salt = 14; ok(g.keepThisGame() === true && main().salt === 14 && JSON.parse(LS.getItem(K(1) + '.bak')).salt === 99, 'keep this game: stored, the other one is the spare copy');
