@@ -510,11 +510,18 @@ section('쉼이 먼저인 때');
   setup(0); let G = goalAt(C1.x, C1.z); const d0 = Math.hypot(G.x - C1.x, G.z - C1.z), dS = Math.hypot(FIRST.x - C1.x, FIRST.z - C1.z);
   ok(G.kind === 'poi' && d0 > dS, `the next place ${d0.toFixed(0)} m, the lit lamp ${dS.toFixed(0)} m — ` + show(G));
   setup(levelNeed(2)); ok(goalAt(C1.x, C1.z).kind === 'poi', 'one level ready: the place'); setup(two(2)); G = goalAt(C1.x, C1.z); ok(G.kind === 'rest', 'two ready and the lamp closer: rest first — ' + show(G));
+  // a lamp behind a cliff: the one that is lit is a tap on the map away, the unlit one next to it is a long way round
+  const cliff = () => { fresh(4); done('chest01', 'ruin01', 'vista01'); st().rest.visited.push('binul'); st().essence = levelNeed(4) + levelNeed(5) + levelNeed(6) + 10; };
+  cliff(); G = know(-200, 100); ok(G.kind === 'rest' && G.id === 'gate' && /새 쉼터/.test(G.text), 'the new lamp lies ahead: ' + show(G));
+  for (const [x, z] of [[-341, 273], [-342, 297]]) { place(x, z); PR._way.at = null; PR._way.flush(p.pos, PR._spots(game), PR._points(game)); PR._goalT = 0; G = PR.nextGoal(); ok(G.kind === 'rest' && G.id === 'first' && /첫 흰 등\) · 지도\(M\)에서 누르면 바로 간다$/.test(G.text), `below its cliff, ${Math.hypot(x + 300, z - 300).toFixed(0)} m away and ${PR._way.walk(x, z, -300, 300)} m to walk: the lit one instead — ` + show(G)); }
+  cliff(); G = know(-200, 100); p.state = 'move'; p.input.move.x = 0; p.input.move.y = 1; wait(64); G = PR.nextGoal(); ok(G?.id !== 'gate' && st().progress.setbacks['rest.gate']?.way === 1, 'a minute without coming closer to a new lamp: not that one for a while — ' + show(G)); p.input.move.y = 0; p.state = 'idle';
   // no flask left and badly hurt
   const hurt = (f, h) => { fresh(4); done('boss01'); st().rest.visited.push('binul'); st().items.flask = f; const B1 = PID.boss01; place(B1.x, B1.z); p.hp = p.hpMax * h; PR._goal = null; PR._goalT = 0; return PR.nextGoal(); };
   G = hurt(0, 0.3); ok(G.kind === 'rest' && /체력과 병을 채운다/.test(G.text) && /지도\(M\)에서 누르면 바로 간다$/.test(G.text), 'after the hidden boss with no flask and 30 % health: rest first — ' + show(G));
   p.hp = p.hpMax * 0.6; PR._goalT = 0; ok(PR.nextGoal().kind === 'rest', 'a little better: still rest'); st().items.flask = 3; p.hp = p.hpMax; ok(PR.nextGoal().kind !== 'rest', 'rested: on to the next place at once — ' + show(PR.nextGoal()));
   ok(hurt(1, 0.3).kind === 'poi' && hurt(0, 0.9).kind === 'poi', 'a flask left, or hardly hurt: go on');
+  game.sys.enemies.aggroCount = 2; G = hurt(0, 0.3); const inFight = G.kind; game.sys.enemies.aggroCount = 0; PR._goalT = 0; G = PR.nextGoal(); ok(inFight === 'poi' && G.kind === 'rest', 'while a fight is on the line does not change; after it, rest');
+  { const h0 = Math.hypot(G.x - p.pos.x, G.z - p.pos.z); let far = 0, bad = 0; for (let a = 0; a <= 110; a += 5) { p.pos.set(PID.boss01.x - a, height(PID.boss01.x - a, PID.boss01.z), PID.boss01.z); wait(2.1); const N = PR.nextGoal(); far = Math.hypot(G.x - p.pos.x, G.z - p.pos.z); if (N.id !== G.id || N.kind !== 'rest') bad++; } ok(far > 430 && !bad, `pushed away from the lamp (${h0.toFixed(0)} → ${far.toFixed(0)} m): the line does not flip back`); }
   st().items.flask = 3; p.hp = p.hpMax;
 }
 
