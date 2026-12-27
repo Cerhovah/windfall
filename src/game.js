@@ -100,7 +100,6 @@ export class Game {
     this._bindGlobalKeys();
     this._bindHideSave();
     this.warm = new WarmUp(this);
-    this.events.on('settings', (e) => { if (e?.key === 'shadows' && this.mode === 'title') this.warm.restart(); }); // other shaders from now on
     this.mode = 'title';
     this.events.emit('game:ready', {});
     // the title's first picture is by far its slowest (every shader it shows is made there): drawn while the loading screen still covers it
@@ -287,7 +286,7 @@ export class Game {
     // Both fogs again: a mode may swap materials after the title (the open world's hearths), and those were not there to be prewarmed.
     // Started before the warm-up was through: the rest of it is done now, behind a cover, and this comes with it.
     if (this.warm && !this.warm.done) { if (!this.covered) this._finishing = this._finishWarm(); }
-    else { try { this._queuePrograms(); } catch (_) { /* no GL context (tests) */ } }
+    else { try { this._queuePrograms(); } catch (_) { /* no GL context (tests) */ } this._shown(); }
     this.requestLock(); // at once also under the cover: the browser only grants it right after the click
   }
 
@@ -310,11 +309,17 @@ export class Game {
     this.covered = false;
     await nextFrame(); await nextFrame(); // the first picture of the game is made behind the cover too
     lift.off();
-    for (const fn of (this._afterCover || []).splice(0)) { try { fn(); } catch (e) { console.error('[after cover]', e); } }
+    this._shown();
   }
 
-  /** Run fn when the player can see the game: now, or when the cover over a not yet finished warm-up lifts. */
-  whenShown(fn) { if (this.covered) (this._afterCover || (this._afterCover = [])).push(fn); else fn(); }
+  /**
+   * Run fn when the player can see the game: now, or when the cover over a not yet finished warm-up lifts. A game that is made or loaded at the
+   * title (before startPlay) already counts as covered while the warm-up runs: a short message ends by the real clock and would be over by then.
+   */
+  whenShown(fn) {
+    if (this.covered || (this.mode === 'title' && this.warm && !this.warm.done)) (this._afterCover || (this._afterCover = [])).push(fn); else fn();
+  }
+  _shown() { for (const fn of (this._afterCover || []).splice(0)) { try { fn(); } catch (e) { console.error('[after cover]', e); } } }
 
   resumePlay() {
     this.ui.showClickToPlay(false);
@@ -398,7 +403,7 @@ export class Game {
     st.saved = Date.now();
     for (const s of this.systems) if (s.onSave) { try { s.onSave(st, this); } catch (e) { console.error('[onSave]', s.name, e); } }
     const ok = writeSlot(this.slot, st);
-    if (!ok && !this._warnedStorage) { this._warnedStorage = true; this.ui.toast('저장이 막혀 있다. 세이브 코드를 복사해 두어야 한다.', '', 5000); }
+    if (!ok && !this._warnedStorage) { this._warnedStorage = true; this.whenShown(() => this.ui.toast('저장이 막혀 있다. 세이브 코드를 복사해 두어야 한다.', '', 5000)); }
     this.events.emit('game:saved', { ok });
     return ok;
   }
@@ -536,7 +541,7 @@ export class Game {
 
     if (!this._skipRender) {
       // a slice of the warm-up, drawn over at once by the title's own picture below
-      if (this.mode === 'title' && this.warm && !this.warm.done) this.warm.titleFrame();
+      if (this.mode === 'title') this.warm?.titleFrame();
       this.renderer.render(this.scene, this.camera);
     }
     input.endFrame();
@@ -739,6 +744,7 @@ export class WarmUp {
   /** From the beginning: a new graphics context knows none of what was prepared. */
   restart() {
     this.done = false;
+    this.lit = this._shadowsOn(); // with shadows on or off every lit material has other shaders
     this.phase = 'look';
     this.queue = []; this.jobs = [];
     this.casters = new Map(); this.shades = []; // shadowKey → an object with it; the keys not prepared yet
@@ -750,8 +756,12 @@ export class WarmUp {
   /** 0..1, for the bar on the cover. */
   get progress() { return this.done ? 1 : this.total ? 1 - (this.jobs.length + this.queue.length * 0.1) / this.total : 0; }
 
+  _shadowsOn() { return !!this.g.renderer?.shadowMap?.enabled; }
+
   /** Once per title frame, before the title draws itself. */
   titleFrame() {
+    if (this.lit !== this._shadowsOn()) this.restart(); // switched in the title's settings, by the row itself or by a quality preset
+    if (this.done) return;
     const now = performance.now(), gap = this.at ? now - this.at : 0;
     this.at = now;
     if (this.rest > 0) { // how long does the title take alone? the quickest of the first frames
@@ -776,7 +786,8 @@ export class WarmUp {
     this.worst = Math.max(this.worst, gap);
     if (this.sync) {
       const gl = this.g.renderer.getContext();
-      if (!gl.isContextLost() && gl.getSyncParameter(this.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+      // a driver that never answers must not hold up the title's warm-up, let alone the cover over a started game
+      if (!gl.isContextLost() && performance.now() - this.sent < 5000 && gl.getSyncParameter(this.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
       gl.deleteSync(this.sync); this.sync = null;
     }
     if (!this.drew) return true; // nothing was drawn: nothing learnt
@@ -793,7 +804,7 @@ export class WarmUp {
   step(ms = 8) {
     const g = this.g, r = g.renderer, scene = g.scene;
     if (this.done) return true;
-    if (!r?.render || !scene || !g.camera) return (this.done = true);
+    if (!r?.render || !scene || !g.camera) { this._end(); return true; }
     if (g.glLost) return false;
     const { put, undo, back } = setter();
     this.slices++;
@@ -827,7 +838,7 @@ export class WarmUp {
       }
     } catch (e) {
       console.error('[prewarm]', e);
-      if (++this.fails >= 5) { this.done = true; this.queue.length = this.jobs.length = 0; } // it only costs a hitch later
+      if (++this.fails >= 5) this._end(); // it only costs a hitch later
     } finally { back(); }
     return this.done;
   }
@@ -857,10 +868,13 @@ export class WarmUp {
     for (const c of scene.children) walk(c, !INDOOR_ONLY.test(c.name), !OUTDOOR_ONLY.test(c.name));
     this.jobs = halves[0].concat(halves[1]);
     this.total += this.jobs.length;
-    if (!this.jobs.length) { this.done = true; return; }
+    if (!this.jobs.length) { this._end(); return; }
     if (linksAside(g.renderer)) { this.queue = this.jobs.slice(); this.phase = 'queue'; } else this.phase = 'draw';
-    if (++this.rounds > 4) { this.done = true; this.jobs.length = this.queue.length = 0; } // something keeps making new objects: leave those to the game
+    if (++this.rounds > 4) this._end(); // something keeps making new objects: leave those to the game
   }
+
+  /** Over: hold on to nothing of the scene (this object stays for the whole session, for a lost context at the title). */
+  _end() { this.done = true; this.queue = []; this.jobs = []; this.shades = []; this.casters = new Map(); }
 
   /** Draw the next few objects of one half: about `n` new shaders, or many objects that only bring their buffers. */
   _draw(lights, fog, put, undo) {
@@ -911,7 +925,7 @@ export class WarmUp {
     this.drew = true; this.worst = 0;
     r.render(scene, g.camera);
     const gl = r.getContext?.();
-    if (gl?.fenceSync) this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (gl?.fenceSync) { this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); this.sent = performance.now(); }
   }
 }
 const FOGS = [(fog) => (fog?.isFog ? fog : outdoorFog()), (fog) => (fog?.isFogExp2 ? fog : dungeonFog())];

@@ -228,7 +228,20 @@ section('drawn weapon and hit line (mean/peak degrees over the live frames; left
     if (!(jump <= 0.5)) jumps.push(`${id} ${jumpAt} ${jump.toFixed(2)}`);
     rows.push(`  ${id.padEnd(11)}${[...got].map(([n, a]) => { const [q, k] = stat(a); return `${n.replace('light ', 'L')} ${q.toFixed(0)}/${k.toFixed(0)}`; }).join('  ')}${two ? `  left hand ${gap.toFixed(2)} m` : ''}  hand step ${jump.toFixed(2)} m`);
   }
+  // a round sweep that is cut short (hit, roll): the body turns on from where it is, never a jump. Largest turn of the body in one drawn frame.
+  const cut = [];
+  for (const [id, kind, n] of [['axe', 'light', 3], ['sickle', 'skill', 1]]) for (const at of [0.2, 0.5, 0.8]) {
+    const m = start(id), { w, game } = m, y = () => game.avatar.root.rotation.y - w.yaw; let own = 0, after = 0, prev = y(), stage = 0;
+    film(m, 400, () => { const a = w.attack;
+      if (stage) return ++stage < 30;
+      if (a && game.avatar._spins(a.move) && a.phase === 'active' && a.t >= a.move.windup + a.move.active * at) { w.setState('hitstun'); stage = 1; return true; }
+      if (kind === 'skill') { if (!a) w.input.skillPressed = true; } else if (!w.buffer && (!a || a.phase === 'recovery')) w.input.attackLPressed = true;
+      return true;
+    }, () => { const d = Math.abs(Math.atan2(Math.sin(y() - prev), Math.cos(y() - prev))); prev = y(); if (stage) after = Math.max(after, d); else own = Math.max(own, d); });
+    if (!stage || !(after <= own + 0.05)) cut.push(`${id} at ${at}: ${after.toFixed(2)} rad after, ${own.toFixed(2)} before${stage ? '' : ' (never cut)'}`);
+  }
   console.log(rows.join('\n'));
+  ok(!cut.length, 'a round sweep cut short never makes the body jump round: ' + cut.join(', '));
   ok(!bad.length, `the drawn weapon stays within ${MEAN} deg of the hit line on average and ${PEAK} deg at worst: ` + bad.join(', '));
   ok(!loose.length, 'two-handed swings keep the left hand on the shaft (0.1 m): ' + loose.join(', '));
   ok(!jumps.length, 'the hand never jumps more than 0.5 m in a drawn frame: ' + jumps.join(', '));

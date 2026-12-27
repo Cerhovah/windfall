@@ -168,6 +168,16 @@ section('the title keeps its pace');
   const h = (ms) => { clock += ms; const k = U.slices; U.titleFrame(); return U.slices - k; };
   for (let i = 0; i < 4; i++) h(16); h(16); // listed, then the first one drawn
   ok(h(16) === 0 && h(16) === 0, 'the graphics side has not finished the last slice: no new one on top'); signal = true; ok(h(16) === 1, 'finished: the next');
+  signal = false; let held = 0; while (h(100) === 0 && held < 200) held++; ok(held > 20 && held < 60, `a driver that never says so does not hold it up for ever (${held * 100} ms)`);
+}
+section('shadows switched on or off in the title settings: other shaders, so from the beginning');
+{
+  const W = world(), T = W.g.warm, sm = W.r.shadowMap; const f = () => { clock += 100; T.titleFrame(); }; sm.enabled = true; T.restart(); W.run();
+  ok(T.done && T.casters.size === 0 && T.jobs.length + T.queue.length + T.shades.length === 0, 'done: it holds on to nothing of the scene');
+  const d = W.drawn.length; f(); f(); ok(T.done && W.drawn.length === d, 'nothing changed: nothing to do');
+  sm.enabled = false; f(); ok(!T.done, 'switched off (whoever did it, a quality preset too): it starts over'); for (let i = 0; i < 200 && !T.done; i++) f();
+  ok(T.done && W.drawn.slice(d).filter((x) => x.fog === 'linear' && x.names.includes('boss.body')).length >= 1, 'and everything is prepared once more');
+  sm.enabled = true; f(); for (let i = 0; i < 4; i++) f(); sm.enabled = false; f(); ok(T.phase === 'look' && T.total === 0, 'in the middle of it as well');
 }
 section('a slice is drawn over by the title in the same frame');
 {
@@ -218,6 +228,20 @@ section('starting before it is done');
   let a = 0; const D = world(); cover(); D.run(); D.g._queuePrograms = () => a++; D.g.startPlay(); D.g.whenShown(() => a++); ok(!D.g.covered && a === 2 && page.loading.classList.contains('done'), 'warm-up done before: no cover, no wait');
   cover(); const E = world(); E.g.startPlay(); let resumed = false; const sim = E.g.simulateAsync(0, []).then(() => { resumed = true; }); await frame(); ok(!resumed, 'a script that plays on waits for the cover too'); for (let i = 0; i < 40 && !resumed; i++) await frame(); await sim; ok(resumed && E.g.warm.done, 'and goes on after it');
   E.g._mc?.port1.close();
+}
+
+section('a word said while the game is being made is still there when it can be seen');
+{
+  const go = async (early) => {
+    const C = cover(), W = world(), g = W.g, said = []; const set = localStorage.setItem; localStorage.setItem = () => { throw new Error('blocked'); };
+    Object.assign(g, { slot: 1, sky: { hours: 9, day: 1 } }); g.state.player = {}; Object.assign(g.player, { safe: new THREE.Vector3(), yaw: 0 }); g.ui.toast = (t) => said.push([t, C.up() && page.loading.style.transition === 'none']); g._queuePrograms = () => {};
+    if (!early) W.run();
+    g.save(); g.save(); const atOnce = said.length; g.startPlay(); for (let i = 0; i < 60 && g.covered; i++) await frame(); const under = said.length; for (let i = 0; i < 4; i++) await frame();
+    localStorage.setItem = set; return { said, atOnce, under };
+  };
+  const a = await go(true), b = await go(false);
+  ok(a.atOnce === 0 && a.under === 0 && a.said.length === 1 && a.said[0][1] === false && /저장/.test(a.said[0][0]), 'storage is blocked, started early: the warning comes once, after the cover: ' + JSON.stringify(a));
+  ok(b.atOnce === 1 && b.said.length === 1, 'warm-up done: at once');
 }
 
 section('context loss in the middle');

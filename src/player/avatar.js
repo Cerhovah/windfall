@@ -880,8 +880,8 @@ export class Avatar {
     // to the front again in the same direction.
     const s = a.mirror ? 1 : -1, t = a.t - m.windup - m.active;
     const k = a.phase === 'windup' ? this._lead(p) : a.phase === 'active' ? 1 : 1 - smooth(t / Math.max(0.01, m.recovery) / 0.5);
-    this._spin = s * SPIN_COIL * k;
-    return this._spin - (a.phase === 'active' ? s * Math.PI * 2 * clamp((a.t - m.windup) / Math.max(0.01, m.active), 0, 1) : 0);
+    const yaw = s * SPIN_COIL * k - (a.phase === 'active' ? s * TAU * clamp((a.t - m.windup) / Math.max(0.01, m.active), 0, 1) : 0);
+    return (this._spin = yaw - TAU * Math.round(yaw / TAU)); // as drawn: a turn that is cut short (hit, roll) runs out from there, without a jump
   }
 
   /** Attack key poses. Returns weapon aim weight (0..1). */
