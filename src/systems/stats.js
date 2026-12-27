@@ -9,7 +9,7 @@ import {
 } from '../data/memories.js';
 import { isOpen } from './progress.js';
 import { TRAITS, TRAIT_ORDER, TRAIT_SLOTS, PERKS, PERK_ORDER, PERK_EVERY, perkAtLevel, perkOffer } from '../data/traits.js';
-import { skillDamage as skillDamageCalc } from '../data/items.js';
+import { skillDamage as skillDamageCalc, weightTierOf, WEIGHT_NAMES } from '../data/items.js';
 import { h } from '../ui/ui.js';
 import { darkness } from '../data/creatures.js';
 import { josa } from '../data/npcs.js';
@@ -19,11 +19,20 @@ export const STAT_NAMES = { str: '근력', dex: '민첩', vit: '지구', sen: '�
 /** 레벨 업 화면(자유 탐험)에 쓰는 능력치 설명 */
 export const STAT_DESC = {
   str: '무거운 무기의 피해가 오른다. 들 수 있는 무게 +2, 막기 기력 소모 −1%',
-  dex: '가벼운 무기의 피해가 오른다. 최대 기력 +2, 기력 회복이 빨라진다',
+  dex: '가벼운 무기의 피해가 오른다. 최대 기력 +2, 기력 회복 +1.4%',
   vit: '최대 체력 +8, 방어 +2, 덜 휘청인다',
-  sen: '기술 피해 +4%',
-  wil: '계약의 금기에 버틴다. 20이 되면 위반 한 번을 넘긴다',
+  sen: '무기 기술과 계약 기술의 피해 +4%(20을 넘으면 +2%)',
+  wil: '병 회복량 +6%, 부적 효과와 숫돌 시간 +5%, 막기 기력 소모 −2%(20을 넘으면 절반). 20이 되면 계약 위반 한 번을 넘긴다',
 };
+// ---- 자유 탐험의 감응·의지. 이야기 모드의 식은 그대로다(감응 0.04씩 끝까지, 의지는 당도와 금기만).
+/** 이 값까지는 1점이 온전한 1점, 그 위로는 절반 */
+export const OPEN_STAT_SOFT = 20;
+export const OPEN_SEN_SKILL = 0.04;
+/** 의지 1점(10 기준)이 더하는 몫. 의지 10점이 근력 10점과 비슷한 값이 되게 맞췄다(tools/economy.sim.mjs). */
+export const OPEN_WIL = { flask: 0.06, proc: 0.05, guard: 0.02 };
+export function openStatPoints(v) { return Math.min(OPEN_STAT_SOFT, v) - 10 + 0.5 * Math.max(0, v - OPEN_STAT_SOFT); }
+/** 능력치 다시 나누기(자유 탐험, 화덕): 처음 한 번은 값이 없고, 그 뒤로는 은화 30 + 10 × 레벨 */
+export function respecCost(level = 1, times = 0) { return times > 0 ? 30 + 10 * Math.max(1, level | 0) : 0; }
 const SUGAR_STEPS = [30, 50, 75, 80, 90, 100];
 const KILL_SOURCES = new Set(['kill', 'enemy', 'execute', 'boss', 'elite']);
 const LANTERN_BASE_RANGE = 9;   // systems/lantern.js LANTERN.range (순환 import를 피하려고 값만 둔다)
@@ -150,10 +159,11 @@ export function ensureStyle() {
 .wf-perkcell .nm{display:block;font-size:14px;color:#e9e4d8;margin:2px 0 6px}
 .wf-perkcell .b{font-size:12px;color:#cfe3ff;line-height:1.45}
 .wf-stat{display:inline-flex;gap:6px;align-items:center;border:1px solid #2c394d;padding:4px 8px}
-.wf-sys.wf-level{font-family:var(--font,inherit);color:#e2dacb;background:rgba(16,13,11,.96);border-color:#6b5a42;width:min(640px,94vw)}
+.wf-sys.wf-level{font-family:var(--font,inherit);color:#e2dacb;background:rgba(16,13,11,.96);border-color:#6b5a42;width:min(640px,94vw);max-height:94vh}
 .wf-sys.wf-level h3{color:#efe6d6;font-size:20px;letter-spacing:.2em;margin-bottom:8px}
 .wf-sys.wf-level .wf-line{color:#e2dacb}
-.wf-sys.wf-level .wf-dim{color:#a39a8a}
+.wf-sys.wf-level .wf-dim{color:#a39a8a;font-size:13px}
+.wf-sys.wf-level .wf-foot{position:sticky;bottom:-18px;margin:8px -22px -18px;padding:8px 22px 12px;background:#100d0b;border-top:1px solid #3a3128}
 .wf-sys.wf-level .wf-warn{color:#d0806a}
 .wf-sys.wf-level .wf-rule{background:#3a3128}
 .wf-sys.wf-level .wf-lv{font-size:17px;color:#efe6d6}
@@ -162,12 +172,13 @@ export function ensureStyle() {
 .wf-sys.wf-level .wf-stat{border-color:#3a3128}
 .wf-stats{display:grid;grid-template-columns:1fr;gap:6px;margin:8px 0 2px}
 .wf-sys.wf-level .wf-cell{color:#e2dacb;background:rgba(30,24,20,.75);border-color:#4a3f33}
-.wf-statcell{min-height:0;padding:9px 12px;font-size:14px;display:flex;flex-direction:column;gap:3px}
+.wf-statcell{min-height:0;padding:5px 12px;font-size:14px;display:flex;flex-direction:column;gap:1px}
 .wf-statcell:hover:not(:disabled){background:rgba(224,178,90,.14);border-color:#e0b25a}
 .wf-statcell:disabled{opacity:.5;cursor:default}
 .wf-statcell .nm{display:flex;justify-content:space-between;font-size:15px;color:#efe6d6}
 .wf-statcell .nm .v{color:#e0b25a}
 .wf-sys.wf-level .wf-statcell .b{color:#a39a8a;font-size:12.5px;margin-top:0}
+.wf-sys.wf-level .wf-statcell .b.gain{color:#d9c9a4}
 .wf-sys.wf-level .wf-perkcell{border-color:#6b5a42}
 .wf-sys.wf-level .wf-perkcell .b{color:#cbbfa9}
 .wf-sys.wf-level .wf-perkcell .k{color:#a39a8a}
@@ -208,8 +219,9 @@ export const statsSystem = {
     str: 11, dex: 12, vit: 12, sen: 13, wil: 12,
     skillMul: 1, sugarGainMul: 1, essenceMul: 1, nightVision: 0, parryWindowAdd: 0, lanternRadiusAdd: 0, oilUseMul: 1,
     dejaLead: 0.3, restHealAdd: 0, enemyDmgMul: 1, detectMul: 1, executeMul: 1, thrustMul: 1, maleumCdMul: 1,
-    poisonRes: 0, glideStaminaMul: 1, hearthFlaskMinus: 0, companionDefense: 0, willGrace: false, reqMet: true,
+    poisonRes: 0, glideStaminaMul: 1, hearthFlaskMinus: 0, companionDefense: 0, willGrace: false, reqMet: true, procDurMul: 1,
   },
+  _bare: { str: 11, dex: 12, vit: 12, sen: 13, wil: 12, hp: 0, sta: 0, staMul: 1, def: 0, block: 0, flask: 0, open: false }, // 장비를 뺀 몫(_recompute가 채운다)
   _list: [],          // 잔향첩 정의(출신·이름에 따라 다시 만든다)
   _byId: new Map(),
   _memDirty: true,
@@ -383,6 +395,7 @@ export const statsSystem = {
     st.stats = st.stats || { ...ORIGINS[O.job].stats, pts: 0 };
     for (const k of STAT_KEYS) if (typeof st.stats[k] !== 'number') st.stats[k] = ORIGINS[O.job].stats[k];
     if (typeof st.stats.pts !== 'number') st.stats.pts = 0;
+    if (typeof st.stats.respecs !== 'number') st.stats.respecs = 0; // 능력치를 다시 나눈 횟수(자유 탐험)
     if (typeof st.ripen !== 'number') st.ripen = 1;
     if (typeof st.essence !== 'number') st.essence = 0;
     if (typeof st.salt !== 'number') st.salt = 0;
@@ -606,7 +619,7 @@ export const statsSystem = {
     d.weight = I?.gearWeight?.() ?? 9;
     d.capacity = 40 + 2 * (d.str - 10);
     d.weightRatio = d.weight / Math.max(10, d.capacity);
-    d.weightTier = d.weightRatio <= 0.3 ? 0 : d.weightRatio <= 0.7 ? 1 : 2;
+    d.weightTier = weightTierOf(d.weightRatio);
     d.poise = [8, 16, 26][d.weightTier] + 0.3 * (d.vit - 10) + f(tb, 'poise');
     let comp = 0;
     if (tComp && p) { const near = game.sys.companions?.anyNear?.(p.pos, 8) ?? game.sys.companions?.nearPlayer?.(8); if (near) comp = tComp; }
@@ -615,14 +628,18 @@ export const statsSystem = {
     d.reqMet = I?.reqMet?.() ?? true;
     d.dodgeCostAdd = (perkKey === 'dodgeCostAdd' ? perkVal : 0) + f(fx, 'dodgeCostAdd') + f(pk, 'dodgeCostAdd');
     d.attackStaminaMul = d.reqMet ? 1 : 1.25;
-    d.blockStaminaMul = Math.max(0.3, 1 - 0.01 * (d.str - 10) + (perkKey === 'blockStaminaMul' ? perkVal : 0) + f(fx, 'blockStaminaAdd'));
-    d.flaskMul = Math.max(0.2, 1 + (perkKey === 'flaskMul' ? perkVal : 0) + f(cf, 'flaskMul') + f(fx, 'flaskMul') + f(pk, 'flaskMul'));
+    // 자유 탐험: 의지가 병 회복·부적 효과 시간·막기 기력을 더한다(당도와 기억이 없는 모드라 의지에 할 일이 없었다)
+    const open = isOpen(game), wilK = open ? openStatPoints(d.wil) : 0;
+    const blockAdd = perkKey === 'blockStaminaMul' ? perkVal : 0, flaskAdd = (perkKey === 'flaskMul' ? perkVal : 0) + f(cf, 'flaskMul') + f(pk, 'flaskMul');
+    d.blockStaminaMul = Math.max(0.3, 1 - 0.01 * (d.str - 10) - OPEN_WIL.guard * wilK + blockAdd + f(fx, 'blockStaminaAdd'));
+    d.flaskMul = Math.max(0.2, 1 + (perkKey === 'flaskMul' ? perkVal : 0) + f(cf, 'flaskMul') + f(fx, 'flaskMul') + f(pk, 'flaskMul') + OPEN_WIL.flask * wilK);
+    d.procDurMul = 1 + OPEN_WIL.proc * wilK;
     d.fallDmgMul = C?.plunging ? 0 : Math.max(0, (1 + f(fx, 'fallDmgMul')) * (1 + f(cf, 'fallDmgMul')));
     d.nightVision = (perkKey === 'nightVision' ? perkVal : 0) + tNight;
     const husk = !!st.flags['husk.job'];
     d.sugarGainMul = Math.max(0.1, 1 - 0.015 * (d.wil - 10) + (perkKey === 'sugarGainMul' ? perkVal : 0) + tSugar) * (husk ? 0.4 : 1);
     d.essenceMul = 1 + f(fx, 'essenceMul') + tEss + f(tb, 'essenceMul');
-    d.skillMul = 1 + 0.04 * (d.sen - 10);
+    d.skillMul = open ? 1 + OPEN_SEN_SKILL * openStatPoints(d.sen) : 1 + 0.04 * (d.sen - 10);
     d.parryWindowAdd = tParry + f(fx, 'parryWindowAdd') + f(pk, 'parryWindowAdd');
     // 밤 시야(야간 근무자의 눈 등): 어두울수록 등불 반경이 기본 반경 × nightVision만큼 넓어진다.
     let dark = 0;
@@ -644,6 +661,29 @@ export const statsSystem = {
     d.willGrace = d.wil >= 20;
     d.apMul = S?.apMul?.() ?? 1;
     st.hp.max = d.hpMax;
+    // 장비(fx)를 뺀 몫: figures()가 '바꾸면 이렇게 된다'를 셈할 때 쓴다
+    const N = this._bare;
+    for (const k of STAT_KEYS) N[k] = d[k] - f(fx, k);
+    N.hp = M.hp + f(tb, 'hpMax'); N.sta = M.sta + f(tb, 'staminaMax'); N.staMul = 1 + f(cf, 'staminaMaxMul');
+    N.def = comp + f(pk, 'defense'); N.block = blockAdd; N.flask = flaskAdd; N.open = open;
+  },
+  /**
+   * 장비 효과 합 fx와 능력치 가산 ds({str: 1, …})로 셈한 값. 아무것도 바꾸지 않는다(items.previewGear가 부른다).
+   * _recompute와 같은 식이어야 한다: tools/screens.test.mjs가 '미리 본 값 = 바꾼 뒤의 값'을 대조한다.
+   */
+  figures(fx, ds = null) {
+    const N = this._bare, v = {};
+    for (const k of STAT_KEYS) v[k] = N[k] + f(fx, k) + (ds?.[k] || 0);
+    const wilK = N.open ? openStatPoints(v.wil) : 0;
+    return {
+      str: v.str, dex: v.dex, capacity: 40 + 2 * (v.str - 10), defenseAdd: 2 * (v.vit - 10) + N.def, thrustMul: 1 + f(fx, 'thrustMul'),
+      hpMax: Math.max(10, Math.round(100 + 8 * (v.vit - 10) + N.hp + f(fx, 'hpMax') - (this.game.state.hp.maxPenalty || 0))),
+      staminaMax: Math.max(30, Math.min(160, Math.round((100 + 2 * (v.dex - 10) + N.sta + f(fx, 'staminaMax')) * N.staMul))),
+      skillMul: N.open ? 1 + OPEN_SEN_SKILL * openStatPoints(v.sen) : 1 + 0.04 * (v.sen - 10),
+      flaskMul: Math.max(0.2, 1 + N.flask + f(fx, 'flaskMul') + OPEN_WIL.flask * wilK),
+      blockStaminaMul: Math.max(0.3, 1 - 0.01 * (v.str - 10) - OPEN_WIL.guard * wilK + N.block + f(fx, 'blockStaminaAdd')),
+      procDurMul: 1 + OPEN_WIL.proc * wilK,
+    };
   },
 
   /** collect.titleBonus() 결과를 칭호가 바뀔 때만 다시 읽는다(매 프레임 할당 방지). */
@@ -658,8 +698,11 @@ export const statsSystem = {
     return this._tb;
   },
 
-  /** 스킬 피해 = 기본 × (1 + 0.04(감응−10)) × (1 + 0.05 숙련) */
-  skillDamage(base, masteryKey) { return skillDamageCalc(base, this.derived.sen, masteryKey ? this.masteryLevel(masteryKey) : 0); },
+  /** 스킬 피해 = 기본 × (1 + 0.04(감응−10)) × (1 + 0.05 숙련). 자유 탐험은 감응 20 위로 절반(derived.skillMul과 같은 배율). */
+  skillDamage(base, masteryKey) {
+    if (isOpen(this.game)) return skillDamageCalc(base * this.derived.skillMul, 10, masteryKey ? this.masteryLevel(masteryKey) : 0);
+    return skillDamageCalc(base, this.derived.sen, masteryKey ? this.masteryLevel(masteryKey) : 0);
+  },
 
   // ---------------------------------------------------------------- 자원
   addEssence(n, src = '') {
@@ -743,6 +786,51 @@ export const statsSystem = {
     this._recompute(this.game);
     this.game.events.emit('stats:alloc', { stat, v: st.stats[stat], pts: st.stats.pts });
     return true;
+  },
+  /** 능력치 다시 나누기 정보(자유 탐험): { points 돌려받을 점수, cost 은화, can, reason: 'story'|'none'|'salt'|null } */
+  respecInfo() {
+    const st = this.game.state, base = ORIGINS[st.origin?.job]?.stats || ORIGINS.conv.stats;
+    let points = st.stats.pts | 0;
+    for (const k of STAT_KEYS) points += st.stats[k] - base[k];
+    const spent = points - (st.stats.pts | 0), cost = respecCost(st.ripen || 1, st.stats.respecs | 0);
+    const reason = !isOpen(this.game) ? 'story' : spent <= 0 || points <= 0 ? 'none' : (st.salt || 0) < cost ? 'salt' : null;
+    return { points, spent, cost, can: !reason, reason };
+  },
+  /** 올린 점수를 모두 돌려받아 남은 능력치 점수로 둔다(합은 그대로). 점수는 allocate로 다시 쓰고, 도중에 저장해도 잃지 않는다. 특기는 그대로다. */
+  respec() {
+    const g = this.game, st = g.state, info = this.respecInfo();
+    if (!info.can) return { ok: false, reason: info.reason };
+    if (info.cost > 0 && !this.spendSalt(info.cost)) return { ok: false, reason: 'salt' };
+    const base = ORIGINS[st.origin?.job]?.stats || ORIGINS.conv.stats;
+    for (const k of STAT_KEYS) st.stats[k] = base[k];
+    st.stats.pts = info.points;
+    st.stats.respecs = (st.stats.respecs | 0) + 1;
+    this._recompute(g);
+    const p = g.player;
+    if (p && p.state !== 'dead') { p.hp = Math.min(p.hp, this.derived.hpMax); if (typeof p.stamina === 'number') p.stamina = Math.min(p.stamina, this.derived.staminaMax); }
+    sfx(g, 'levelUp', { volume: 0.4 });
+    g.events.emit('stats:respec', { points: info.points, cost: info.cost });
+    return { ok: true, points: info.points, cost: info.cost };
+  },
+  /** 능력치 k를 1 올리면 실제로 바뀌는 값들(레벨 업 화면). ['최대 체력 116 → 124', …] */
+  statGain(k) {
+    let P = null;
+    try { P = this.game.sys.items?.previewGear?.({ stats: { [k]: 1 } }) || null; } catch (_) { P = null; }
+    if (!P) return [];
+    const a = P.now, b = P.next, out = [], pct = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(Math.round(v * 1000) / 10)}%`;
+    const row = (label, x, y) => { if (x !== y) out.push(`${label} ${x} → ${y}`); };
+    row('공격력', a.ap.toFixed(1), b.ap.toFixed(1));
+    row('최대 체력', a.hpMax, b.hpMax);
+    row('방어', Math.round(a.defense), Math.round(b.defense));
+    row('최대 기력', a.staminaMax, b.staminaMax);
+    row('기술 피해', pct(a.skillMul - 1), pct(b.skillMul - 1));
+    row('병 회복량', pct(a.flaskMul - 1), pct(b.flaskMul - 1));
+    row('부적 효과 시간', pct(a.procDurMul - 1), pct(b.procDurMul - 1));
+    row('막기 기력 소모', pct(a.blockStaminaMul - 1), pct(b.blockStaminaMul - 1));
+    row('무게 한도', a.capacity, b.capacity);
+    if (a.tier !== b.tier) out.push(`장비 무게 ${WEIGHT_NAMES[a.tier]} → ${WEIGHT_NAMES[b.tier]}`);
+    if (!a.reqMet && b.reqMet) out.push('손에 쥔 무기의 요구 능력치를 채운다');
+    return out;
   },
 
   // ---------------------------------------------------------------- 잔향첩
@@ -907,27 +995,23 @@ export const statsSystem = {
         h('span.wf-sp'),
         h('span', { class: can || L >= max ? '' : 'wf-warn' }, `경험치 ${Math.round(st.essence).toLocaleString()} / ${Number.isFinite(need) ? need.toLocaleString() : '—'}`)));
       root.appendChild(h('div.wf-line.wf-dim', {}, `레벨마다 능력치 하나를 1 올린다. ${PERK_EVERY}레벨마다 특기 하나를 고른다. 드는 것은 경험치뿐이다.`));
-      root.appendChild(h('div.wf-line.wf-dim', {}, '은화는 상점과 대장간에서만 쓴다. 경험치는 레벨에만 쓴다.'));
+      root.appendChild(h('div.wf-line.wf-dim', {}, '은화는 상점과 대장간에서 쓰고, 화덕에서 능력치를 다시 나눌 때도 든다. 경험치는 레벨에만 쓴다.'));
       root.appendChild(h('div.wf-rule'));
-      root.appendChild(h('div.wf-line', {}, L >= max ? '더 올릴 레벨이 없다.' : can ? '올릴 능력치를 고른다.' : `경험치가 ${Math.max(0, need - Math.round(st.essence)).toLocaleString()} 모자라다.`));
+      // 남은 점수가 있으면(능력치를 다시 나눈 뒤) 그것부터 쓴다. 칸을 누르면 한 점씩 들어가고 경험치는 들지 않는다.
+      const pts = st.stats.pts | 0;
+      root.appendChild(h('div.wf-line', {}, pts > 0 ? `남은 능력치 점수 ${pts}. 올릴 능력치를 고른다. 경험치는 들지 않는다.` : L >= max ? '더 올릴 레벨이 없다.' : can ? '올릴 능력치를 고른다.' : `경험치가 ${Math.max(0, need - Math.round(st.essence)).toLocaleString()} 모자라다.`));
       const grid = h('div.wf-stats');
       for (const k of STAT_KEYS) {
-        grid.appendChild(h('button.wf-cell.wf-statcell', { disabled: !can, 'data-stat': k, onclick: () => { if (this.levelUp(k)) render(); } },
-          h('span.nm', {}, STAT_NAMES[k], h('span.v', {}, can ? `${st.stats[k]} → ${st.stats[k] + 1}` : String(st.stats[k]))),
-          h('span.b', {}, STAT_DESC[k])));
+        const on = pts > 0 || can;
+        grid.appendChild(h('button.wf-cell.wf-statcell', { disabled: !on, 'data-stat': k, onclick: () => { if (pts > 0 ? this.allocate(k) : this.levelUp(k)) render(); } },
+          h('span.nm', {}, STAT_NAMES[k], h('span.v', {}, on ? `${st.stats[k]} → ${st.stats[k] + 1}` : String(st.stats[k]))),
+          h('span.b', {}, STAT_DESC[k]), h('span.b.gain', {}, this.statGain(k).join(' · '))));
       }
       root.appendChild(grid);
-      if (st.stats.pts > 0) {
-        root.appendChild(h('div.wf-rule'));
-        root.appendChild(h('div.wf-line.wf-dim', {}, `남은 능력치 점수 ${st.stats.pts}`));
-        const row = h('div.wf-row');
-        for (const k of STAT_KEYS) row.appendChild(h('span.wf-stat', {}, `${STAT_NAMES[k]} ${st.stats[k]}`, h('button.wf-btn', { onclick: () => { this.allocate(k); render(); } }, '+')));
-        root.appendChild(row);
-      }
       if (this.perkChoices().length) { root.appendChild(h('div.wf-rule')); this._perkBlock(root, render); }
       else root.appendChild(h('div.wf-line.wf-dim', { style: { marginTop: '8px' } }, `다음 특기: 레벨 ${this.nextPerkLevel()}`));
-      root.appendChild(h('div.wf-rule'));
-      root.appendChild(h('div.wf-row', {},
+      // 닫기 줄은 창 아래에 붙어 있어 낮은 화면이나 특기를 고를 때도 보인다
+      root.appendChild(h('div.wf-row.wf-foot', {},
         h('span.wf-dim', {}, `최대 체력 ${this.derived.hpMax} · 최대 기력 ${this.derived.staminaMax}`),
         h('span.wf-sp'),
         h('button.wf-btn.main', { onclick: () => close() }, '닫기')));

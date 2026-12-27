@@ -198,4 +198,282 @@ await t('HUD buff row / cue helpers exist', async () => {
   assert.deepEqual(st.skillPick, {}); assert.deepEqual(st.perks, { picks: [], pending: 0, offer: null }); assert.deepEqual(st.gear.shards, {}); assert.deepEqual(st.items.timers, {});
 });
 
+// ================================================================ 자유 탐험의 화면: 강화 · 상점 · 비교 · 설정 · 쉼터 메뉴
+// 실제 items/stats/screens/restSites를 작은 가짜 DOM 위에서 돌린다(그리지 않고 글과 단추만 본다).
+class El {
+  constructor(tag) { this.tagName = tag; this.children = []; this.style = { setProperty() {} }; this._cls = new Set(); this._on = {}; this.attrs = {}; this.parentNode = null; this._t = ''; }
+  get classList() { const c = this._cls; return { add: (...a) => a.forEach((x) => c.add(x)), remove: (...a) => a.forEach((x) => c.delete(x)), toggle: (x, on) => { const v = on === undefined ? !c.has(x) : !!on; if (v) c.add(x); else c.delete(x); return v; }, contains: (x) => c.has(x) }; }
+  set className(v) { this._cls = new Set(String(v).split(/\s+/).filter(Boolean)); } get className() { return [...this._cls].join(' '); }
+  set innerHTML(v) { this.children = []; this._t = ''; } get innerHTML() { return ''; }
+  set textContent(v) { this.children = []; this._t = String(v); } get textContent() { return this._t + this.children.map((c) => c.textContent ?? c.t ?? '').join(''); }
+  appendChild(c) { this.children.push(c); c.parentNode = this; return c; } append(...cs) { cs.forEach((c) => this.appendChild(typeof c === 'string' ? { t: c } : c)); }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); } remove() {} querySelector() { return null; } querySelectorAll() { return []; } closest() { return null; }
+  addEventListener(k, f) { (this._on[k] || (this._on[k] = [])).push(f); } removeEventListener() {} setAttribute(k, v) { this.attrs[k] = v; } getAttribute(k) { return this.attrs[k]; }
+  all() { return this.children.flatMap((c) => (c instanceof El ? [c, ...c.all()] : [])); }
+  has(cls) { return this._cls.has(cls); }
+  get disabled() { return this.attrs.disabled !== undefined; }
+  click() { if (!this.disabled) for (const f of this._on.click || []) f({ stopPropagation() {}, preventDefault() {}, target: this }); }
+  btn(re) { return this.all().filter((e) => e.tagName === 'button').find((e) => re.test(e.textContent)); }
+}
+const THREE = await import('three');
+const { screensSystem: SC, SETTINGS_DEFAULTS } = await import('../src/systems/screens.js');
+const { itemsSystem: I, BASIC_SMITH_CAP } = await import('../src/systems/items.js');
+const { statsSystem: ST, STAT_KEYS, STAT_DESC, OPEN_WIL, OPEN_SEN_SKILL } = await import('../src/systems/stats.js');
+const { contractsSystem: CT, OPEN_CURSE_RESTS } = await import('../src/systems/contracts.js');
+const { restSitesSystem: RS, untilHour, REST_UNTIL, SMITH_SITES_OPEN, SHOP_VILLAGE_OPEN, SITES } = await import('../src/systems/restSites.js');
+const { tierFrom } = await import('../src/systems/progress.js');
+const { WEAPONS } = await import('../src/data/weapons.js');
+const { ARMOR, CHARMS, LAMPS, NATIVE_SHOP } = await import('../src/data/items.js');
+const { EventBus } = await import('../src/core/events.js');
+const { mulberry32 } = await import('../src/core/noise.js');
+globalThis.document = { createElement: (x) => new El(x), createTextNode: (x) => ({ t: x }), body: new El('body'), head: null, documentElement: new El('html'), addEventListener() {}, getElementById: () => null };
+
+function openGame(mode = 'open') {
+  const events = new EventBus(), state = newState('시험', mode), run = { bosses: 0, regions: 1 };
+  const g = {
+    events, state, run, sys: {}, mode: 'play', time: 0, settings: { ...SETTINGS_DEFAULTS }, saves: 0, scene: new THREE.Scene(), its: [], msgs: [], modal: null, cutsceneDepth: 0,
+    ui: { modalOpen: false, prompt() {}, showClickToPlay() {}, closeModal() {}, modals: [], toast: (x) => g.msgs.push(x), subtitle: (x) => g.msgs.push(x), fade: async () => {}, openModal(el, o) { g.modal = el; return () => { g.modal = null; o?.onClose?.(); }; } },
+    input: { enabled: true, pressed: () => false, bindings: { dodge: ['Space'], jump: ['AltLeft', 'AltRight'], forward: ['KeyW', 'ArrowUp'], hotbar1: ['Digit1'], pause: ['Escape'] } },
+    audio: { sfx() {} }, sky: { day: 3, hours: 12, bloodMoon: false, setTime(h, o) { this.hours = h; if (o?.day !== undefined) this.day = o.day; } },
+    physics: { groundAt: (x, z) => ({ y: 0 }), resolve: () => null }, rig: { shake() {}, snap() {} }, hitstop() {},
+    flag: (k) => state.flags[k], setFlag(k, v = true) { state.flags[k] = v; }, addInteractable(it) { g.its.push(it); return it; }, save() { g.saves++; }, saveSettings() { g.settingsSaved = true; },
+  };
+  g.player = { isWalker: true, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, state: 'idle', hp: 50, stamina: 100, abilities: {}, weaponSeg: { base: new THREE.Vector3(), tip: new THREE.Vector3(), active: false },
+    get hpMax() { return ST.derived.hpMax; }, get staminaMax() { return ST.derived.staminaMax; }, heal() {}, setState() {}, teleport(x, y, z, yaw) { this.pos.set(x, y, z); this.yaw = yaw; } };
+  g.sys.progress = { tier: () => (mode === 'open' ? tierFrom(state.ripen || 1, run.bosses, run.regions) : 1) };
+  for (const s of [ST, I, CT]) { g.sys[s.name] = s; s.init(g); }
+  for (const s of [ST, I, CT]) s.onNewGame(state, g);
+  ST._recompute(g);
+  g.sys.screens = SC; SC.game = g; SC._shopIts = null; SC._pauseDepth = 0;
+  g.sys.restSites = RS; RS.game = g; RS.menu = null; RS.resting = false; RS.timeline = { wait: async () => {} };
+  return g;
+}
+const body = () => new El('div');
+
+await t('gear preview equals the real result and changes nothing (random builds, both modes)', () => {
+  const rng = mulberry32(77), pick = (a) => a[Math.floor(rng() * a.length)];
+  const wIds = Object.keys(WEAPONS), aIds = Object.keys(ARMOR), cIds = Object.keys(CHARMS), lIds = Object.keys(LAMPS);
+  const D = () => { ST._recompute(SC.game); const d = ST.derived, e = I.currentEntry(); return { ap: I.weaponAP(e), defense: d.defense, weight: d.weight, capacity: d.capacity, ratio: d.weightRatio, tier: d.weightTier, hpMax: d.hpMax, staminaMax: d.staminaMax, skillMul: d.skillMul, flaskMul: d.flaskMul, blockStaminaMul: d.blockStaminaMul, procDurMul: d.procDurMul, reqMet: d.reqMet }; };
+  const same = (a, b, what) => { for (const k in a) { if (typeof a[k] === 'number') assert.ok(Math.abs(a[k] - b[k]) < 1e-6, `${what} ${k}: 미리보기 ${a[k]} / 실제 ${b[k]}`); else assert.equal(a[k], b[k], `${what} ${k}`); } };
+  let seen = 0;
+  for (let r = 0; r < 60; r++) {
+    const g = openGame(r % 3 ? 'open' : 'story'), G = g.state.gear;
+    G.weapons = [0, 1, 2].map(() => ({ id: pick(wIds), lv: Math.floor(rng() * 9), settled: rng() < 0.2 })); G.main = Math.floor(rng() * 3);
+    G.owned.armor = aIds.slice(); G.owned.charms = cIds.slice(); G.owned.lamps = lIds.slice(); G.charms = [null, null, null, null];
+    G.armor = { head: pick(aIds), body: pick(aIds), lamp: 'old' };
+    for (let i = 0; i < 3; i++) { const id = pick(cIds); if (!G.charms.includes(id)) G.charms[i] = id; }
+    for (const k of STAT_KEYS) g.state.stats[k] = 10 + Math.floor(rng() * 18);
+    I._fxDirty = true; ST._recompute(g);
+    // fxSum은 객체 하나를 다시 쓰며 예전 열쇠를 0으로 남긴다: 0이 아닌 값만 견준다
+    const FX = () => JSON.stringify(Object.entries(I.fxSum()).filter(([, v]) => v).sort());
+    const before = JSON.stringify(g.state), fx0 = FX();
+    same(I.previewGear({}).now, D(), '지금');
+    const ci = pick(cIds), slot = Math.floor(rng() * 4), stat = pick(STAT_KEYS), w = Math.floor(rng() * 3), a = pick(aIds), b = pick(aIds);
+    const cases = [
+      [{ main: w }, () => I.setMain(w)], [{ armor: { head: a, body: b } }, () => { I.equipArmor('head', a); I.equipArmor('body', b); }],
+      [{ charm: { slot, id: ci } }, () => I.equipCharm(slot, ci)], [{ charm: { slot, id: null } }, () => I.equipCharm(slot, null)], [{ stats: { [stat]: 1 } }, () => { g.state.stats[stat] += 1; }],
+    ];
+    for (const [change, apply] of cases) {
+      const P = I.previewGear(change);
+      assert.equal(JSON.stringify(g.state), before, '미리보기는 상태를 바꾸지 않는다'); assert.equal(FX(), fx0, '효과 합도 그대로');
+      apply(); I._fxDirty = true; same(P.next, D(), JSON.stringify(change)); seen++;
+      for (const k in P.delta) assert.ok(Math.abs(P.delta[k] - (P.next[k] - P.now[k])) < 1e-9);
+      Object.assign(g.state, JSON.parse(before)); I._fxDirty = true; ST._recompute(g);
+    }
+  }
+  assert.ok(seen === 300);
+});
+await t('stat descriptions show the numbers the formulas use', () => {
+  // 숫자마다 제 구절에 붙어 있어야 한다(옆 구절의 같은 숫자로 통과하지 않게)
+  const pc = (x) => `${Math.round(x * 1000) / 10}%`;
+  for (const [k, part] of [['sen', `+${pc(OPEN_SEN_SKILL)}`], ['wil', `병 회복량 +${pc(OPEN_WIL.flask)}`], ['wil', `숫돌 시간 +${pc(OPEN_WIL.proc)}`], ['wil', `막기 기력 소모 −${pc(OPEN_WIL.guard)}`]]) assert.ok(STAT_DESC[k].includes(part), `${k}: '${part}' 없음 — ${STAT_DESC[k]}`);
+  const g = openGame(); g.state.stats.sen = 12; ST._recompute(g);
+  assert.ok(ST.statGain('sen').some((x) => /기술 피해 \+8% → \+12%/.test(x)), ST.statGain('sen').join());
+  assert.ok(ST.statGain('vit').some((x) => /최대 체력 \d+ → \d+/.test(x)));
+});
+await t('smith: +1..+8 in open mode, the workbench stops at +2, tier gates give a reason, story stops at +5', () => {
+  const g = openGame(); g.state.salt = 5000; for (const k of ['scrap', 'iceShard', 'coreStone']) g.state.items[k] = 99;
+  const xp = g.state.essence;
+  SC.openSmith({ village: 'binul' });
+  assert.ok(g.modal.textContent.includes('작업대') && g.modal.textContent.includes(`+${BASIC_SMITH_CAP}까지`));
+  g.modal.btn(/\+1 강화/).click(); g.modal.btn(/\+2 강화/).click();
+  assert.equal(g.state.gear.weapons[0].lv, 2); assert.equal(g.state.salt, 5000 - 90); assert.equal(g.state.essence, xp, '경험치는 들지 않는다');
+  const b3 = g.modal.btn(/\+3 강화/); assert.ok(b3 && b3.disabled, '+3 단추는 눌리지 않는다'); b3.click();
+  assert.equal(g.state.gear.weapons[0].lv, 2); assert.ok(/이 작업대에서는 \+2까지만/.test(g.modal.textContent), g.modal.textContent);
+  SC.openSmith();
+  assert.ok(g.modal.textContent.includes('대장간') && /진행 단계 1 \/ 2/.test(g.modal.textContent) && g.modal.btn(/\+3 강화/).disabled, '단계가 모자라면 까닭을 적는다');
+  g.state.ripen = 21; g.run.bosses = 4; g.run.regions = 6; SC.openSmith();
+  for (let l = 3; l <= 8; l++) { const b = g.modal.btn(new RegExp(`\\+${l} 강화`)); assert.ok(b && !b.disabled, '+' + l); b.click(); }
+  assert.equal(g.state.gear.weapons[0].lv, 8); assert.ok(g.modal.textContent.includes('더 손볼 데가 없다') && !g.modal.btn(/강화/));
+  assert.ok(g.modal.textContent.includes('+5까지는 10%') && g.modal.textContent.includes('6%'));
+  const s = openGame('story'); s.state.salt = 5000; s.state.essence = 9999; s.state.trust = { soeul: 5 }; s.state.gear.weapons[0].lv = 5; SC.openSmith();
+  assert.ok(s.modal.textContent.includes('더 손볼 데가 없다') && !s.modal.btn(/강화/) && s.modal.textContent.includes('쇠말의 대장간'), '이야기 모드는 +5에서 끝');
+});
+await t('shops: 빈울 counter and workbench only in open mode, previews before buying, story list unchanged', () => {
+  const V = (x) => new THREE.Vector3(x, 0, 0), vill = { villages: { yeommak: { shop: V(1) }, soeul: { shop: V(2) } }, special: { smithy: { anvil: V(3) } }, bakery: { counter: V(4) }, postOffice: { workshop: V(5) } };
+  const g = openGame(); g.sys.villages = vill; SC._registerShops();
+  const at = (x) => g.its.find((i) => i.pos().x === x);
+  assert.ok(at(4).enabled() && at(5).enabled() && at(1).enabled(), '자유 탐험: 처음부터');
+  at(5).onInteract(); assert.ok(g.modal.textContent.includes('작업대'));
+  at(4).onInteract(); assert.ok(g.modal.textContent.includes('빈울 빵집') && g.modal.textContent.includes('굽은 낫') && g.modal.textContent.includes('흰 도장'), g.modal.textContent);
+  g.state.salt = 70; at(4).onInteract();
+  const card = g.modal.all().find((e) => e.has('tw-good') && e.textContent.includes('굽은 낫'));
+  assert.ok(card.all().some((e) => e.has('tw-delta') && /공격력 \d+ → \d+/.test(e.textContent)), '사기 전에 비교가 보인다: ' + card.textContent);
+  card.btn(/사기/).click(); assert.ok(g.state.gear.weapons.some((w) => w.id === 'sickle') && g.state.salt === 0);
+  // 진열 순서: 남는 물건(무기·부적) → 쓰고 없어지는 것 → 이미 가진 것 → 부적 조각
+  const L = I.shopList('native', 'binul'), kinds = L.map((e) => (e.kind === 'shard' ? 3 : e.reason === 'owned' ? 2 : ['consumable', 'mat'].includes(e.kind) ? 1 : 0));
+  assert.deepEqual(kinds, kinds.slice().sort((a, b) => a - b), L.map((e) => e.key).join()); assert.ok(kinds[0] === 0 && L.find((e) => e.id === 'sickle').reason === 'owned');
+  const s = openGame('story'); s.sys.villages = vill; SC._registerShops();
+  const st = (x) => s.its.find((i) => i.pos().x === x);
+  assert.ok(!st(4).enabled() && !st(5).enabled() && !st(1).enabled() && !st(3).enabled(), '이야기 모드: 화 번호 조건 그대로');
+  s.state.chapter = 5; assert.ok(st(1).enabled() && st(3).enabled() && !st(4).enabled());
+  assert.ok(I.shopList('native', 'yeommak').every((e) => !e.key.startsWith('ow_')));
+  assert.deepEqual(I.shopList('native', 'yeommak').map((e) => e.key), NATIVE_SHOP.filter((e) => !e.village || e.village === 'yeommak').map((e) => e.key), '이야기 모드의 진열 순서는 표 그대로');
+});
+await t('shop preview of a new weapon equals buying and holding it (one weapon, two weapons)', () => {
+  for (const extra of [[], ['axe']]) {
+    const g = openGame(); g.state.salt = 500; for (const id of extra) I.giveWeapon(id, { silent: true }); ST._recompute(g);
+    const L0 = JSON.stringify(g.state.gear), P = I.previewGear({ main: { id: 'sickle', lv: 0 } }).next;
+    assert.equal(JSON.stringify(g.state.gear), L0, '미리보기는 무기를 늘리지 않는다');
+    assert.ok(I.buy('native', 'ow_sickle', { village: 'binul' }).ok); I.setMain(g.state.gear.weapons.findIndex((w) => w.id === 'sickle')); ST._recompute(g);
+    const d = ST.derived;
+    assert.ok(Math.abs(P.weight - d.weight) < 1e-9 && P.tier === d.weightTier && Math.abs(P.ap - I.weaponAP()) < 1e-9, `무기 ${1 + extra.length}개: 미리보기 무게 ${P.weight} 단계 ${P.tier} / 실제 ${d.weight} ${d.weightTier}`);
+  }
+});
+await t('gear screen: after equipping a charm the weapon rows and the comparison start from the same attack', () => {
+  const g = openGame(), G = g.state.gear; G.weapons.push({ id: 'axe', lv: 0 }); G.owned.charms.push('rusty_nail'); ST._recompute(g);
+  I.equipCharm(0, 'rusty_nail'); // 책을 펴 둔 동안에는 stats.update가 돌지 않는다
+  const b = body(); SC._renderGear(b); const row = b.textContent.match(/공격력 (\d+) ·/), chip = b.textContent.match(/공격력 (\d+) → \d+/);
+  assert.ok(row && chip && row[1] === chip[1], `${row?.[0]} / ${chip?.[0]}`);
+});
+await t('shop window: goods keep their places after a purchase, so a double click never buys the next one', () => {
+  const g = openGame(); g.state.salt = 500; SC._nativeShop({ village: 'binul' });
+  const cards = () => g.modal.all().filter((e) => e.has('tw-good')), names = () => cards().map((e) => e.children[0].textContent), before = names();
+  cards()[0].btn(/사기/).click(); const left = g.state.salt; cards()[0].btn(/사기/).click();
+  assert.deepEqual(names(), before); assert.ok(left === 430 && g.state.salt === left, `은화 ${g.state.salt}`);
+});
+await t('gear screen: weapon comparison, weight line and lamp buttons (open), old rows in story', () => {
+  const g = openGame(); g.state.gear.weapons.push({ id: 'axe', lv: 0 }); g.state.gear.owned.lamps = ['old', 'saltlamp', 'keeper']; g.state.gear.owned.armor.push('miner');
+  let b = body(); SC._renderGear(b);
+  assert.ok(/공격력 \d+ → \d+/.test(b.textContent) && /무게 \d+% → \d+%/.test(b.textContent) && /30%까지 가벼움/.test(b.textContent) && b.textContent.includes('70%까지 보통'), b.textContent.slice(0, 400));
+  // 합계 줄과 비교 줄이 같은 방어에서 시작한다(예전에는 합계 8, 비교 12 → 16이었다)
+  const total = b.textContent.match(/방어 (\d+) \(방어구 (\d+)\)/), chip = b.textContent.match(/방어 (\d+) → \d+/);
+  assert.ok(total && chip && total[1] === chip[1] && +total[1] === Math.round(ST.derived.defense) && total[1] !== total[2], `방어 합계 ${total?.[0]} / 비교 ${chip?.[0]}`);
+  SC._renderBookTab = () => {};
+  const lb = b.btn(/불지기 등/); assert.ok(lb, '불지기 등 단추'); lb.click(); assert.equal(g.state.gear.armor.lamp, 'keeper', '자유 탐험에는 화 번호 조건이 없다');
+  const s = openGame('story'); s.state.gear.owned.lamps = ['old', 'saltlamp', 'keeper']; b = body(); SC._renderGear(b);
+  assert.ok(!b.btn(/불지기 등/) && !b.all().some((e) => e.has('tw-delta')), '이야기 모드 화면은 예전 그대로');
+  assert.equal(I.equipArmor('lamp', 'keeper'), false, '이야기 모드: 8화 전에는 불지기 등을 들 수 없다'); s.state.chapter = 8; assert.equal(I.equipArmor('lamp', 'keeper'), true);
+  delete SC._renderBookTab;
+});
+await t('settings: goal, tips and glide rows exist and work; a stolen key names the action that lost it', () => {
+  const g = openGame(); let b = body(); SC.applyExtraSettings = () => {}; SC._setGfx(b, () => {}); const c = body(); SC._setA11y(c);
+  const row = (root, name) => root.all().find((e) => e.has('tw-set') && e.textContent.includes(name));
+  for (const [root, name, key, def] of [[b, '다음 목표 표시', 'hudNextGoal', true], [b, '도움말', 'tips', true], [c, '활공 상하 반전', 'invertAir', false], [c, '활공 보조', 'assist', false]]) {
+    const R = row(root, name); assert.ok(R, name); assert.equal(SETTINGS_DEFAULTS[key], def, key);
+    R.btn(/켬|끔/).click(); assert.equal(g.settings[key], !def, key + ' 바뀐다');
+  }
+  assert.deepEqual(SC._bindKey('jump', 'Space'), ['dodge']); assert.deepEqual(g.input.bindings.jump, ['Space']); assert.deepEqual(g.input.bindings.dodge, []);
+  const msg = SC._lostKeyText('Space', ['dodge']); assert.ok(msg.includes("'구르기'") && msg.includes('Space') && msg.includes('키가 없다'), msg);
+  assert.deepEqual(SC._bindKey('dodge', 'KeyB'), [], '남의 키가 아니면 알릴 것이 없다');
+  assert.deepEqual(SC._bindKey('dodge', 'Digit1'), ['hotbar1']); assert.ok(SC._lostKeyText('Digit1', ['hotbar1']).includes('퀵아이템 1'));
+  // 실제 조작 탭: 단추를 누르고 키를 누르면, 무엇에서 가져왔는지가 창 안에 남는다(알림은 창 뒤에 깔려 보이지 않는다)
+  if (!globalThis.window) globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  for (const mode of ['open', 'story']) {
+    openGame(mode); const k = body(), draw = () => { k.innerHTML = ''; SC._setCtrl(k, draw); }; SC._keyNote = ''; draw();
+    const press = (name, code) => { k.all().find((e) => e.has('tw-key-row') && e.textContent.startsWith(name)).all().find((e) => e.tagName === 'button').click(); SC._capture({ code, preventDefault() {}, stopPropagation() {} }); };
+    press('점프', 'Space');
+    const note = k.all().find((e) => e.has('tw-keynote')); assert.ok(note && note.textContent.includes("'구르기'"), mode + ': ' + k.textContent.slice(0, 120));
+    assert.ok(k.all().some((e) => e.has('nokey') && e.textContent.startsWith('구르기')));
+    press('구르기', 'KeyB'); assert.ok(!k.all().some((e) => e.has('tw-keynote') || (e.has('nokey') && e.textContent.startsWith('구르기'))), '키를 다시 주면 사라진다');
+  }
+  // 창이 열려 있을 때의 알림은 창 위로 올라온다(자유 탐험만)
+  { const o = openGame(); o.ui.toasts = { style: {} }; o.ui.modalOpen = true; SC._msg('x'); assert.equal(o.ui.toasts.style.zIndex, '1'); o.ui.modalOpen = false; SC._msg('x'); assert.equal(o.ui.toasts.style.zIndex, '');
+    const y = openGame('story'); y.ui.toasts = { style: {} }; y.ui.modalOpen = true; SC._msg('x'); assert.equal(y.ui.toasts.style.zIndex, undefined); }
+  openGame('story'); b = body(); SC._setGfx(b, () => {}); assert.ok(!row(b, '다음 목표 표시'), '이야기 모드에는 목표 줄 설정이 없다');
+  delete SC.applyExtraSettings;
+});
+await t('rest sites: smiths, shops, respec and waiting in the open menu; story menu unchanged', () => {
+  const menu = (g, id) => { const S = SITES.find((x) => x.id === id); RS.menu = { S, panel: new El('div'), list: new El('div'), note: new El('div'), close() { RS.menu = null; } }; RS._renderMain(); return RS.menu; };
+  assert.deepEqual(SMITH_SITES_OPEN, ['smithy', 'moss', 'icecamp']); assert.equal(SHOP_VILLAGE_OPEN.icecamp, 'bingmak');
+  for (const [id, smith, shop, respec] of [['smithy', 1, 1, 1], ['moss', 1, 1, 1], ['icecamp', 1, 1, 1], ['yeommak', 0, 1, 1], ['endfire', 0, 0, 1], ['binul', 0, 0, 0]]) {
+    const M = menu(openGame(), id);
+    assert.equal(!!M.list.btn(/대장간/), !!smith, id + ' 대장간'); assert.equal(!!M.list.btn(/^상점/), !!shop, id + ' 상점'); assert.equal(!!M.list.btn(/능력치 다시 나누기/), !!respec, id + ' 능력치'); assert.ok(M.list.btn(/시간 보내기/), id + ' 시간 보내기');
+  }
+  // 능력치 다시 나누기: 두 번 눌러야 하고 점수는 그대로 돌아온다
+  let g = openGame(); g.state.stats.str += 4; g.state.ripen = 5; const openLv = ST.openLevelUp; ST.openLevelUp = () => { g.opened = true; }; ST._recompute(g);
+  let M = menu(g, 'moss'); M.list.btn(/능력치 다시 나누기/).click(); assert.equal(g.state.stats.pts | 0, 0, '한 번으로는 바뀌지 않는다'); assert.ok(M.note.textContent.includes('4점') && M.note.textContent.includes('무료'));
+  M.list.btn(/그래도 다시 나눈다/).click(); assert.equal(g.state.stats.pts, 4); assert.ok(g.opened); ST.openLevelUp = openLv;
+  M = menu(g, 'moss'); assert.ok(M.list.btn(/^레벨 업/).textContent.includes('남은 능력치 점수 4'), '나누다 만 점수는 메뉴에 보인다: ' + M.list.btn(/^레벨 업/).textContent);
+  // 핏빛 달
+  g = openGame(); g.sky.hours = 22; g.sky.bloodMoon = true; M = menu(g, 'binul'); M.list.btn(/시간 보내기/).click();
+  assert.ok(!M.list.btn(/아침까지/) && !M.list.btn(/해 질 녘까지/) && M.note.textContent.includes('핏빛 달'));
+  // 이야기 모드
+  g = openGame('story'); g.state.chapter = 8; M = menu(g, 'icecamp'); assert.ok(!M.list.btn(/대장간|시간 보내기|다시 나누기|^상점/), M.list.textContent);
+  M = menu(g, 'smithy'); assert.ok(M.list.btn(/대장간/) && M.list.btn(/^상점/) && !M.list.btn(/시간 보내기/));
+});
+await t('rest until morning / dusk: the day advances, one rest event, refused on a blood moon, in a boss fight and in story', async () => {
+  assert.deepEqual(untilHour(12, 3, 18), { hours: 6, day: 3 }); assert.deepEqual(untilHour(20, 3, 7), { hours: 11, day: 4 }); assert.deepEqual(untilHour(2, 4, 7), { hours: 5, day: 4 }); assert.deepEqual(untilHour(18, 3, 18), { hours: 24, day: 4 });
+  const run = async (setup, until, mode) => { const g = openGame(mode); setup?.(g); let n = 0, at = null; g.events.on('rest', () => { n++; at = [g.sky.hours, g.sky.day]; }); const r = await RS.rest('binul', { until }); return { g, n, at, r }; };
+  let R = await run((g) => { g.state.rest = { visited: [], meals: { yeommak: 3 } }; }, 'dusk');
+  assert.ok(R.r && R.n === 1 && R.g.sky.day === 3 && R.g.sky.hours === REST_UNTIL.dusk.hour, '낮 12시 → 같은 날 해 질 녘'); assert.deepEqual(R.at, [18, 3], '적이 돌아올 때 이미 새 시각이다'); assert.equal(R.g.saves, 1);
+  assert.equal(R.g.state.rest.meals.yeommak, R.g.sky.day, '같은 날이면 밥은 이미 먹은 것');
+  R = await run((g) => { g.sky.hours = 21; g.state.rest = { visited: [], meals: { yeommak: 3 } }; }, 'morning');
+  assert.ok(R.n === 1 && R.g.sky.day === 4 && R.g.sky.hours === 7 && R.g.state.rest.meals.yeommak !== R.g.sky.day, '밤 → 다음 날 아침, 밥을 다시 먹을 수 있다');
+  for (const [name, setup, mode] of [['핏빛 달', (g) => { g.sky.bloodMoon = true; }], ['보스전', (g) => { g.sys.bosses = { active: {} }; }], ['이야기 모드', null, 'story']]) {
+    R = await run(setup, 'morning', mode); assert.ok(R.r === false && R.n === 0 && R.g.sky.hours === 12 && R.g.sky.day === 3, name);
+  }
+  R = await run(null, undefined); assert.ok(R.r && R.n === 1 && R.g.sky.hours === 12, '그냥 쉬면 시각은 그대로');
+  R = await run((g) => { g.sky.hours = 17.49; g.ui.fade = async (on) => { if (on) g.sky.hours = 17.51; }; }, 'dusk'); assert.ok(R.g.sky.day === 3 && R.g.sky.hours === 18, `화면이 어두워지는 사이에 하루가 더 가지 않는다(${R.g.sky.day}일)`);
+});
+await t('fast travel to a discovered vista: works without pois, same guards as fastTravel', async () => {
+  const g = openGame(); let ft = 0, rest = 0; g.events.on('fasttravel', () => ft++); g.events.on('rest', () => rest++);
+  assert.deepEqual(RS.travelSpots(), [], 'pois가 아직 주지 않으면 빈 목록'); assert.equal(await RS.fastTravelTo('vista01'), false);
+  const list = [{ id: 'vista01', name: '들판 한가운데 언덕', x: -484, z: 364 }]; g.sys.pois = { travelPoints: () => list };
+  g.sys.bosses = { active: {} }; assert.equal(await RS.fastTravelTo(list[0]), false, '보스전 중에는 안 된다'); assert.ok(g.msgs.some((m) => m.includes('보스')));
+  g.sys.bosses = null; assert.equal(await RS.fastTravelTo({ id: 'vista09', x: 0, z: 0 }), false, '발견하지 않은 곳으로는 못 간다');
+  assert.equal(await RS.fastTravelTo('vista01'), true); assert.ok(Math.hypot(g.player.pos.x + 484, g.player.pos.z - 364) < 5 && ft === 1 && rest === 0);
+  openGame('story').sys.pois = { travelPoints: () => list }; assert.deepEqual(RS.travelSpots(), []);
+});
+await t('map: a discovered vista travels on click, tooltips carry the reward text (open only)', async () => {
+  const P = (id, found) => ({ id, type: 'vista', name: id, x: 40, z: 60, level: 3, found, cleared: found, label: '전망', icon: '◎', color: '#fff' });
+  const pois = { travelPoints: () => [{ id: 'v1', name: '첫 언덕', x: 40, z: 60 }], rewardInfo: (id) => ({ text: '보상 ' + id, tier: 'common', first: true }) };
+  const M = { commit() {}, draw() {}, version: 1, waypoint: null, set: 0, setWaypoint() { this.set++; }, explored: () => 0, regionRows: () => [], villages: () => [], beacons: () => [], bosses: () => [], restSites: () => [], seenAt: () => true, pois: () => [P('v1', true), P('v2', true), P('v3', false)] };
+  const open = async (mode, markers) => {
+    const g = openGame(mode); g.sys.pois = pois; if (markers) g.sys.hud = { ...g.sys.hud, markers }; SC._map = M; SC._mapState = null; M.set = 0; const b = body(); SC._renderMap(b);
+    const ics = b.all().filter((e) => e.has('poi')), tip = b.all().find((e) => e.has('tw-map-tip')); assert.equal(ics.length, 2, '발견한 곳만');
+    // 720 화면에서 옆 칸 맨 아랫줄은 잘린다: 자유 탐험의 말풍선은 지도 위에 있고, 가리킬 때만 보인다
+    const onMap = b.all().find((e) => e.has('tw-map-view')).children.includes(tip); assert.equal(onMap, mode === 'open');
+    if (onMap) { assert.equal(tip.style.display, 'none'); for (const f of ics[0]._on.mouseenter) f(); assert.equal(tip.style.display, ''); for (const f of ics[0]._on.mouseleave) f(); assert.equal(tip.style.display, 'none'); }
+    return { g, b, ics, read: (e) => { for (const f of e._on.mouseenter || []) f(); return tip.textContent; } };
+  };
+  let o = await open('open');
+  assert.ok(o.read(o.ics[0]).includes('보상 v1') && o.read(o.ics[0]).includes('누르면 빠른 이동') && !o.read(o.ics[1]).includes('빠른 이동'), o.read(o.ics[0])); assert.ok(o.b.textContent.includes('발견한 전망 지점'));
+  o.ics[1].click(); assert.equal(M.set, 1, '옮겨 갈 수 없는 곳은 표식을 찍는다');
+  let went = null; const ft = RS.fastTravelTo; RS.fastTravelTo = (p) => { went = p.id; }; SC.confirm = async () => true; SC._closeAll = () => {};
+  o.ics[0].click(); await null; await null; assert.equal(went, 'v1');
+  // HUD 표식(가까운 장소 셋)이 아이콘을 덮어도 말풍선과 누르기는 밑의 장소를 따른다. 발견하지 않은 곳의 표식은 전처럼 표식만 찍는다.
+  const hudM = new Map([['poi0', { x: 40, z: 60, label: 'v1 · 전망' }], ['far', { x: 900, z: 900, label: '목표' }], ['bounty', { x: 40, z: 60, label: '의뢰 · v1' }], ['xpdrop', { x: 41, z: 60, label: '떨어뜨린 경험치 9' }]]);
+  went = null; o = await open('open', hudM); let q = o.b.all().filter((e) => e.has('tw-map-q')); assert.equal(q.length, 4); assert.equal(o.read(q[0]), o.read(o.ics[0]));
+  assert.equal(o.read(q[2]), '의뢰 · ' + o.read(o.ics[0])); assert.ok(o.read(q[3]).startsWith('떨어뜨린 경험치 9'), '제 뜻이 있는 표식은 그대로');
+  M.set = 0; q[0].click(); await null; await null; assert.ok(went === 'v1' && M.set === 0); assert.ok(o.read(q[1]).includes('누르면 표식을 찍는다')); q[1].click(); assert.equal(M.set, 1);
+  went = null; o.g.sys.enemies = { aggroCount: 1 }; o.ics[0].click(); await null; await null; assert.equal(went, null, '싸우는 중에는 가지 않는다');
+  RS.fastTravelTo = ft; delete SC.confirm; delete SC._closeAll;
+  o = await open('story', hudM); q = o.b.all().filter((e) => e.has('tw-map-q')); assert.ok(o.read(q[0]).includes('누르면 표식을 찍는다'), '이야기 모드의 표식은 그대로'); const x = o.read(o.ics[0]); assert.ok(!x.includes('보상') && !x.includes('빠른 이동'), x); SC._map = null; SC._mapState = null;
+});
+await t('a broken contract heals after two rests and can be signed again (open); story keeps the curse', () => {
+  const g = openGame(), C = g.state.contracts; assert.equal(OPEN_CURSE_RESTS, 2);
+  assert.ok(CT.sign('hime', 0)); CT.breakContract('hime'); assert.ok(C.curses.includes('hime') && C.broken.hime && !CT.signed('hime'));
+  assert.equal(CT.list().find((x) => x.id === 'hime').healRests, 2);
+  const b = body(); SC._renderContracts(b); assert.ok(b.textContent.includes('2번 더 쉬면 풀린다'), b.textContent);
+  const back = JSON.parse(JSON.stringify(g.state)); // 저장했다 불러와도 이어진다
+  g.events.emit('rest', { site: 'moss', kind: 'hearth' }); assert.ok(C.curses.includes('hime') && CT.list().find((x) => x.id === 'hime').healRests === 1);
+  g.events.emit('rest', { site: 'moss', kind: 'hearth' }); assert.ok(!C.curses.includes('hime') && !C.broken.hime);
+  assert.ok(CT.sign('hime', 0) && CT.signed('hime'), '다시 맺을 수 있다');
+  g.state = back; CT.onLoad(back, g); assert.equal(CT.list().find((x) => x.id === 'hime').healRests, 2);
+  const s = openGame('story'); CT.sign('hime', 0, { open: true }); CT.breakContract('hime');
+  for (let i = 0; i < 4; i++) s.events.emit('rest', { site: 'moss', kind: 'hearth' });
+  assert.ok(s.state.contracts.curses.includes('hime') && s.state.contracts.broken.hime, '이야기 모드: 저주는 쉬어서 풀리지 않는다');
+});
+
 console.log(`\n${n} checks passed`);

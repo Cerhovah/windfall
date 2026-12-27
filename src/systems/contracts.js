@@ -19,6 +19,8 @@ import { height } from '../world/heightfield.js';
 export const OPEN_SLOT2_LEVEL = 8;
 /** 계약 교체 비용: 은화. */
 export const OPEN_SWAP_COIN = 40;
+/** 깨진 계약의 저주는 쉼터에서 이만큼 쉬면 풀리고, 그 신과 다시 맺을 수 있다(이야기 모드는 재희의 의식으로만 풀린다). */
+export const OPEN_CURSE_RESTS = 2;
 /** 사당: 가서 손을 대면 그곳의 신을 알게 되고(계약 후보), 계약 창이 열린다. 좌표는 data/contracts.js의 place. */
 export const OPEN_SHRINES = [
   { id: 'drowned', name: '수몰 사당', x: 700, z: 760, gods: ['hime', 'dolabom', 'ippalmun'] },
@@ -48,7 +50,10 @@ export const contractsSystem = {
     for (let i = 0; i < CONTRACT_SLOTS; i++) this._hud[i] = { slot: i, key: i === 0 ? 'Q' : 'R', god: null, name: '', skill: '', cd: 0, cdMax: 0, active: 0, activeMax: 0, armed: false, passive: false, ready: false, open: false };
     const ev = game.events;
     // ---- 금기 감시
-    ev.on('rest', (p) => { if ((p?.kind || 'lamp') === 'lamp') this._violate('hime'); });
+    ev.on('rest', (p) => {
+      this._healRest(); // 이번 휴식으로 깨지는 계약(0.3초 뒤)은 세지 않는다
+      if ((p?.kind || 'lamp') === 'lamp') this._violate('hime');
+    });
     ev.on('player:backstep', () => this._violate('dolabom'));
     ev.on('eat', (p) => { if (p && (p.native === true || (p.native !== false && NATIVE_FOOD_IDS.includes(p.id)))) this._violate('ippalmun'); });
     ev.on('player:death', () => this._onDeath());
@@ -115,6 +120,9 @@ export const contractsSystem = {
     C.signedDay = C.signedDay || {};
     if (typeof C.violations !== 'number') C.violations = 0;
     C.deathDay = C.deathDay || { day: -1, n: 0 };
+    // 저주가 풀리기까지 남은 휴식 수(자유 탐험). 전에 저장해 둔 깨진 계약도 여기서부터 센다.
+    if (!C.heal || typeof C.heal !== 'object' || Array.isArray(C.heal)) C.heal = {};
+    if (st.mode === 'open') for (const id of GOD_ORDER) if ((C.broken[id] || C.curses.includes(id)) && !(C.heal[id] > 0)) C.heal[id] = OPEN_CURSE_RESTS;
   },
   _reset() {
     this.cd = {}; this.fireT = 0; this.devourT = 0; this._burns.clear(); this._pending.length = 0; this._rbCount = 0;
@@ -146,7 +154,7 @@ export const contractsSystem = {
       return {
         id, name: G.name, title: G.title, place: G.place, skill: G.skill.name, skillText: G.skill.text, cdMax: G.skill.cd,
         taboo: G.taboo.text, judge: G.taboo.judge, curse: G.curse.text, slot: C.slots.indexOf(id), signed: C.slots.includes(id),
-        broken: !!C.broken[id], cursed: C.curses.includes(id), graceUsed: !!C.grace[id], second: !!G.second,
+        broken: !!C.broken[id], cursed: C.curses.includes(id), graceUsed: !!C.grace[id], second: !!G.second, healRests: C.heal?.[id] | 0,
         available: !G.second && !C.broken[id], cd: this.cd[id] || 0,
       };
     });
@@ -239,7 +247,9 @@ export const contractsSystem = {
       }
       root.appendChild(h('div.wf-rule'));
       const known = this.known();
-      if (!known.length) root.appendChild(h('div.wf-line.wf-dim', {}, open ? '아직 아는 신이 없다. 소금무덤 해안의 수몰 사당이나 쇠울음골 장부의 문 위를 찾아간다.' : '[안내] 계약 가능한 잔해가 없습니다. 사당을 찾으십시오.'));
+      // 깨진 계약: 저주와 풀릴 때까지 남은 휴식
+      if (open) for (const id of GOD_ORDER) if (C.broken[id]) root.appendChild(h('div.wf-line.wf-dim', {}, `${GODS[id].name} — 저주: ${GODS[id].curse.text}. ${C.heal[id] | 0}번 더 쉬면 풀리고 다시 맺을 수 있다.`));
+      if (!known.length && !(open && GOD_ORDER.some((id) => C.broken[id]))) root.appendChild(h('div.wf-line.wf-dim', {}, open ? '아직 아는 신이 없다. 소금무덤 해안의 수몰 사당이나 쇠울음골 장부의 문 위를 찾아간다.' : '[안내] 계약 가능한 잔해가 없습니다. 사당을 찾으십시오.'));
       for (const id of known) {
         const G = GODS[id], cur = C.slots.indexOf(id);
         const row = h('div.wf-row', {}, h('span', {}, `${G.name}`), h('span.wf-dim', {}, G.skill.name), h('span.wf-sp'));
@@ -281,6 +291,21 @@ export const contractsSystem = {
     C.curses.splice(i, 1);
     g.events.emit('contract:lift', { god });
     return true;
+  },
+
+  /** 자유 탐험: 쉴 때마다 깨진 계약의 회복을 한 번 센다. 다 세면 저주가 풀리고 그 신과 다시 맺을 수 있다(liftCurse는 이야기의 의식이라 쓰지 않는다). */
+  _healRest() {
+    const g = this.game, C = g.state?.contracts;
+    if (!C?.heal || !isOpen(g)) return;
+    for (const god of Object.keys(C.heal)) {
+      if (!GODS[god] || --C.heal[god] > 0) continue;
+      delete C.heal[god];
+      delete C.broken[god];
+      const i = C.curses.indexOf(god);
+      if (i >= 0) C.curses.splice(i, 1);
+      g.sys.hud?.loot?.({ tier: 'rare', tag: '계약', text: `${GODS[god].name}의 저주가 풀렸다`, sub: '다시 계약할 수 있다' });
+      g.events.emit('contract:heal', { god });
+    }
   },
 
   // ---------------------------------------------------------------- 사용
@@ -469,7 +494,7 @@ export const contractsSystem = {
     }
     this.breakContract(god);
   },
-  /** 파기: 칸을 비우고 영구 저주를 남긴다. */
+  /** 파기: 칸을 비우고 저주를 남긴다. 이야기 모드의 저주는 영구, 자유 탐험은 두 번 쉬면 풀린다. */
   breakContract(god) {
     const g = this.game, C = g.state.contracts;
     const slot = C.slots.indexOf(god);
@@ -480,7 +505,10 @@ export const contractsSystem = {
     this._clearGodEffects(god);
     this._applyAbilities();
     sysSay(g, 'forbid.break');
-    sysLine(g, [`[경고] 잔여 저주: ${GODS[god].curse.text}.`, `[경고] 저주 부과: ${GODS[god].curse.text}.`, `[수확] ${GODS[god].curse.text}. 영구.`]);
+    if (isOpen(g)) {
+      C.heal[god] = OPEN_CURSE_RESTS;
+      g.sys.hud?.loot?.({ tier: 'rare', tag: '계약 파기', text: `${GODS[god].name} — ${GODS[god].curse.text}`, sub: `쉼터에서 ${OPEN_CURSE_RESTS}번 쉬면 풀린다` });
+    } else sysLine(g, [`[경고] 잔여 저주: ${GODS[god].curse.text}.`, `[경고] 저주 부과: ${GODS[god].curse.text}.`, `[수확] ${GODS[god].curse.text}. 영구.`]);
     sfx(g, 'glassCrack');
     g.rig?.shake?.(0.1, 0.25);
     g.events.emit('contract:break', { god, slot, curse: GODS[god].curse.text });
