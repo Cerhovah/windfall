@@ -240,6 +240,8 @@ section('크기와 색조: 막는 덩어리·상호작용 거리·빛기둥이 �
     (byType[P.type] || (byType[P.type] = new Set())).add(k);
     S.meshes[P.type].getMatrixAt(list.indexOf(P), m); m.decompose(v, q, s);
     ok(Math.abs(s.x - k) < 1e-3 && Math.abs(s.y - k) < 1e-3, `${P.id}: 그림의 크기`);
+    // 빛기둥 발치: 그 자리 구조물의 꼭대기 바로 위(크기와 방향이 어긋나면 허공이나 돌 속에 선다)
+    { const B = S._beamPos[POIS.indexOf(P)], g = S.meshes[P.type].geometry.attributes.position; let top = -Infinity; for (let i = 0; i < g.count; i++) { const w = new THREE.Vector3().fromBufferAttribute(g, i).applyMatrix4(m); if (Math.hypot(w.x - B.x, w.z - B.z) < 1.3 * k) top = Math.max(top, w.y); } ok(Math.abs(B.y - top) < 1.8 * k, `${P.id}: 빛기둥 발치 ${(B.y - top).toFixed(1)} m`); }
     // 기둥·벽 콜라이더: 그림과 같은 배율로 옮기고 키운다
     for (const c of S._cols.filter((o) => o.poi === P.id)) { const d = Math.hypot(c.x - P.x, c.z - P.z) / k, w = Math.hypot(d, 0); ok(w < POI_PAD[P.type] + 1 && c.r / k < 1.75, `${P.id}: 콜라이더가 터 안에 있다`); }
     const it = game.interactables.find((o) => o.pos.distanceTo && Math.hypot(o.pos.x - P.x, o.pos.z - P.z) < 6 && o.radius >= 2.4);
