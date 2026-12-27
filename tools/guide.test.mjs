@@ -517,8 +517,9 @@ section('시험 실패도 센다 · 시험의 적은 한 번만 값을 준다');
   // the farm: only the first time a kill of this trial pays
   setup(); const T = { P: S2, ents: [] }, wave = (n) => { for (let i = 0; i < n; i++) { const e = { alive: true, essence: 40, pos: p.pos.clone() }; T.ents.push({ e, id: undefined, dead: false }); } events.emit('poi:trial', { id: 'shrine02', state: 'wave' }); }, t0 = poisSystem.trial;
   const pay = () => T.ents.reduce((a, r) => a + r.e.essence, 0), kill = (n) => { for (const r of T.ents.filter((q) => !q.dead).slice(0, n)) { events.emit('enemy:dead', { enemy: r.e, kind: 'chaff' }); r.dead = true; } };
-  poisSystem.trial = T; wave(3); const p1 = pay(); kill(2); fail(); T.ents = []; wave(3); const p2 = pay(); kill(3); fail(); T.ents = []; wave(3); const p3 = pay(); wave(2); const p4 = pay();
+  poisSystem.trial = T; wave(3); const p1 = pay(); kill(2); fail(); T.ents = []; wave(3); const p2 = pay(), free = T.ents.map((r) => (r.e.summoned ? 1 : 0)).join(''); kill(3); fail(); T.ents = []; wave(3); const p3 = pay(); wave(2); const p4 = pay();
   ok(p1 === 120 && p2 === 40 && p3 === 0 && p4 === 80, `XP on the ground at the start of three tries, two and three killed: ${p1}, ${p2}, ${p3}, and the next wave ${p4}`);
+  ok(free === '110', 'and the two that have paid drop nothing either, by the rule for enemies without XP: ' + free);
   events.emit('poi:trial', { id: 'shrine02', state: 'done' }); T.ents = []; wave(2); ok(pay() === 80, 'won: the count starts over'); poisSystem.trial = t0;
 }
 

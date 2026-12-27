@@ -283,7 +283,7 @@ export const progressSystem = {
   },
   /**
    * 도전 제단의 시험. 실패는 쓰러진 것과 같이 센다(쓰러져서 실패한 것은 _onDeath가 이미 셌다).
-   * 시험의 적은 이길 때까지 한 마리에 한 번만 경험치를 준다: progress.trialPaid = {제단 id: 이미 값을 치른 마릿수}. 일부러 거듭 실패해 경험치를 버는 길을 막는다.
+   * 시험의 적은 이길 때까지 한 마리에 한 번만 경험치와 전리품을 준다: progress.trialPaid = {제단 id: 이미 값을 치른 마릿수}. 일부러 거듭 실패해 경험치를 버는 길을 막는다.
    */
   _onTrial(p) {
     const g = this.game, id = p?.id;
@@ -292,7 +292,7 @@ export const progressSystem = {
     if (p.state === 'done') { delete paid[id]; return; }
     if (p.state === 'wave') {
       const E = g.sys.pois?.trial?.ents || [], n = paid[id] | 0;
-      for (let i = 0; i < E.length && i < n; i++) if (E[i]?.e && !E[i].dead) E[i].e.essence = 0;
+      for (let i = 0; i < E.length && i < n; i++) if (E[i]?.e && !E[i].dead) { E[i].e.essence = 0; E[i].e.summoned = true; } // summoned: 진액 없이 불려 나온 것(enemies.js). 전리품·처치 수도 세지 않는다
       return;
     }
     // 한 대에 쓰러지면 '맞았다'(시험 실패)가 먼저, 쓰러진 것이 그다음에 온다: 체력이 없으면 _onDeath가 센다
