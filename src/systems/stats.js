@@ -286,6 +286,7 @@ export const statsSystem = {
     ev.on('game:loaded', () => this._settleHp(this._savedHp));
     ev.on('game:new', () => this._settleHp());
   },
+
   /** cur: 저장된 체력(없으면 가득). */
   _settleHp(cur) {
     const p = this.game?.player;

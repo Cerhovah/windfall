@@ -1682,7 +1682,7 @@ export const CONTROLLERS = {
           }
           if (started && !bosses.active && !near) started = false;
           // Out over the closed wall after all (glided, thrown): he can neither reach the boss nor get back in. The fight ends and starts anew inside.
-          const A = bosses.active?.bossId === B.id && g.player.state !== 'dead' ? bosses.arenaOf?.(B.id) : null;
+          const A = bosses.active?.bossId === B.id && bosses.active.fighting !== false && g.player.state !== 'dead' ? bosses.arenaOf?.(B.id) : null;
           outT = A && Math.hypot(g.player.pos.x - A.x, g.player.pos.z - A.z) > A.r + 1.2 ? outT + dt : 0;
           if (outT > 1) { outT = 0; bosses.abort?.('left'); }
           return;
