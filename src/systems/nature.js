@@ -350,6 +350,8 @@ function buildKing() {
     colorFn: (x, y, z, t, c) => { if (y < capUnder + 1.4) c.set('#4d6a55'); },
     glowFn: (x, y) => (y < capUnder + 1.4 ? 0.6 : 0.0),
   }));
+  // inside the closed cap, never seen: throws the shadow on the top of the stem (the gills touch it, closer than the shadow bias)
+  parts.push(part(new THREE.CircleGeometry(K.capR * 0.7, 16).rotateX(PI / 2).translate(K.x, capUnder + 3, K.z), '#2e2b33'));
   // drowned stumps and small mold at the foot
   const rng = mulberry32(1313);
   const lib = propLibrary();
@@ -364,6 +366,8 @@ function buildKing() {
   const colliders = [
     { type: 'cyl', x: K.x, z: K.z, r: K.stemR + 0.4, y0: ground - 5, y1: capUnder, surface: 'wood' },
     { type: 'cyl', x: K.x, z: K.z, r: K.capR * 0.72, y0: capUnder, y1: K.capTop - 1.2, surface: 'wood' },
+    // flat steps under the vaulted middle: feet stay on the drawn surface instead of 1.2 m inside it
+    ...[[0.57, 0.8], [0.47, 0.36], [0.25, 0.12]].map(([r, d]) => ({ type: 'cyl', x: K.x, z: K.z, r: K.capR * r, y0: K.capTop - 2, y1: K.capTop - d, surface: 'wood' })),
   ];
   return { geo: merge(parts), colliders, info: { capTop: V(K.x, K.capTop, K.z), ground: V(K.x, ground, K.z) } };
 }
@@ -549,6 +553,7 @@ export const natureSystem = {
     for (const it of plan.scatter.giantMold) {
       col({ type: 'cyl', x: it.x, z: it.z, r: 1.05 * it.s, y0: it.y - 1, y1: it.y + 9.7 * it.s, surface: 'wood' });
       col({ type: 'cyl', x: it.x, z: it.z, r: 5.4 * it.s * 0.8, y0: it.y + 9.7 * it.s, y1: it.y + 12.4 * it.s, surface: 'wood' });
+      col({ type: 'cyl', x: it.x, z: it.z, r: 5.4 * it.s * 0.4, y0: it.y + 11 * it.s, y1: it.y + 12.52 * it.s, surface: 'wood' }); // the vaulted middle: feet on the drawn cap, not shin-deep in it
     }
     for (const it of plan.scatter.boulder) col({ type: 'cyl', x: it.x, z: it.z, r: 2.3 * it.s, y0: it.y - 1, y1: it.y + 2.55 * it.s, surface: 'rock' });
     for (const it of plan.scatter.rock) if (it.collide) col({ type: 'cyl', x: it.x, z: it.z, r: 1.0 * it.s, y0: it.y - 1, y1: it.y + 1.05 * it.s * it.sy, surface: 'rock' });

@@ -25,6 +25,7 @@ export class RestoreMask {
   constructor() {
     this.data = new Uint8Array(N * N * 4);
     this.regionMap = new Uint8Array(N * N);
+    this.regionCells = []; // region id → its texels
     // per-channel stable per-region values 0..1 (index REGION_COUNT = spare slot, kept for old code)
     this.region = [0, 1, 2].map(() => new Float32Array(REGION_COUNT + 1));
     // local paint layers: value + coverage per texel and channel
@@ -55,6 +56,9 @@ export class RestoreMask {
       const x = -HALF + (i + 0.5) * PX, z = -HALF + (j + 0.5) * PX;
       this.regionMap[j * N + i] = regionAt(x, z);
     }
+    const lists = Array.from(this.region[0], () => []);
+    this.regionMap.forEach((r, idx) => lists[r].push(idx));
+    this.regionCells = lists.map((l) => Uint16Array.from(l));
     this.refresh();
   }
 
@@ -74,9 +78,21 @@ export class RestoreMask {
    * Animate a channel expanding from (x,z) over `dur` seconds (default channel 'R').
    * regionId: a region id (only its texels, value persists for the region), -1 (every region),
    * or null (local: the disc is painted when the wave finishes).
+   * prepared: what prepareWave() gave for the same region, place and radius (anything else is ignored).
    */
-  wave(regionId, x, z, r, dur = 6, channel = 'R', value = 1) {
-    this.waves.push({ id: regionId, x, z, maxRadius: r, duration: Math.max(0.01, dur), t: 0, ch: chIndex(channel), value, edge: 0, from: -Infinity, texels: null });
+  wave(regionId, x, z, r, dur = 6, channel = 'R', value = 1, prepared = null) {
+    const P = prepared, known = P && P.id === regionId && P.x === x && P.z === z && P.maxRadius === r;
+    this.waves.push({ id: regionId, x, z, maxRadius: r, duration: Math.max(0.01, dur), t: 0, ch: chIndex(channel), value, edge: 0, from: -Infinity, texels: known ? P.texels : null });
+  }
+
+  /**
+   * Work out ahead of time (on a load) which texels a wave will pass, for wave(..., prepared): the frame that starts it then does not walk the
+   * region map. Can be used again and again; the region map never changes.
+   */
+  prepareWave(regionId, x, z, r) {
+    const P = { id: regionId, x, z, maxRadius: r, texels: null };
+    P.texels = this._waveTexels(P);
+    return P;
   }
 
   /** Paint a soft disc of channel value v (boss arenas, harvested villages, cleansed spots). */
@@ -217,12 +233,22 @@ export class RestoreMask {
     if (finished) {
       const done = this.waves.filter((w) => w.t >= w.duration);
       this.waves = this.waves.filter((w) => w.t < w.duration);
-      // the stable values now carry the finished wave: rewrite its channel once (other channels are untouched)
-      for (let c = 0; c < 3; c++) {
-        if (!done.some((w) => w.ch === c)) continue;
-        const list = this.waves.filter((w) => w.ch === c);
-        for (let idx = 0; idx < N * N; idx++) d[idx * 4 + c] = this._withWaves(c, idx, list);
-      }
+      // the stable values now carry the finished wave: write once more what it changed. The rest of the mask is up to date already.
+      for (const w of done) this._settle(w, this.waves.filter((o) => o.ch === w.ch));
+    }
+  }
+
+  /**
+   * Write the texels whose stable value a finished wave has changed: its whole region (also beyond the wave's reach), the disc it painted,
+   * or everything for an island-wide wave. Where nothing is painted and no other wave runs, they all have the region's own value.
+   */
+  _settle(w, list) {
+    const c = w.ch, d = this.data, PM = this.paintM[c], local = w.id === null || w.id === undefined;
+    const cells = local ? w.texels.idx : w.id === -1 ? null : this.regionCells[w.id] || [];
+    const flat = local || list.length ? -1 : Math.round(Math.max(0, Math.min(1, this.region[c][Math.max(0, w.id)])) * 255);
+    for (let k = 0, n = cells ? cells.length : N * N; k < n; k++) {
+      const idx = cells ? cells[k] : k;
+      d[idx * 4 + c] = flat >= 0 && PM[idx] <= 0 ? flat : this._withWaves(c, idx, list);
     }
   }
 

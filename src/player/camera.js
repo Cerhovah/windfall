@@ -8,8 +8,9 @@ import { physics } from '../world/physicsWorld.js';
 import { occlude } from '../world/restore.js';
 
 // Giant mushroom caps (world/nature.js): the collider is a plain drum narrower than the cap that is drawn, so a camera that only knows the drum
-// ends up inside the rim. Upper outline of the drawn cap: [radius, height] as shares of the cap (vegetation.js capProfile).
-const CAP_TOP = [[0, 1], [0.45, 0.95], [0.72, 0.78], [0.9, 0.52], [1, 0.25]];
+// ends up inside the rim. Upper outline of the drawn cap: [radius, height] as shares of the cap (vegetation.js capProfile;
+// tools/nature.check.mjs compares the two).
+export const CAP_TOP = [[0, 1], [0.45, 0.95], [0.72, 0.78], [0.9, 0.52], [1, 0.25]];
 const CAP_PAD = 0.3, CAP_OVER = 0.8, NO_CAPS = [];
 /** The drawn cap of a collider that is one (a drum resting on a much thinner stem): { x, z, R, y0, k } or null. Worked out once per collider. */
 function capOf(c) {

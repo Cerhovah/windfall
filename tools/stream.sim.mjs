@@ -268,26 +268,59 @@ console.log(`  the finest LOD ring was complete to ${(230 - last.worst).toFixed(
   const chan = (c) => { const o = new Uint8Array(NN * NN); for (let i = 0; i < NN * NN; i++) o[i] = RM.data[i * 4 + c]; return o; };
   const baseOf = (c) => { const o = new Float64Array(NN * NN); for (let i = 0; i < NN * NN; i++) o[i] = RM._base(c, i); return o; };
   RM.clearPaint(); for (const c of 'RGB') RM.setAll(0, c);
+  // the wave of a beacon as the open world makes it (systems/bells.js): light each one and take down what it asks for
+  const { bellsSystem: BL } = await import('../src/systems/bells.js');
+  const { newState } = await import('../src/core/save.js');
+  const beacons = [];
+  {
+    const g = { ...game, scene: new THREE.Scene(), events: new EventBus(), sys: {}, state: newState('', 'open'), renderer: { domElement: { height: 900 } }, settings: {}, sky: { hours: 12, day: 1 }, ui: { subtitle() {} },
+      physics: { addCollider: (c) => c }, addInteractable: (it) => it, flag(k) { return this.state.flags[k]; }, setFlag(k, v = true) { this.state.flags[k] = v; } };
+    BL.init(g); BL.onNewGame();
+    RM.wave = (...a) => { beacons.push(a); };
+    for (let n = 1; n <= BL.towers.length; n++) {
+      let done = false; BL.light(n).then(() => { done = true; });
+      for (let i = 0; i < 3600 && !done; i++) { BL.timeline.update(1 / 60); await null; await null; await null; }
+    }
+    delete RM.wave;
+    for (const [i, [id, x, z, r, , ch, , prepared]] of beacons.entries()) {
+      let far = 0; for (let k = 0; k < NN * NN; k++) if (RM.regionMap[k] === id) far = Math.max(far, Math.hypot(-HALF + ((k % NN) + 0.5) * PX - x, -HALF + (((k / NN) | 0) + 0.5) * PX - z));
+      ok(ch === 'G' && r >= far && prepared?.texels, `beacon ${i + 1}: the wave goes ${Math.round(r)} m, to the edge of its region (${Math.round(far)} m), its texels known beforehand`);
+    }
+    ok(beacons.length === 5, 'five beacons: ' + beacons.length);
+    RM.resetRun(true);
+  }
+  // [name, start, most texels the last step may write: the finished wave's own, not the whole mask]
+  const cells = (id) => RM.regionMap.reduce((n, r) => n + (r === id), 0);
   const cases = [
-    ['beacon', () => RM.wave(0, -760, 380, 420, 8, 'G')],
-    ['local', () => RM.wave(null, 0, 200, 90, 3, 'G')],
-    ['lowering, two at once', () => { RM.wave(0, -480, 480, 420, 5, 'G', 0.2); RM.wave(null, -300, 330, 240, 3, 'G', 0.7); }],
-    ['whole island', () => RM.wave(-1, 0, 0, 1500, 6, 'G')],
+    ...beacons.map((a, i) => [`beacon ${i + 1}`, () => RM.wave(...a), cells(a[0]) * 1.2]),
+    ['shorter than its region', () => RM.wave(0, -760, 380, 240, 8, 'G'), cells(0) * 1.2],
+    ['local', () => RM.wave(null, 0, 200, 90, 3, 'G'), 1200],
+    ['over painted ground', () => { RM.paint(-480, 480, 120, 'G', 0.3); RM.wave(0, -480, 480, 300, 3, 'G', 0.7); }, cells(0) * 1.2],
+    ['lowering, two at once', () => { RM.wave(0, -480, 480, 420, 5, 'G', 0.2); RM.wave(null, -300, 330, 240, 3, 'G', 0.7); }, cells(0) * 1.2],
+    ['both at the same moment', () => { RM.wave(2, 300, 700, 300, 3, 'G', 0.9); RM.wave(null, 560, 560, 200, 3, 'G', 0.4); }, cells(2) + 6000],
+    ['one ends inside another', () => { RM.wave(3, -600, -300, 500, 6, 'G', 0.6); RM.wave(3, -560, -260, 200, 2, 'G', 1); RM.wave(null, -500, -300, 150, 3, 'G', 0.1); }, cells(3) * 1.5],
+    ['whole island', () => RM.wave(-1, 0, 0, 1500, 6, 'G'), NN * NN * 1.2],
   ];
-  const times = [];
-  for (const [name, start] of cases) {
+  const times = [], ends = [];
+  let wrote = 0; const write = RM._withWaves; RM._withWaves = function (...a) { wrote++; return write.apply(this, a); };
+  for (const [name, start, most] of cases) {
     start();
-    let bad = 0;
+    let bad = 0, last = 0;
     for (let i = 0; RM.waves.length; i++) {
-      const list = RM.waves.slice();
+      const list = RM.waves.slice(); wrote = 0;
       times.push(cost(() => RM.update(1 / 60)));
-      if (i % 40 === 20 && RM.waves.length === list.length && !same(chan(1), full(list, baseOf(1)))) bad++;
+      const over = RM.waves.length < list.length;
+      if (over) { last = Math.max(last, wrote); ends.push(times.at(-1)); }
+      // also right after a wave has finished: what the last step wrote plus what was there equals writing everything again
+      if ((over || i % 40 === 20) && !same(chan(1), full(RM.waves, baseOf(1)))) bad++;
     }
     ok(!bad, `${name}: ${bad} sampled frames differ from the full update`);
+    ok(last <= most, `${name}: the step that finishes a wave works out ${last} texels (at most ${Math.round(most)})`);
     const end = baseOf(1), got = chan(1);
     let off = 0; for (let i = 0; i < NN * NN; i++) if (got[i] !== Math.round(end[i] * 255)) off++;
     ok(!off, `${name}: final mask differs in ${off} texels`);
   }
+  delete RM._withWaves;
   // a wave interrupted by a repaint (paint() rewrites the whole mask) carries on correctly
   RM.setAll(0, 'G'); RM.clearPaint();
   RM.wave(3, -600, -300, 320, 4, 'G');
@@ -297,6 +330,7 @@ console.log(`  the finest LOD ring was complete to ${(230 - last.worst).toFixed(
   while (RM.waves.length) RM.update(1 / 60);
   const s = times.sort((a, b) => a - b);
   console.log(`  restore wave step: p50 ${s[s.length >> 1].toFixed(2)}  p95 ${s[Math.floor(s.length * 0.95)].toFixed(2)}  max ${s.at(-1).toFixed(1)} ms (reviewer: 3.1 ms on every frame)`);
+  console.log(`  the step that finishes a wave: ${ends.map((v) => v.toFixed(1)).join(' ')} ms (the last one is the whole island)`);
   ok(s[Math.floor(s.length * 0.95)] < 1.5, 'a wave step touches the ring only');
 }
 
