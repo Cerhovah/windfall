@@ -3188,6 +3188,7 @@ export const bossesSystem = {
     this.wall(b.bossId).open(this.isOpen(b.bossId) ? 0.12 : 0);
     this._clearPlayerEffects();
     this._setBar(null);
+    if (reason === 'left' && isOpen(this.game)) this.game.ui?.toast?.('싸움터를 벗어나 싸움이 끝났다. 보스는 체력을 되찾았다.', '', 5000);
     this.game.events.emit('boss:reset', { id: b.bossId, reason });
   },
   /** Open world: a defeated boss can be fought again after a rest (not while another fight runs). */
@@ -3811,7 +3812,8 @@ export const bossesSystem = {
       const A = this.arenaOf(b.bossId);
       const d = Math.hypot(p.pos.x - A.x, p.pos.z - A.z);
       // 자유 탐험: 활공으로 닫힌 벽을 넘어 나가면 다시 들어갈 길이 없다. 1초 넘게 밖이면 싸움을 끝내 벽을 연다(이야기 모드는 cutscenes.js의 boss가 같은 일을 한다)
-      this._outT = isOpen(game) && !A.interior && d > A.r + 1.2 ? (this._outT || 0) + dt : 0;
+      // 아직 날고 있으면 돌아올 수 있다(늘봄의 2단계 바람은 벽 위까지 올려 준다): 내려선 뒤부터 센다. 멀리 날아가면 아래의 거리에 걸린다
+      this._outT = isOpen(game) && !A.interior && d > A.r + 1.2 && p.state !== 'glide' ? (this._outT || 0) + dt : 0;
       const far = d > A.r + 20 || Math.abs(p.pos.y - A.y) > 80 || this._outT > 1;
       if (far && p.alive) { this._outT = 0; this.abort('left'); }
     }

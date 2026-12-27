@@ -147,6 +147,7 @@ export const REST_FALLBACK = [
 export const BEACONS = [[1, -760, 380], [2, 930, 880], [3, 800, -420], [4, -747, -482], [5, 120, -830]];
 
 /** 지도: 누른 자리에서 이만큼(px) 안에 옮겨 갈 수 있는 곳이 있으면 그곳을 누른 것으로 본다. */
+const CONFIRM_WAIT = 600; // ms. 창이 뜨거나 키 바꾸기를 시작한 바로 그 누르기의 두 번째 누르기(두 번 누르기)를 거른다
 const PICK_PX = 13;
 /** 지도의 표식이 비켜 서는 자리(px), 가까운 것부터. 위로 비킨 표식은 아래로 짧은 줄을 내린다. */
 const MARK_SHIFT = [[0, 0], [0, -15], [15, 0], [-15, 0], [0, 15], [14, -14], [-14, -14], [14, 14], [-14, 14], [0, -30], [28, 0], [-28, 0]];
@@ -437,18 +438,26 @@ export const screensSystem = {
   },
 
   /** 확인 대화 → Promise<boolean>. fine: 작은 글씨 한 줄(예: '반품 불가.'). */
+  /**
+   * 되묻는 창. '예'는 창이 뜨고 CONFIRM_WAIT 안에는 눌리지 않는다: 창이 누른 자리 바로 위에 뜨므로, 두 번 누르기의 두 번째 누르기가
+   * '지우고 시작'을 눌러 기록을 지웠다. 뜨면 '아니요'에 초점을 둔다(뒤의 단추에 남아 있으면 Enter를 누를 때마다 창이 하나씩 더 뜬다). 되묻는 창은 한 번에 하나다.
+   */
   confirm({ text, yes = '확인', no = '취소', danger = false, fine = '', sys = false }) {
+    if (this._asking) return Promise.resolve(false);
     return new Promise((resolve) => {
       let done = false;
+      const born = performance.now();
+      this._asking = true;
       const ref = {};
-      const finish = (v) => { if (done) return; done = true; resolve(v); ref.close && ref.close(); };
+      const finish = (v) => { if (done) return; done = true; this._asking = false; resolve(v); ref.close && ref.close(); };
+      const noBtn = h('button.btn.ghost', { onclick: () => { sfx(this.game, 'ui'); finish(false); } }, no);
       const el = h('div.panel.tw.tw-dialog' + (sys ? '.sys' : ''), {},
         h('div.tw-dlg-text', {}, text),
         fine ? h('div.tw-fine', {}, fine) : null,
-        h('div.tw-dlg-btns', {},
-          h('button.btn.ghost', { onclick: () => { sfx(this.game, 'ui'); finish(false); } }, no),
-          h('button.btn' + (danger ? '.danger' : sys ? '.sys' : '.accent'), { onclick: () => { sfx(this.game, 'ui'); finish(true); } }, yes)));
-      ref.close = this._open(el, { pause: false, onClose: () => { if (!done) { done = true; resolve(false); } } });
+        h('div.tw-dlg-btns', {}, noBtn,
+          h('button.btn' + (danger ? '.danger' : sys ? '.sys' : '.accent'), { onclick: () => { if (performance.now() - born < CONFIRM_WAIT) return; sfx(this.game, 'ui'); finish(true); } }, yes)));
+      ref.close = this._open(el, { pause: false, onClose: () => { if (!done) { done = true; this._asking = false; resolve(false); } } });
+      noBtn.focus?.();
     });
   },
   notice({ title = '', text = '', button = '닫기' }) {
@@ -1166,7 +1175,7 @@ export const screensSystem = {
         game.sys.restSites.fastTravelTo(spot);
       };
       const el = put(h('div.tw-map-ic.poi' + (P.cleared ? '.done' : ''), {}, h('span', {}, P.icon)), P.x, P.z, tipText, go);
-      if (spot) travel.push({ x: P.x, z: P.z, name: P.name, tip: tipText, go });
+      if (spot) travel.push({ id: P.id, x: P.x, z: P.z, name: P.name, tip: tipText, go });
       if (isOpen(game)) under.push({ x: P.x, z: P.z, name: P.name, tip: tipText, go });
       el.style.setProperty('--c', P.color);
     }
@@ -1185,8 +1194,15 @@ export const screensSystem = {
         game.sys.restSites.fastTravel(s.id);
       };
       put(h('button.tw-map-site.' + s.kind + (s.found ? '.visited' : '') + (s.last ? '.last' : '')), s.x, s.z, tipText, go);
-      if (s.found && canTravel) travel.push({ x: s.x, z: s.z, name: s.name, tip: tipText, go });
+      if (s.found && canTravel) travel.push({ id: s.id, x: s.x, z: s.z, name: s.name, tip: tipText, go });
       if (isOpen(game) && s.found && canTravel) under.push({ x: s.x, z: s.z, name: s.name, tip: tipText, go });
+    }
+    // '다음' 줄이 지도에서 누르라고 한 곳(쉼터·전망 지점): 이름을 적어 준다. 아이콘만으로는 어느 것인지 찾을 수 없다
+    if (isOpen(game) && deep < 0) {
+      let G = null;
+      try { G = game.settings?.hudNextGoal === false ? null : game.sys.progress?.nextGoal?.() || null; } catch (_) { G = null; }
+      const want = G?.travel?.id ?? (G?.kind === 'rest' ? G.id : null), t = want == null ? null : travel.find((q) => q.id === want);
+      if (t) put(h('div.tw-map-label.go', {}, h('b', {}, t.name)), t.x, t.z);
     }
     // 추적 중인 목표(나침반에 올라 있는 표식)
     // 이 표식은 장소 아이콘 위에 겹쳐 놓인다(가까운 탐험 장소 셋이 늘 그렇다). 그곳의 이름이 붙은 표식이면 말풍선과 누르기를 밑의 아이콘에 맡기고('의뢰 · ' 같은 앞말은 남긴다), 아니면 그 자리에 표식을 찍는다.
@@ -1507,6 +1523,7 @@ export const screensSystem = {
     const name = ACTIONS.find(([k]) => k === action)?.[1] || action;
     this._cancelCapture();
     this._capBtn = { btn, label: btn.textContent };
+    const born = performance.now();
     btn.textContent = '키를 누른다…';
     btn.classList.add('capture');
     const cancelled = `키 바꾸기를 취소했다. '${name}' 키는 그대로다.`;
@@ -1521,7 +1538,9 @@ export const screensSystem = {
     // 마우스 버튼은 이 칸 위에서 눌렀을 때만 건다. 다른 곳을 누르면 취소하고, 그 클릭은 누른 곳에 그대로 넘긴다.
     this._captureM = (e) => {
       if (e.target !== btn && !btn.contains?.(e.target)) { this._cancelCapture(cancelled); return; }
-      e.preventDefault(); e.stopPropagation(); done('Mouse' + e.button);
+      e.preventDefault(); e.stopPropagation();
+      if (e.button === 0 && performance.now() - born < CONFIRM_WAIT) return; // 두 번 누르기의 두 번째 누르기: 왼쪽 단추를 고른 것이 아니다
+      done('Mouse' + e.button);
     };
     window.addEventListener('keydown', this._capture, true);
     const onMouse = this._captureM;

@@ -72,7 +72,8 @@ void main() {
   float l = dot(col, vec3(0.299, 0.587, 0.114));
   col = mix(col, vec3(l) * vec3(0.95, 0.92, 1.0), m.b * 0.6);
   col *= 1.0 - uNight * 0.6;
-  gl_FragColor = vec4(col, mix(0.94, 1.0, smoothstep(14.0, 24.0, depth))); // deep water hides the straight edge where the seabed mesh ends
+  // deep water hides the straight edge where the seabed mesh ends; not close to the camera, or a crest covers the swimmer completely
+  gl_FragColor = vec4(col, mix(0.94, 1.0, smoothstep(14.0, 24.0, depth) * smoothstep(60.0, 200.0, distance(cameraPosition, vWorld))));
   #include <fog_fragment>
 }`;
 

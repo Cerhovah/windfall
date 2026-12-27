@@ -333,7 +333,7 @@ export class Walker {
       }
       if (gone || t.pos.distanceTo(this.pos) > L.lose || this.lockBlockedT >= (L.loseBlocked ?? 1.5)) {
         // open world: the enemy went down (or dug in) and another one is attacking close by and in view: the lock moves on to it
-        const next = gone && this.game?.state?.mode === 'open' ? E?.nextAttacker?.(t, this.pos) || null : null;
+        const next = gone && this.game?.state?.mode === 'open' ? E?.nextAttacker?.(t, this.pos, undefined, inp.aimDir) || null : null;
         if (next) this._lockAutoT = this.time;
         this.lockTarget = next; this._resetLockLos(); this.events.emit('player:lock', { target: next });
       } else if (inp.lockSwitch) {

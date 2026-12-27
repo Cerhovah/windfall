@@ -961,6 +961,12 @@ section('open mode: out over the closed wall, the fight ends');
     at(A.r + 4); W0.run(0.6); const still = !!W0.S.active; at(A.r + 4); W0.run(0.8);
     ok(inside && still && !W0.S.active && !W0.S.walls[id].colliders.length, `${id}: at the edge it goes on, more than a second outside ends it and opens the wall (${inside} ${still} ${!!W0.S.active})`);
   }
+  { // a flyer over the wall can still come back (the wind of the whale's second phase lifts above it); once down outside, or far out, it ends, with a line that says why
+    const W0 = world({ mode: 'open' }), A = W0.S.arenaOf('neulbom'), said = []; W0.g.ui.toast = (t) => said.push(t); W0.enter('neulbom'); W0.run(0.5);
+    const fly = (d) => { W0.w.teleport(A.x, A.y + 30, A.z + d, 0); W0.w.iframe = 99; W0.w.state = 'glide'; }, tick = (n, d) => { for (let i = 0; i < n; i++) { fly(d); W0.S.fixed(1 / 60, W0.g); } };
+    tick(180, A.r + 10); const up = !!W0.S.active, quiet = !said.length; tick(2, A.r + 22);
+    ok(up && quiet && !W0.S.active && said.length === 1 && /싸움이 끝났다/.test(said[0]), `three seconds gliding outside the wall: it goes on; far out it ends and says so (${up} ${!!W0.S.active} ${said})`);
+  }
   // the root's third phase wipes the hint of the second at once
   const b = world({ mode: 'open' }).S.bosses.root, said = []; const ui = b.game.ui; const old = ui.subtitle; ui.subtitle = (t) => said.push(t);
   try { b.applyMode?.(); b.openTune = b.openTune || { p2Hint: 'x', letters: 4 }; b._hintT = 5; b.onPhase(3); } finally { ui.subtitle = old; }

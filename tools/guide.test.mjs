@@ -217,9 +217,12 @@ section('다음 할 일 표(레벨 1 · 3 · 5 · 8 · 12)');
   ok(G.kind === 'beacon' && G.id === 'beacon.1' && !/활공/.test(G.text), '저울 down: beacon 1 — ' + show(G));
   st().flags['beacon.1'] = true;
   G = goalAt(START.x, START.z);
-  ok(G.kind === 'beacon' && G.id === 'beacon.3', 'then beacon 3 (beacon 2 is nearer in level but can only be glided to) — ' + show(G));
+  ok(G.kind === 'region' && G.id === 'region.1', 'the coast (4) not seen yet: before a beacon in a harder region (7) — ' + show(G));
+  st().progress.regions = [0, 1];
+  G = goalAt(START.x, START.z);
+  ok(G.kind === 'beacon' && G.id === 'beacon.3' && / · 권장 레벨 7/.test(G.text), 'then beacon 3 (beacon 2 is nearer in level but can only be glided to), with its level — ' + show(G));
   for (const n of [1, 3, 4]) st().flags['beacon.' + n] = true;
-  st().ripen = 12; st().progress.bosses.neulbom = 1;
+  st().ripen = 12; st().progress.bosses.neulbom = 1; st().progress.regions = [0, 1, 2, 3, 4];
   done(...POIS.map((P) => P.id));
   G = goalAt(START.x, START.z);
   ok(G.kind === 'beacon' && ['beacon.2', 'beacon.5'].includes(G.id) && /활공으로 닿는다$/.test(G.text), 'beacons 2 and 5 come last and say how: ' + show(G));
@@ -382,12 +385,13 @@ section('레벨 업 안내: 되돌아가게 하지 않는다');
 section('같은 자리에서 두 번 쓰러지면 잠시 미뤄 둔다');
 {
   const die = (x, z) => { p.pos.set(x, 5, z); events.emit('player:death', { pos: p.pos.clone() }); };
-  const B1 = PID.boss01, setup = (L = 5) => { fresh(L); st().playTime = 1000; done(...POIS.filter((P) => P.id !== 'boss01' && Math.hypot(P.x - B1.x, P.z - B1.z) < 400).map((P) => P.id)); st().rest.visited.push('binul'); };
+  const B1 = PID.boss01, setup = (L = 6) => { fresh(L); st().playTime = 1000; done(...POIS.filter((P) => P.id !== 'boss01' && Math.hypot(P.x - B1.x, P.z - B1.z) < 400).map((P) => P.id)); st().rest.visited.push('binul'); };
   setup(); let G = goalAt(B1.x + 90, B1.z);
   ok(G.id === 'boss01', 'the hidden boss at its level — ' + show(G));
+  setup(5); G = goalAt(B1.x + 90, B1.z); ok(G.id !== 'boss01', 'two levels below it: something else — ' + show(G)); setup();
   die(B1.x + 12, B1.z + 5); G = goalAt(B1.x + 90, B1.z); ok(G.id === 'boss01', 'one death: try again');
   die(B1.x - 20, B1.z); p.pos.set(B1.x + 90, 5, B1.z); G = PR.nextGoal();
-  ok(G && G.id !== 'boss01' && (G.kind !== 'poi' || PID[G.id].level <= 6), 'two deaths: another goal at once, one within reach — ' + show(G));
+  ok(G && G.id !== 'boss01' && (G.kind !== 'poi' || PID[G.id].level <= 8), 'two deaths: another goal at once, one within reach — ' + show(G));
   { let same = 0; for (let i = 0; i < 40; i++) { wait(1); if (PR.nextGoal().id === 'boss01') same++; } ok(same === 0, 'and it stays that way while the player stands there'); }
   // until: a level, a weapon upgrade, or ten minutes
   const two = () => { setup(); die(B1.x, B1.z); die(B1.x, B1.z); };
@@ -466,6 +470,13 @@ section('막힌 길');
   go(1); wait(50); ok(PR.nextGoal().id === id0, '50 s against a wall: still the same goal — ' + show(PR.nextGoal()));
   wait(13); G = PR.nextGoal(); ok(G && G.id !== id0 && st().progress.setbacks[id0]?.way === 1, 'after a minute of trying without coming closer: another one — ' + show(G));
   wait(20); ok(PR.nextGoal().id !== id0, 'and it does not come back at once'); st().playTime = (st().playTime || 0) + SETBACK.sec + 5; go(0); PR._goal = null; PR._goalT = 0; ok(PR.nextGoal().id === id0, 'ten minutes later it does');
+  // given up for want of a way, not beaten: back after five minutes
+  { fresh(3); PR._stuck = null; know(START.x + 90, START.z + 40); p.state = 'move'; go(1); wait(66); const s = st().progress.setbacks[id0], t0 = s.t; go(0); const off = (dt) => { st().playTime = t0 + dt; return PR._stale(s); }; ok(s.way === 1 && !off(SETBACK.way - 5) && off(SETBACK.way + 5) && !PR._stale({ n: 2, lv: 3, t: st().playTime - SETBACK.way - 5 }), 'set aside for want of a way: five minutes, beaten twice: ten'); }
+  // moved away in one go (woke at a lamp, or travelled by the map): the walk back counts from there
+  { fresh(3); const G0 = know(START.x + 90, START.z + 40); p.state = 'move'; go(1); const D = Math.hypot(START.x + 90 - G0.x, START.z + 40 - G0.z), K = 5, back = (i) => { const d = D * K * (1 - i / 80); const x = G0.x + (START.x + 90 - G0.x) / D * d, z = G0.z + (START.z + 40 - G0.z) / D * d; p.pos.set(x, height(x, z), z); };
+    PR._try = null; PR._goal = PR._goalPoi(PID[id0]); PR._tryTick(0.5, game); const near = PR._try.s; let gone = false;
+    for (let i = 0; i < 64 && !gone; i++) { back(i); PR._tryTick(1, game); gone = !!st().progress.setbacks?.[id0]; }
+    ok(near < D + 1 && !gone, `woke ${Math.round(D * K)} m away and walks back for 64 s, still farther than before: the goal stays`); go(0); }
   // standing still, fighting, a trial, a window: not trying
   for (const [name, on, off] of [['standing still', () => go(0), () => {}], ['fighting', () => { go(1); foesOn(2); }, () => foesOn(0)], ['in a window', () => { go(1); game.ui.modalOpen = true; }, () => { game.ui.modalOpen = false; }]]) { fresh(3); know(START.x + 90, START.z + 40); p.state = 'move'; on(); wait(75); off(); ok(!st().progress.setbacks?.[id0], name + ' for 75 s is not trying'); }
   // at the foot of a cliff the way round is longer than the way he came: the goal stays, it does not take turns with the next one

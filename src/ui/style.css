@@ -246,6 +246,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 
 /* ================================================================== 마름 레이어 */
 .mr-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+#ui:has(#modal-layer.show) .mr-stack { visibility: hidden; } /* 창의 제목 위로 겹쳐 지나간다 */
 .mr-stack { position: absolute; top: calc(14px + 38px * var(--tb)); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; width: min(720px, 92vw); }
 .mr-line { font-family: var(--mono); font-size: max(12px, calc(15px * var(--ts))); color: var(--sys); background: var(--sys-bg); border: 1px solid rgba(143, 166, 200, .55); padding: 5px 14px; white-space: nowrap; letter-spacing: .02em; animation: mrIn .18s steps(3); transition: opacity .3s; text-shadow: 0 0 6px rgba(207, 227, 255, .25); }
 .mr-line .mr-h { color: #e8f1ff; }
@@ -305,7 +306,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .mr-reveal.on { opacity: 1; }
 
 /* ================================================================== title */
-.title-screen { position: absolute; inset: 0; pointer-events: auto; display: flex; flex-direction: column; justify-content: center; padding-left: 9vw;
+.title-screen { position: absolute; inset: 0; pointer-events: auto; display: flex; flex-direction: column; justify-content: safe center; overflow: hidden auto; padding-left: 9vw;
   background: linear-gradient(90deg, rgba(6, 6, 8, .78), rgba(6, 6, 8, .3) 42%, transparent 70%), linear-gradient(transparent 70%, rgba(6, 6, 8, .7)); }
 .title-screen .t1 { font-family: var(--serif); font-size: 72px; font-weight: 700; color: var(--bone); letter-spacing: 14px; text-shadow: 0 2px 24px rgba(0, 0, 0, .9); }
 .title-screen .t1 small { font-size: .42em; letter-spacing: 8px; color: var(--bone-soft); margin-left: 10px; }
@@ -317,6 +318,16 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .title-screen .menu .btn.accent { border-left-color: var(--ember); }
 .title-screen .menu .btn .meta { display: block; font-size: 12px; color: var(--bone-faint); margin-top: 2px; letter-spacing: 1px; }
 .title-screen .foot { position: absolute; bottom: 20px; left: 9vw; font-size: 12px; color: var(--bone-faint); letter-spacing: 1px; }
+/* 낮은 창: 메뉴가 아래 글과 겹치거나 창 밖으로 나가지 않게 */
+@media (max-height: 660px) {
+  .title-screen { padding-block: 14px; }
+  .title-screen > * { flex: none; }
+  .title-screen .t1 { font-size: 48px; }
+  .title-screen .t2 { font-size: 15px; margin: 4px 0; }
+  .title-screen .t3 { margin-bottom: 18px; }
+  .title-screen .menu .btn { padding: 7px 16px; }
+  .title-screen .foot { display: none; }
+}
 .title-window { position: absolute; right: 16vw; top: 14vh; width: 150px; height: 96px; border: 1px solid rgba(207, 227, 255, .75); background: rgba(207, 227, 255, .07); box-shadow: 0 0 40px rgba(207, 227, 255, .25), inset 0 0 18px rgba(207, 227, 255, .2); animation: titleWin 7s ease-in-out infinite; font-family: var(--mono); font-size: 10px; color: rgba(207, 227, 255, .8); padding: 8px 10px; line-height: 1.6; overflow: hidden; }
 @keyframes titleWin { 0%, 100% { opacity: .82; transform: translateY(0); } 50% { opacity: .6; transform: translateY(-4px); } 51% { opacity: .9; } 52% { opacity: .55; } }
 
@@ -356,7 +367,10 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-skill.weapon.ready .rg-bg { stroke: #d6d0c4; }
 .hud-skill.weapon .sk-nm { font-size: max(12px, calc(11px * var(--ts))); }
 /* 한 줄 신호(나침반 아래 가운데): 화살표가 그쪽을 가리킨다 */
-.hud-cue { position: absolute; top: calc(13px + 38px * var(--tb)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 14px; background: rgba(10, 10, 12, .7); border: 1px solid rgba(160, 150, 140, .3); font-size: max(12px, calc(14px * var(--ts))); letter-spacing: 1px; color: var(--bone); width: max-content; max-width: min(calc(520px * var(--ts)), calc(100vw - 72px - 508px * var(--ts))); white-space: normal; word-break: keep-all; text-align: center; opacity: 0; transition: opacity .3s; pointer-events: none; }
+.hud-cue { position: absolute; top: calc(13px + 38px * var(--tb)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 14px; background: rgba(10, 10, 12, .7); border: 1px solid rgba(160, 150, 140, .3); font-size: max(12px, calc(14px * var(--ts))); letter-spacing: 1px; color: var(--bone); width: max-content; max-width: max(220px, min(calc(520px * var(--ts)), calc(100vw - 72px - 508px * var(--ts)))); white-space: normal; word-break: keep-all; text-align: center; opacity: 0; transition: opacity .3s; pointer-events: none; }
+/* 글자를 크게(1.2배 넘게) 하거나 창이 작으면 왼쪽 위의 경험치·은화 줄과 겹친다: 그 줄 아래로 내린다 */
+.hud-cue { margin-top: clamp(0px, calc((var(--ts) - 1.2) * 9999px), calc(28px + 30px * var(--ts))); }
+@media (max-width: 760px) { .hud-cue { margin-top: calc(28px + 30px * var(--ts)); } }
 .hud-cue.on { opacity: 1; }
 .hud-cue.warn { border-color: rgba(200, 106, 98, .6); color: #f0c9c2; }
 .hud-cue .ar { display: inline-block; font-size: max(12px, calc(11px * var(--ts))); color: #c86a62; transition: transform .15s; }
@@ -365,6 +379,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 /* 다른 파일이 제 스타일로 넣는 플레이 중 글자: 자리와 색은 그 파일 것이고, 글자 크기만 여기서 설정을 따르게 한다(앞에 붙은 id가 이긴다) */
 #ui .ow-row { font-size: max(12px, calc(13px * var(--ts))); }
 #ui .ow-row .up { font-size: max(12px, calc(12px * var(--ts))); }
+@media (max-width: 760px) { #ui .ow-row .xp { display: none; } #ui .ow-row .xpb { width: 44px; } .title-window { display: none; } } /* 작은 창: 목표 칸 밑으로 들어가지 않게 */
 /* 첫 조작 안내: 지역 이름 아래, 세 줄이 접히지 않는 폭. 떠 있는 동안 알림과 전리품은 그 아래로 비켜선다 */
 #ui .ow-hint { font-size: max(12px, calc(14px * var(--ts))); line-height: 1.5; top: calc(22px + 130px * var(--tb)); width: max-content; }
 #ui:has(.ow-hint.on) #toasts, #ui:has(.ow-hint.on) .hud-loot { top: calc(50px + 195px * var(--tb)); }

@@ -25,6 +25,7 @@ const HAS_DOM = typeof document !== 'undefined';
 const D2R = Math.PI / 180;
 const TAU = Math.PI * 2;
 const PLAYER_R = 0.4, PLAYER_H = 1.7;
+const NEXT_CONE = 60 * D2R; // nextAttacker: 보는 방향에서 이 각도 안의 적으로만 조준을 옮긴다
 /** 섬광 예고 → 예상 접촉까지의 고정 간격(초). 사람 반응(0.2~0.25초) 뒤에 구르기 입력과 무적 시작까지 들어가도록 0.40초. */
 export const FLASH_LEAD = 0.40;
 /** 이만큼(m) 이상 파고드는 공격은 접촉 시각을 매 프레임 다시 잰다(_retime). 그보다 짧은 발놀림은 예비동작을 시작할 때 한 번만 잰다. */
@@ -1119,11 +1120,14 @@ export const enemiesSystem = {
   /**
    * 조준하던 적(cur)이 쓰러지거나 땅속으로 들어갔을 때 이어서 조준할 적(자유 탐험, player/walker.js _lockStep): 가까이에서 지금 덤비고 있고,
    * 화면 안에 있고, 사이가 막히지 않은 가장 가까운 것. 보스는 조금 더 멀어도 된다. 없으면 null(조준이 풀린다).
+   * dir: 지금 보는 방향. 그 앞 NEXT_CONE 안의 적으로만 옮긴다(옆이나 뒤의 적으로 옮기면 화면이 저절로 크게 돈다).
    */
-  nextAttacker(cur, pos, range = 9) {
+  nextAttacker(cur, pos, range = 9, dir = null) {
     let best = null, bestD = Infinity;
+    const yaw = dir && hyp(dir.x, dir.z) > 0.05 ? Math.atan2(dir.x, dir.z) : null;
     const consider = (e, far) => {
       if (e === cur || Math.abs(e.pos.y - pos.y) > 4) return;
+      if (yaw !== null && Math.abs(ST.angDiff(yaw, Math.atan2(e.pos.x - pos.x, e.pos.z - pos.z))) > NEXT_CONE) return;
       const d = hyp(e.pos.x - pos.x, e.pos.z - pos.z) - (e.radius || 0);
       if (d > far || d >= bestD || !this._onScreen(e)) return;
       if (!ST.lineOfSight(pos.x, pos.y + 1.3, pos.z, e.pos.x, e.pos.y + (e.height || 1) * 0.7, e.pos.z, this.game.physics)) return;

@@ -115,7 +115,7 @@ export const GOAL = { every: 2, near: 250, far: 500, keepNear: 300, keepFar: 600
  * 권한다. 둘까지는, 마을로 가는 길이면 돌아서지 않는다(그 마을에도 쉼터가 있다. hold보다 덜 돌면 들른다). 먼 쉼터라도 다음 할 일로 가는 길이 그 곁을 지나면 가까워진 다음에 권한다. 다른 할 일이 없으면 언제나 권한다.
  *   more   켜진 쉼터가 near보다 멀 때, 켜지 않은 쉼터가 이만큼만 더 멀면 그쪽을 고른다. 켜진 것에서 apart보다 멀어야 한다(바로 옆이면 가 볼 뜻이 없다)
  * 같은 자리에서 막 두 번 막혔으면(beat초 안) 하나만 있어도 레벨부터 올리라고 한다.
- * 병이 하나도 없고 체력이 low보다 적으면 hurt 안의 켜진 쉼터를 먼저 권한다(한 번 권하면 체력이 full을 넘거나 병이 생길 때까지).
+ * 병이 하나도 없고 체력이 low보다 적으면 켜진 쉼터를 먼저 권한다(한 번 권하면 체력이 full을 넘거나 병이 생길 때까지). 걸어서 hurt보다 멀어도 지도에서 눌러 바로 간다(그럴 수 없을 때만 거리를 따진다).
  *   back   둘일 때, 쉼터에 들르느라 이보다 더 돌면 가까워도 권하지 않는다
  *   hold   이 안에 할 일이 있으면 그것부터 끝낸다    keep 놓아주는 거리의 여유    swap 다른 쉼터가 이만큼 더 가까워지면 그쪽으로 바꾼다    tail 이보다 멀면 지도에서 바로 가는 법을 함께 적는다
  */
@@ -125,14 +125,15 @@ export const REST = { near: 150, fresh: 180, detour: 180, busy: 5, more: 60, apa
  *   travel 지도를 열어 켜진 쉼터·전망 지점으로 옮겨 가는 품: 이만큼 걷는 셈으로 친다    settle 재고 난 뒤 글이 깜박이지 않게 두는 여유(배)
  *   round·more  걷는 길이 곧은 거리의 round배를 넘고 more보다 더 길면 '돌아가는 길'    up 이보다 높은 곳이면 '높은 곳'
  *   far·save    걷는 길이 far보다 멀고, 켜진 쉼터에서 가면 절반이 안 되고 save 넘게 줄면 지도로 가라고 적는다
- *   try·closer  싸우지 않고 try초를 움직였는데 closer도 가까워지지 않으면 그 목표를 미뤄 둔다(SETBACK). here 안이면 다 온 것이라 넉넉히 기다린다(linger초)
+ *   try·closer  싸우지 않고 try초를 움직였는데 closer도 가까워지지 않으면 그 목표를 미뤄 둔다(SETBACK.way초). here 안이면 다 온 것이라 넉넉히 기다린다(linger초)
+ *   jump        한 번에 이보다 멀리 옮겨졌으면(쓰러져 쉼터에서 깨어남, 지도로 이동) 가까워지려던 기록을 거기서부터 다시 잰다
  *   stuck·pocket·again  빠져나갈 길이 없는 웅덩이, 또는 pocket 안에서 stuck초를 애쓰면 지도로 나갈 수 있다고 알린다. again초에 한 번까지
  */
-export const ROUTE = { travel: 250, settle: 0.8, round: 1.6, more: 90, up: 60, far: 350, save: 150, long: 400, try: 60, closer: 8, here: 40, linger: 120, stuck: 45, pocket: 12, again: 240 };
+export const ROUTE = { travel: 250, settle: 0.8, round: 1.6, more: 90, up: 60, far: 350, save: 150, long: 400, try: 60, closer: 8, jump: 25, here: 40, linger: 120, stuck: 45, pocket: 12, again: 240 };
 /** 마을 안내(_visitGoal): 쉼터에서 이만큼(m) 벗어나면 떠난 것으로 본다 */
 export const VISIT = { leave: 110 };
-/** 같은 자리에서 거듭 쓰러졌을 때(next goal에서 잠시 뺀다). r: 장소의 둘레(지키는 적의 활동 범위) */
-export const SETBACK = { deaths: 2, sec: 600, r: 60, arena: 15 };
+/** 같은 자리에서 거듭 쓰러졌을 때(next goal에서 잠시 뺀다). way: 져서가 아니라 가까워지지 못해서 미룬 것은 이만큼만(다른 볼일로 돌아섰거나 오르는 길을 찾던 중일 수 있다). r: 장소의 둘레(지키는 적의 활동 범위) */
+export const SETBACK = { deaths: 2, sec: 600, way: 300, r: 60, arena: 15 };
 const LATE_BEACONS = [2, 5];
 const BOSS_REGION = { scale: 0, neulbom: 1, minkyu: 2, root: 5 };
 /** 마을 → 그 마을의 쉼터(restSites id). 쉼터가 켜져 있으면 들른 마을이다(전망 지점이 멀리서 드러낸 것은 들른 것이 아니다). */
@@ -231,7 +232,11 @@ export const progressSystem = {
     let G = null;
     try { G = g.sys.abyss?.guide?.() || null; } catch (_) { G = null; }
     if (G) return { kind: 'abyss', text: G.text, x: G.x, z: G.z, id: 'b' + G.floor, name: G.label };
-    if ((g.sys.abyss?.floor | 0) < 4 || this.bossDown('root')) return null;
+    if ((g.sys.abyss?.floor | 0) < 4) return null;
+    if (this.bossDown('root')) { // 다시 도전해 이긴 뒤에는 끝 카드가 뜨지 않는다: 나가는 법을 적는다
+      const p = g.player.pos;
+      return this._P().ended && !g.sys.bosses?.active ? { kind: 'abyss', text: `${this._mapWord()} 쉼터를 눌러 지상으로 나간다`, x: p.x, z: p.z, id: 'out', name: '지상' } : null;
+    }
     const c = this._bossPos('root', true);
     return c ? { kind: 'boss', text: '뿌리에 도전한다', x: c.x, z: c.z, id: 'root', name: '뿌리' } : null;
   },
@@ -305,7 +310,7 @@ export const progressSystem = {
     paid[T.P.id] = (paid[T.P.id] | 0) + 1;
   },
   /** 그 뒤로 레벨이 올랐거나 시간이 지났으면 옛일이다. */
-  _stale(r) { return !r || !(r.n > 0) || this.level() > (r.lv | 0) || (this.game.state.playTime || 0) - (r.t || 0) > SETBACK.sec; },
+  _stale(r) { return !r || !(r.n > 0) || this.level() > (r.lv | 0) || (this.game.state.playTime || 0) - (r.t || 0) > (r.way ? SETBACK.way : SETBACK.sec); },
   /** 지금은 권하지 않을 곳 [id] */
   _putOff() {
     const S = this.game.state?.progress?.setbacks, out = [];
@@ -419,7 +424,7 @@ export const progressSystem = {
   _restGoal(C, o, rank) {
     if (C.hurt) { // 병도 체력도 없다: 켜진 쉼터가 멀지 않으면 그곳부터(눈앞의 상자나 전망은 마저 본다)
       const h = C.sites.find((q) => q.open), P = o?.kind === 'poi' && C.pois.find((q) => q.id === o.id), safe = P && P.d <= REST.hold && (P.cleared || P.type === 'vista' || P.type === 'chest');
-      if (h && h.d <= REST.hurt * (this._goal?.hurt ? 1.3 : 1) && !safe) { this._restFrom = h.d; return this._mkRest(C, h); }
+      if (h && (h.d <= REST.hurt * (this._goal?.hurt ? 1.3 : 1) || typeof C.g.sys.restSites?.fastTravel === 'function') && !safe) { this._restFrom = h.d; return this._mkRest(C, h); }
     }
     const s = C.ready ? this._restSite(C) : null;
     if (!s) return null;
@@ -500,10 +505,11 @@ export const progressSystem = {
     const F = C.g.state.flags || {};
     const be = BEACONS.filter((q) => !F['beacon.' + q.n] && !C.off.includes('beacon.' + q.n) && this.regionLevel(regionAt(q.x, q.z)) <= L + GOAL.regionL)
       .map((q) => ({ q, late: this._beaconLate(C, q) ? 1 : 0, d: C.to(q.x, q.z).d })).sort((x, y) => x.late - y.late || x.d - y.d)[0];
-    if (be) return [be.late ? 6.5 : 6, this._mk('beacon', 'beacon.' + be.q.n, be.q.name, `봉화에 불을 붙인다 (${be.q.name})${be.late ? ` · ${GLIDE_TAIL}` : ''}`, be.q)];
-    // 7 새 지역
+    // 7 새 지역. 봉화가 선 지역보다 쉬운 새 지역이 있으면 그쪽부터(레벨 7에게 권장 10~14인 숲의 봉화를 먼저 권해, 4~8인 해안을 건너뛰었다)
     const seen = C.g.state.progress?.regions || [];
     const R = REGIONS.filter((r) => !seen.includes(r.id) && !C.off.includes('region.' + r.id) && this.regionLevel(r.id) <= L + GOAL.regionL).sort((x, y) => this.regionLevel(x.id) - this.regionLevel(y.id))[0];
+    const bl = be ? this.regionLevel(regionAt(be.q.x, be.q.z)) : 0;
+    if (be && !(R && this.regionLevel(R.id) < bl)) return [be.late ? 6.5 : 6, this._mk('beacon', 'beacon.' + be.q.n, be.q.name, `봉화에 불을 붙인다 (${be.q.name})${bl > L ? ` · 권장 레벨 ${bl}` : ''}${be.late ? ` · ${GLIDE_TAIL}` : ''}`, be.q)];
     if (R) {
       const rv = this._villageOf(R.id);
       const at = rv ? this._villageSite(C, rv) : C.sites.find((s) => s.id === RIM_SITE) || { x: R.center[0], z: R.center[1] };
@@ -616,7 +622,8 @@ export const progressSystem = {
     const site = G?.kind === 'rest' && this._surfaceSites(g).find((q) => q.id === G.id), fresh = !!site && !site.open; // 켜진 쉼터는 지도로 갈 수 있다
     if (!G || !(fresh || ['poi', 'village', 'boss', 'beacon', 'region'].includes(G.kind)) || this._busy(g)) return;
     const key = G.kind + ':' + G.id, s = Math.hypot(G.x - p.pos.x, G.z - p.pos.z), f = this._way?.walk(p.pos.x, p.pos.z, G.x, G.z) ?? null, T = this._try;
-    if (!T || T.key !== key) { this._try = { key, s, f, t: 0 }; return; }
+    if (!T || T.key !== key || Math.hypot(p.pos.x - T.x, p.pos.z - T.z) > ROUTE.jump) { this._try = { key, s, f, t: 0, x: p.pos.x, z: p.pos.z }; return; }
+    T.x = p.pos.x; T.z = p.pos.z;
     let up = 0;
     try { up = Math.abs(height(G.x, G.z) - p.pos.y); } catch (_) { up = 0; }
     const here = s <= ROUTE.here && up < 12;
@@ -1044,11 +1051,10 @@ export const progressSystem = {
     const s = document.createElement('style');
     s.id = 'ow-progress-css';
     s.textContent = `
-      .ow-row{display:flex;align-items:center;gap:10px;margin-top:5px;font-size:13px;letter-spacing:.3px;color:#d8cfc2;text-shadow:0 1px 2px rgba(0,0,0,.8);white-space:nowrap}
+      .ow-row{display:flex;align-items:center;gap:10px;margin-top:5px;font-size:13px;letter-spacing:.3px;color:#d8cfc2;text-shadow:var(--hud-edge);white-space:nowrap}
       .ow-row .lv{font-weight:600;color:#efe6d6}
       .ow-row .xpb{display:inline-block;width:92px;height:5px;background:rgba(0,0,0,.5);border:1px solid rgba(216,207,194,.3)}
       .ow-row .xpb i{display:block;height:100%;background:#b9a36a}
-      .ow-row .xp{opacity:.85}
       .ow-row .coin{color:#cfd3d8}
       .ow-row .up{display:none;color:#e0b25a;border:1px solid rgba(224,178,90,.6);padding:0 6px;font-size:12px}
       .ow-row.can .up{display:inline-block}

@@ -1826,6 +1826,7 @@ section('뒷발질 · 벽 · 이어지는 조준');
   const cur = put(0, 2), far = put(1, 13), behind = put(0, -4), calm = put(-1, 4, { aggro: false }), nextTo = () => E.nextAttacker(cur, p.pos);
   ok(!calm.aggro && nextTo() === null, '먼 적 · 등 뒤의 적 · 덤비지 않는 적으로는 옮겨 가지 않는다');
   const a = put(-1.5, 6), b = put(1.5, 4); calm.aggro = false; ok(nextTo() === b, '둘이면 가까운 쪽'); b.passive = true; ok(nextTo() === a, '싸울 뜻이 없는 것은 빼고'); a.hidden = true; ok(nextTo() === null, '땅속에 있는 것도 빼고'); void far; void behind;
+  a.hidden = false; b.passive = false; { const go = (x, z) => E.nextAttacker(cur, p.pos, undefined, { x, y: 0, z }); ok(go(0, 1) === b && go(-1, 0.6) === a && go(0, -1) !== a && go(0, -1) !== b && go(0, 0) === b, '보는 방향 옆이나 뒤로는 옮겨 가지 않는다(화면이 저절로 크게 돌지 않게)'); }
   E.despawnAll(); game.sys.combat = combat0; game.state.mode = mode0; game.rig = rig0; E.spawning = true;
 }
 

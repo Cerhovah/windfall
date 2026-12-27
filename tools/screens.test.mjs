@@ -217,6 +217,7 @@ class El {
 }
 const THREE = await import('three');
 const { screensSystem: SC, SETTINGS_DEFAULTS } = await import('../src/systems/screens.js');
+const realConfirm = SC.confirm, realCloseAll = SC._closeAll; // 잠깐 바꿔 끼운 뒤 되돌려 놓는다
 const { itemsSystem: I, BASIC_SMITH_CAP } = await import('../src/systems/items.js');
 const { statsSystem: ST, STAT_KEYS, STAT_DESC, OPEN_WIL, OPEN_SEN_SKILL } = await import('../src/systems/stats.js');
 const { contractsSystem: CT, OPEN_CURSE_RESTS } = await import('../src/systems/contracts.js');
@@ -467,7 +468,7 @@ await t('map: a discovered vista travels on click, tooltips carry the reward tex
     M.pois = pois0; M.set = 0; SC._mapState = w; }
   M.set = 0; q[0].click(); await null; await null; assert.ok(went === 'v1' && M.set === 0); assert.ok(o.read(q[1]).includes('누르면 표식을 찍는다')); q[1].click(); assert.equal(M.set, 1);
   went = null; o.g.sys.enemies = { aggroCount: 1 }; o.ics[0].click(); await null; await null; assert.equal(went, null, '싸우는 중에는 가지 않는다');
-  RS.fastTravelTo = ft; delete SC.confirm; delete SC._closeAll;
+  RS.fastTravelTo = ft; SC.confirm = realConfirm; SC._closeAll = realCloseAll;
   o = await open('story', hudM); q = o.b.all().filter((e) => e.has('tw-map-q')); assert.ok(o.read(q[0]).includes('누르면 표식을 찍는다'), '이야기 모드의 표식은 그대로'); const x = o.read(o.ics[0]); assert.ok(!x.includes('보상') && !x.includes('빠른 이동'), x); SC._map = null; SC._mapState = null;
 });
 await t('a broken contract heals after two rests and can be signed again (open); story keeps the curse', () => {
@@ -510,9 +511,23 @@ await t('map: a shelter or vista within reach of the pointer takes the click, ev
   // 깊은목 아래에서 편 지도: 어디에 있는지 말로 적고, 나는 구덩이 어귀에 선다
   const D = draw('open', new Map([['next', { x: 5, z: -300, icon: '◇', label: '다음 · 뿌리' }], ['abyssNext', { x: 9, z: 9, icon: '▼', label: '아래로' }], ['xpdrop', { x: 40, z: -280, icon: '✦', label: '떨어뜨린 경험치 9' }], ['bounty', { x: 500, z: 500, icon: '◆', label: '의뢰 · 사냥' }]]), { abyss: true, k: 3, floor: 3 }); assert.deepEqual(D.q.map((e) => e.textContent), ['◆'], '아래층의 자리는 땅 위 지도에 찍지 않는다'); assert.ok(/깊은목 아래 B\d/.test(D.b.textContent), D.b.textContent.slice(-200)); assert.ok(!/깊은목 아래 B/.test(L));
   D.g.player.pos.set(400, -1200, -700); const me = D.b.all().find((e) => e.has('tw-map-me')); SC._updateMapLive(); assert.deepEqual([me.style.left, me.style.top].map((v) => Math.round(parseFloat(v))), SC._mapView.toPct(0, 0).map(Math.round));
-  RS.fastTravel = ft; delete SC.confirm; delete SC._closeAll; SC._map = null; SC._mapState = null; SC._mapView = null;
+  RS.fastTravel = ft; SC.confirm = realConfirm; SC._closeAll = realCloseAll; SC._map = null; SC._mapState = null; SC._mapView = null;
   // 아래층 쉼터는 섬 지도에 자리가 없다(발견해도 엉뚱한 땅의 안개가 걷히지 않는다)
   openGame(); const pts = RS.mapPoints(); assert.ok(pts.some((p) => p.interior) && pts.filter((p) => p.interior).every((p) => p.x === null && p.z === null) && pts.filter((p) => !p.interior).every((p) => Number.isFinite(p.x)));
+});
+await t('a question: the second click of a double click does not answer it, the focus goes to no, only one at a time', async () => {
+  const g = openGame(), op = SC._open; let shut = 0, focus = null; const now = performance.now; let t0 = now.call(performance);
+  SC._open = (el, o) => { g.modal = el; g.modalOpt = o; for (const b of el.all().filter((e) => e.tagName === 'button')) b.focus = () => { focus = b.textContent; }; return () => { shut++; o.onClose(); }; };
+  performance.now = () => t0;
+  try {
+    const btn = (s) => g.modal.all().find((e) => e.tagName === 'button' && e.textContent === s);
+    let got = null; SC.confirm({ text: '지운다', yes: '지우고 시작', no: '취소', danger: true }).then((v) => { got = v; });
+    assert.equal(focus, '취소'); assert.equal(await SC.confirm({ text: '또' }), false, '떠 있는 동안에는 하나 더 뜨지 않는다');
+    t0 += 120; btn('지우고 시작').click(); t0 += 280; btn('지우고 시작').click(); await 0; assert.ok(got === null && !shut, '400 ms 안의 누르기는 답이 아니다');
+    t0 += 300; btn('지우고 시작').click(); await 0; assert.ok(got === true && shut === 1);
+    let no = null; SC.confirm({ text: '지운다' }).then((v) => { no = v; }); btn('취소').click(); await 0; assert.equal(no, false, "'취소'는 바로 눌린다");
+    let esc = null; SC.confirm({ text: '지운다' }).then((v) => { esc = v; }); g.modalOpt.onClose(); await 0; assert.equal(esc, false); assert.ok(!SC._asking);
+  } finally { performance.now = now; SC._open = op; SC._asking = false; }
 });
 await t('settings: a click outside the waiting row cancels and says so; only a click on the row binds a mouse button; reset keeps damage numbers on', () => {
   assert.equal(SETTINGS_DEFAULTS.damageNumbers, true, "'기본 켬'이면 처음 값도 켬이다");
@@ -524,6 +539,10 @@ await t('settings: a click outside the waiting row cancels and says so; only a c
   assert.equal(press(other), false, '누른 곳의 클릭은 그대로 넘어간다'); assert.ok(!SC._capture && !row('등불').has('capture') && row('등불').textContent === 'L' && row('소금물 병') === other, '단추가 되돌아오고 목록은 다시 그려지지 않는다');
   assert.deepEqual([g.input.bindings.attackL, g.input.bindings.lantern], [['Mouse0'], ['KeyL']]); assert.ok(k.all().find((e) => e.has('tw-keynote'))?.textContent.includes("'등불'"), k.textContent.slice(0, 200));
   row('등불').click(); SC._capture({ code: 'Escape', preventDefault() {}, stopPropagation() {} }); assert.deepEqual(g.input.bindings.lantern, ['KeyL']);
+  // 두 번 누르기: 같은 칸의 두 번째 왼쪽 누르기는 키로 치지 않는다. 잠시 뒤에 누르면 건다
+  row('등불').click(); assert.equal(press(row('등불')), true); assert.ok(SC._capture && row('등불').has('capture')); assert.deepEqual([g.input.bindings.attackL, g.input.bindings.lantern], [['Mouse0'], ['KeyL']]);
+  SC._capture({ code: 'Escape', preventDefault() {}, stopPropagation() {} });
+  { const now = performance.now; let t = now.call(performance); performance.now = () => t; try { row('등불').click(); t += 700; press(row('등불')); } finally { performance.now = now; } assert.deepEqual(g.input.bindings.lantern, ['Mouse0']); Object.assign(g.input.bindings, { attackL: ['Mouse0'], lantern: ['KeyL'] }); draw(); }
   row('등불').click(); assert.equal(press(row('등불'), 1), true); assert.deepEqual(g.input.bindings.lantern, ['Mouse1'], '제 칸 위에서 누른 단추만 건다');
   // 자유 탐험에 없는 스킬의 이름은 알림에 나오지 않는다. 퀵아이템 칸의 키도 되찾을 줄이 있다
   row('등불').click(); SC._capture({ code: 'KeyG', preventDefault() {}, stopPropagation() {} }); assert.ok(!k.textContent.includes('마름 스킬'), k.textContent.slice(0, 200));

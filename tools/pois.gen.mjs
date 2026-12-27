@@ -353,6 +353,7 @@ for (const S of SEEDS) {
   const R = S.reward || {};
   P.reward = { xp: R.xp ?? Math.round((XP[S.type][0] + XP[S.type][1] * level) / 5) * 5, coin: R.coin ?? Math.round(COIN[S.type][0] + COIN[S.type][1] * level) };
   if (!P.reward.coin) delete P.reward.coin;
+  if (S.rec) P.level = S.rec; // 겪어 보니 셈보다 어려운 곳: 권하는 레벨만 올린다(보상은 그대로)
   for (const k of ['weapon', 'armor', 'charm', 'items']) if (R[k]) P.reward[k] = R[k];
   if (S.type === 'ruin' && !(R.weapon || R.armor || R.charm)) fail(`${S.name}: 유적에는 무기·방어구·부적 가운데 하나가 있어야 한다`);
   placed.push(P);

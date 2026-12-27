@@ -36,7 +36,7 @@ export const SEEDS = [
   { type: 'camp', name: '북쪽 들머리 야영지', at: [-484, 116], region: 0, foes: [['chaff', 3], ['shell', 1]], elite: ['shell', ['sturdy']], reward: { items: [['herb', 3], ['flaskShard', 1]] } },
   { type: 'camp', name: '남쪽 둔덕 야영지', at: [-88, 644], region: 0, foes: [['chaff', 4], ['unripe', 1]], elite: ['unripe', ['volatile']], reward: { items: [['scrap', 5], ['emberPot', 2]] } },
   { type: 'shrine', name: '들판 도전 제단', at: [-328, 716], region: 0, trial: { mode: 'waves', time: 90, waves: [[['chaff', 4]], [['chaff', 3], ['shell', 1]], [['shell', 2], ['unripe', 1]]] }, reward: { items: [['whetstone', 2], ['coreStone', 1]] } },
-  { type: 'boss', name: '녹슨 선임병의 자리', at: [-592, 248], region: 0, boss: { kind: 'shell', name: '녹슨 선임병', affixes: ['sturdy', 'command'], mul: 1.5, hp: 2.8, scale: 1.4, adds: [['chaff', 3]] }, reward: { weapon: 'spear', items: [['coreStone', 1]] } },
+  { type: 'boss', name: '녹슨 선임병의 자리', at: [-592, 248], region: 0, rec: 7, boss: { kind: 'shell', name: '녹슨 선임병', affixes: ['sturdy', 'command'], mul: 1.5, hp: 2.8, scale: 1.4, adds: [['chaff', 3]] }, reward: { weapon: 'spear', items: [['coreStone', 1]] } },
   { type: 'ruin', name: '남쪽 물가 옛터', at: [-400, 800], region: 0, reward: { charm: 'rusty_nail', items: [['herb', 3]] } },
   { type: 'chest', name: '서쪽 벼랑 상자', at: [-784, 464], region: 0, guard: [['shell', 2]], reward: { items: [['saltPinch', 4], ['scrap', 3]] } },
   { type: 'vista', name: '서쪽 끝 바위', at: [-844, 224], region: 0 },

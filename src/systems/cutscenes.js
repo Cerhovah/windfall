@@ -1230,6 +1230,7 @@ export const SCRIPTS = {
   // 10화 — 뿌리 이후, 하솔과의 마지막 대화와 엔딩 선택 (GDD 19).
   async hasolFinal(S) {
     const g = S.game, C = S.cine;
+    if (g.flag('ending.done')) return; // 끝을 본 바로 뒤(의뢰가 닫히기 전 2초)에 끈 기록: 마지막 대화를 되풀이하지 않는다
     const end = S.cut({});
     let pick = 'return';
     try {
@@ -1356,6 +1357,9 @@ async function runEnding(S, id) {
     const Y = SPOT.okbunHouse;
     g.player.teleport(Y.x - 3, undefined, Y.z - 3, 0.6);
     g.rig?.snap?.(g.player);
+    // 마지막 쉼터도 지상으로: 끝난 뒤 처음 쓰러지면 심연 바닥에서 깨어났다
+    const RS = g.sys.restSites, last = RS?.lastSite?.();
+    if (g.state.rest && (!last || last.interior != null)) { RS?.discover?.('yeommak'); g.state.rest.last = 'yeommak'; }
   }
   await C.blackout(0, 2);
   if (g.mode === 'play') g.save();

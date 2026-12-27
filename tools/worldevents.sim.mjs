@@ -321,7 +321,7 @@ section('게시판 의뢰');
     if (slot === 2 && b.kind === 'boss' && !fits(b, L)) ok(Math.min(...B.regions.map((r) => REGION_LEVEL[r][0])) > L + LEVEL_AHEAD || REGION_LEVEL[b.region][0] > L + LEVEL_AHEAD || B.regions.some((r) => REGION_LEVEL[r][0] > L + LEVEL_AHEAD), `${B.village} L${L}: 버거운 우두머리는 지역이 이미 버거울 때만`);
     ok(b.kind !== 'worldEvent', '사건이 없으면 사건 의뢰도 없다');
   }
-  ok(makeBounty(BOARDS[0], 2, 1, { level: 1 }).kind === 'elite' && makeBounty(BOARDS[0], 2, 1, { level: 3 }).kind === 'boss', '빈울: 레벨 1에는 정예, 레벨 3부터 숨은 우두머리(권장 5)');
+  ok(makeBounty(BOARDS[0], 2, 1, { level: 1 }).kind === 'elite' && makeBounty(BOARDS[0], 2, 1, { level: 4 }).kind === 'elite' && makeBounty(BOARDS[0], 2, 1, { level: 5 }).kind === 'boss', '빈울: 레벨 1·4에는 정예, 레벨 5부터 숨은 우두머리(권장 7)');
   const ev = [1, 2, 3, 4].map((seq) => makeBounty(BOARDS[2], 2, seq, { cleared: () => true, events: true, level: 9 }).kind);
   ok(ev.join() === 'elite,worldEvent,elite,worldEvent', `우두머리 뒤로는 정예와 들판의 사건이 번갈아 (${ev.join()})`);
   ok(Object.values(KILL_POOL).every((L, r) => L.every(([k]) => native(k, r))) && !KILL_POOL[2].some(([k]) => k === 'chaff') && !KILL_POOL[3].some(([k]) => k === 'chaff'), '처치 의뢰는 그 지역에 사는 종류, 지역 2·3에 쭉정이 의뢰는 없다');

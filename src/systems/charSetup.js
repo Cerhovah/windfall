@@ -92,7 +92,7 @@ export const charSetupSystem = {
       confirmBtn.disabled = !v.ok;
       if (v.ok) { pick.name = v.name; paintCard(); }
     });
-    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !confirmBtn.disabled) this._submit(slot, pick, ref); });
+    input.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); /* Esc는 창을 닫는다 */ if (e.key === 'Enter' && !confirmBtn.disabled) this._submit(slot, pick, ref); });
 
     const seg = (list, key, label, cls = '.wf-opts') => {
       const wrap = h('div' + cls);
