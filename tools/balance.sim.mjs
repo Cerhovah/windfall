@@ -12,14 +12,14 @@ import { newState } from '../src/core/save.js';
 import { Walker } from '../src/player/walker.js';
 import { BOSSES, BOSS_ORDER } from '../src/data/bosses.js';
 import { WEAPONS } from '../src/data/weapons.js';
-import { weaponAPCalc, reqMet, OPEN_UPGRADE_TIER, OPEN_UPGRADE_MAX } from '../src/data/items.js';
+import { weaponAPCalc, reqMet, OPEN_UPGRADE_TIER, OPEN_UPGRADE_MAX, CHARMS } from '../src/data/items.js';
 import { ORIGINS } from '../src/data/memories.js';
 import { ENEMIES, SPAWN_ZONES, SPAWN_EXCLUDE, VILLAGE_FALLBACK, REST_FALLBACK, buildSpawnSites, zoneTable, pickKind, groupSize, openGroupCap, mulberry, hashStr, scaleStats } from '../src/data/enemies.js';
 import { VILLAGE_DEFS } from '../src/data/villages.js';
-import { REGION_LEVEL } from '../src/data/pois.js';
+import { POIS, REGION_LEVEL } from '../src/data/pois.js';
 import { BOARDS, KILL_POOL, bountyReward } from '../src/data/bounties.js';
 import { statsSystem } from '../src/systems/stats.js';
-import { itemsSystem } from '../src/systems/items.js';
+import { itemsSystem, charmSlotsForLevel } from '../src/systems/items.js';
 import { combatSystem } from '../src/systems/combat.js';
 import { bossesSystem } from '../src/systems/bosses.js';
 import { bountiesSystem } from '../src/systems/bounties.js';
@@ -46,8 +46,22 @@ const REF = {
 /** 의도한 시간(초): 서두르지 않는 봇의 가운뎃값(docs/OPEN_WORLD.md "보스"). 아무리 좋은 장비라도 권장 레벨에서 이 60% 아래로 내려가지 않는다. */
 const INTENDED = { scale: 135, neulbom: 122, minkyu: 164, root: 180 };
 const lightRate = (W) => W.light.reduce((a, m) => a + m.mul, 0) / W.light.reduce((a, m) => a + m.windup + m.active + Math.min(m.recovery, m.cancel ?? m.recovery), 0);
-/** 그 레벨에서 들 수 있는 가장 센 강화: 앞의 보스를 다 잡고 여섯 지역을 다 찾은 단계의 한도 */
-function maxUpgrade(level, bosses) { const t = tierFrom(level, bosses, 6); let lv = 2; while (lv < OPEN_UPGRADE_MAX && (OPEN_UPGRADE_TIER[lv + 1] || 1) <= t) lv++; return lv; }
+const reach = (level) => REGION_LEVEL.filter(([lo]) => lo <= level).length;
+/**
+ * 권장 레벨에서 얻을 수 있는 가장 좋은 것: 제 레벨 안의 지역을 다 돌고 앞의 보스를 다 잡은 사람.
+ * 강화는 진행 단계의 한도까지(은화·재료는 넉넉하다고 본다), 무기·부적은 레벨 +2까지의 장소와 그 지역에 사는 적·잡은 보스가 주는 것.
+ */
+function obtainable(level, bosses) {
+  const R = reach(level), t = tierFrom(level, bosses, R);
+  let lv = 2; while (lv < OPEN_UPGRADE_MAX && (OPEN_UPGRADE_TIER[lv + 1] || 1) <= t) lv++;
+  const here = POIS.filter((P) => P.level <= level + 2 && P.region < R + 1), rw = (k) => here.map((P) => P.reward?.[k]).filter(Boolean);
+  const lives = (kind) => (ENEMIES[kind].regions || []).some((r) => r < R);
+  const charms = Object.values(CHARMS).filter((c) => c.origin === 'drop' && (ENEMIES[c.from] ? lives(c.from) : BOSS_ORDER.slice(0, bosses).some((id) => c.from === 'boss:' + id))).map((c) => c.id);
+  return { tier: t, lv, slots: charmSlotsForLevel(level), weapons: [...new Set(['pipe', 'sickle', ...rw('weapon')])], charms: [...charms, ...rw('charm')] };
+}
+/** 봇이 살릴 수 있는 피해 부적, 센 것부터 */
+const DMG_CHARMS = ['minkyu_rank', 'wolf_fang', 'husk_thorn', 'harpoon_tip', 'rusty_nail'];
+function bestCharms(G, W) { return DMG_CHARMS.filter((c) => G.charms.includes(c) && (c !== 'harpoon_tip' || W.light[0].thrust)).slice(0, G.slots); }
 
 // ================================================================== 1. 처치 의뢰
 section('처치 의뢰: 게시판에서 받아 끝낼 때까지(분)');
@@ -185,7 +199,7 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
   }
   /**
    * 봇 한 판(tools/bosses.check.mjs의 봇과 같은 규칙). full: 맞지 않고 늘 붙어서 기력을 다 쓴다. 아니면 burst번 치고 rest초 물러난다.
-   * plunge: 활공해 들어와 첫 타격을 높이 14 m의 내려찍기로 넣는다(실내인 뿌리는 할 수 없다). 체력은 물병 대신 채워 준다: 재는 것은 시간이다.
+   * use: 'light' | 'heavy'면 그것만 쓴다. plunge: 활공해 들어와 첫 타격을 높이 14 m의 내려찍기로 넣는다(실내인 뿌리는 할 수 없다). 체력은 물병 대신 채워 준다: 재는 것은 시간이다.
    */
   function fight(id, build, o = {}) {
     const { g, w, S } = world(build);
@@ -203,7 +217,7 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
     for (let i = 0; i < 0.8 / DT; i++) tick(i);
     R.hp0 = b.hpMax;
     let dive = o.plunge && !A.interior ? 1 : 0;
-    for (let i = 0; R.t < 600 && b.alive; i++, R.t += DT) {
+    for (let i = 0; R.t < (o.until || 600) && b.alive; i++, R.t += DT) {
       const p = w.pos, inp = w.input; inp.move.x = inp.move.y = 0; inp.sprint = false;
       rollCd -= DT; if (w.state !== 'attack') rest -= DT;
       if (b.state === 'fight') {
@@ -233,9 +247,10 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
           else if (rest > 0) { if (bd < 4 && (w.state === 'idle' || w.state === 'move')) { inp.camYaw += Math.PI; inp.move.y = 1; } }
           else if (bd > (blocked > 0.25 ? 9 : WEAPONS[build.weapon].light[0].reach - 0.1 - off)) { if (w.state === 'idle' || w.state === 'move') inp.move.y = 1; inp.sprint = bd > 6 && w.stamina > 40; }
           else if (free && !w.buffer) {
-            const L = w.weapon.light[(w.attack || w.comboT > 0) ? (w.combo + 1) % w.weapon.light.length : 0], spare = o.full ? 0 : 22, skill = o.skill !== false;
+            const L = w.weapon.light[(w.attack || w.comboT > 0) ? (w.combo + 1) % w.weapon.light.length : 0], spare = o.full ? 0 : 22, skill = o.use !== 'light' && o.use !== 'heavy';
             if (skill && w.skillCd <= 0 && w.stamina >= w.skill.stamina + spare) inp.skillPressed = true;
             else if (skill && w.skillCd < 0.8 && w.skillCd > 0) { /* stamina for the skill */ }
+            else if (o.use === 'heavy') { if (w.stamina >= w.weapon.heavy.stamina + spare) inp.attackHPressed = true; }
             else if (w.stamina >= L.stamina + spare) inp.attackLPressed = true;
           }
         }
@@ -248,17 +263,56 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
     release(S);
     return R;
   }
+  const physicsInterior = (id) => (BOSSES[id].open.arena || BOSSES[id].arena).interior ?? BOSSES[id].arena.interior;
   const SLOW = { burst: 2, rest: 2.5 }, FULL = { full: true };
   const runs = (id, build, o, n) => { const a = Array.from({ length: n }, () => fight(id, build, o)); ok(a.every((r) => r.dead), `${id} L${build.level} ${build.weapon}+${build.lv}: 봇이 이긴다`); return { t: med(a.map((r) => r.t)), hurt: med(a.map((r) => r.hurt)), hpMax: a[0].hpMax, plunge: a[0].plunge, hp0: a[0].hp0 }; };
+  /** 얻을 수 있는 무기를 모두 재서(ALL=1) 고른, 보스마다 가장 빠른 조합. 무기나 부적을 고치면 다시 잰다. */
+  const BEST = {
+    scale: { job: 'courier', order: ['str'], weapon: 'pipe' }, neulbom: { job: 'courier', order: ['str', 'sen'], weapon: 'greatsword' },
+    minkyu: { job: 'courier', order: ['str'], weapon: 'greatsword' }, root: { job: 'rider', order: ['dex', 'sen'], weapon: 'spear' },
+  };
+  /** 보통 사람: 편의점 야간 근무자, 능력치는 PTS 순서. 세 레벨 아래면 강화도 한 단계 아래, 위면 한 단계 위 */
+  const usual = (id, d = 0) => { const R = REF[id]; return { ...R, job: 'conv', order: PTS, level: R.level + d, lv: Math.max(0, R.lv + Math.sign(d)), charms: [] }; };
   if (process.env.ALL) {
     for (const id of (process.env.BOSS ? [process.env.BOSS] : BOSS_ORDER)) {
-      const R = REF[id], lv = maxUpgrade(R.level, R.bosses);
-      for (const W of Object.values(WEAPONS)) for (const [name, order] of [['str', ['str']], ['dex', ['dex']], ['str/sen', ['str', 'sen']], ['dex/sen', ['dex', 'sen']], ['sen', ['sen']]]) for (const job of name.startsWith('dex') ? ['rider'] : ['courier', 'grad']) {
-        const s = statsAt(job, R.level, order); if (!reqMet(W, s.str, s.dex)) continue;
-        for (const charms of [['husk_thorn', 'wolf_fang']]) { const b = { ...R, job, order, weapon: W.id, lv, charms }; console.log(id, W.id, '+' + lv, job, name, charms.join('+'), 'full', fight(id, b, FULL).t.toFixed(0), 'plunge', fight(id, b, { ...FULL, plunge: true }).t.toFixed(0)); }
+      const R = REF[id], G = obtainable(R.level, R.bosses);
+      console.log(id, JSON.stringify(G));
+      for (const wid of G.weapons) for (const [name, order] of [['str', ['str']], ['dex', ['dex']], ['str/sen', ['str', 'sen']], ['dex/sen', ['dex', 'sen']]]) {
+        const W = WEAPONS[wid], job = name.startsWith('dex') ? 'rider' : 'courier', s = statsAt(job, R.level, order);
+        if (!reqMet(W, s.str, s.dex)) continue;
+        const b = { ...R, job, order, weapon: wid, lv: G.lv, charms: bestCharms(G, W) };
+        const q = (o, n) => med(Array.from({ length: n }, () => fight(id, b, o).t)).toFixed(0);
+        console.log(' ', wid.padEnd(10), '+' + b.lv, job, name.padEnd(7), b.charms.join('+'), '| full', q(FULL, 3), 'light only', q({ ...FULL, use: 'light' }, 3), 'slow', q(SLOW, 3));
       }
     }
   }
+  const NOISE = 0.05; // 봇의 가운뎃값은 같은 조건에서도 이만큼 흔들린다
+  const rows = {};
+  for (const id of BOSS_ORDER) {
+    const R = REF[id], G = obtainable(R.level, R.bosses), W = WEAPONS[BEST[id].weapon];
+    ok(G.weapons.includes(W.id), `${id}: ${W.name}는 레벨 ${R.level}에서 얻을 수 있다`);
+    const best = { ...R, ...BEST[id], lv: G.lv, charms: bestCharms(G, W) };
+    const q = rows[id] = {
+      full: runs(id, usual(id), FULL, 3), ref: runs(id, usual(id), SLOW, 3), low: runs(id, usual(id, -3), SLOW, 3), high: runs(id, usual(id, 3), SLOW, 3),
+      best: runs(id, best, SLOW, id === 'scale' ? 11 : 7), bestFull: runs(id, best, FULL, 1), dive: fight(id, best, { ...FULL, plunge: true, until: 3 }),
+    };
+    const share = q.best.t / INTENDED[id];
+    console.log(`  ${BOSSES[id].open.name}, 레벨 ${R.level}: ${R.weapon}+${R.lv} ${clock(q.ref.t)} (붙어서만 ${clock(q.full.t)}) · 레벨 -3 ${clock(q.low.t)}, +3 ${clock(q.high.t)} · 그동안 맞은 피해는 제 체력의 ${(q.ref.hurt / q.ref.hpMax).toFixed(1)}배`);
+    console.log(`    가장 좋은 장비 ${W.id}+${best.lv} ${best.charms.join('+')}: ${clock(q.best.t)} = 의도한 ${clock(INTENDED[id])}의 ${(share * 100).toFixed(0)}% (붙어서만 ${clock(q.bestFull.t)}) · 내려찍기 한 번 ${Math.round(q.dive.plunge)} / ${q.dive.hp0}`);
+    ok(share >= 0.6 * (1 - NOISE), `${id}: 가장 좋은 장비로도 의도한 시간의 60% (${(share * 100).toFixed(0)}%)`);
+    ok(q.low.t >= q.high.t * (1 - NOISE), `${id}: 세 레벨 아래가 세 레벨 위보다 빠르지 않다 (${clock(q.low.t)} / ${clock(q.high.t)})`);
+    ok(q.low.t <= 360 && q.high.t >= 0.6 * INTENDED[id] * (1 - NOISE), `${id}: ±3 레벨에서도 벽이나 한 방이 되지 않는다`);
+    const inside = !!physicsInterior(id);
+    ok(inside ? q.dive.plunge === 0 : q.dive.plunge > 0 && q.dive.plunge <= q.dive.hp0 * 0.12 + 1, `${id}: 내려찍기 한 번은 최대 체력의 12%까지, 실내에서는 없다 (${Math.round(q.dive.plunge)} / ${q.dive.hp0})`);
+  }
+  // 첫 보스: 약공격만, 기술과 약공격, 강공격만 쓰는 세 사람의 가운뎃값(bosses.check와 같은 정의, 여기서는 실제 능력치와 기술 배율까지)
+  const T = med(['light', 'skill', 'heavy'].flatMap((use) => Array.from({ length: 5 }, () => fight('scale', usual('scale'), { ...FULL, use }).t)));
+  console.log(`  저울, 레벨 5, 붙어서만(세 가지 싸움법): ${T.toFixed(1)}초`);
+  ok(T >= 45 * (1 - NOISE) && T <= 75, `저울, 레벨 5, 붙어서만: ${T.toFixed(1)}초 (45~75)`);
+  const bare = runs('root', { ...usual('root'), lv: 0 }, SLOW, 3);
+  console.log(`  뿌리, 레벨 17, 강화 없는 mace: ${clock(bare.t)}`);
+  ok(rows.root.ref.t <= 360 && bare.t <= 360, `뿌리: ${clock(rows.root.ref.t)}, 강화 없이 ${clock(bare.t)} (6:00 안)`);
+  ok(rows.root.ref.t > rows.scale.ref.t, '마지막 보스가 첫 보스보다 길다');
 }
 
 console.log(fail ? `\nFAILED ${fail} (passed ${pass})` : `\nOK — ${pass} checks (${((performance.now() - T0) / 1000).toFixed(1)}s)`);
