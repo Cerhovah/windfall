@@ -645,10 +645,16 @@ section("전체 지도의 '?'");
   ok(!map.seenAt(P.x, P.z) && one('camp06').found === false && one('camp06').icon !== '?', 'nothing is shown under the fog');
   map.reveal(P.x, P.z, 40); map.reveal(Q.x, Q.z, 40);
   const a = one('camp06'), b = one('chest01');
-  ok(a.found && a.icon === '?' && tip(a) === '? · 모르는 장소 · 권장 레벨 ' + P.level, `a place on known ground that was not visited: "${tip(a)}"`);
+  ok(a.found && a.icon === '?' && tip(a) === '? · 모르는 장소(버거움) · 권장 레벨 ' + P.level && tip(b) === '? · 모르는 장소 · 권장 레벨 ' + Q.level, `a place on known ground that was not visited: "${tip(a)}"`);
   ok(![a, b].some((o) => [o.name, o.label, o.hint, o.type].some((t) => t && (t.includes(P.name) || t.includes(Q.name) || /야영지|상자|camp|chest/.test(t)))) && a.color !== '#b5533a' && a.id !== 'camp06', 'its name, kind and reward stay hidden');
   ok(a.color === '#e0523f' && b.color === '#c9c3b8' && b.level - 1 < UNK_HARD, 'coloured like the compass: red five or more levels above, plain below that');
   ok(map.pois().every((o) => o.icon !== '?' || Number.isFinite(o.level)), 'every ? has its level as text');
+  { // the legend in screens.js: one line per type, colour and name of the first place of that type
+    const legend = () => map.pois().find((o) => o.type === 'unknown');
+    ok(legend().color === '#c9c3b8' && legend().label === '모르는 장소', 'legend: the plain ? stands for unknown places, not the red one');
+    const list = map._poiList; map._poiList = function () { return list.call(this).filter((o) => o.id === 'camp06' || o.id === 'chest01').sort((x, y) => (y.id === 'camp06') - (x.id === 'camp06')); };
+    ok(legend().color === '#c9c3b8', 'also when a hard place comes first in the table'); map._poiList = list;
+  }
   st().ripen = P.level; ok(one('camp06').color === '#c9c3b8', 'at its own level it is plain');
   game.sys.pois._discover(P); ok(one('camp06').icon !== '?' && one('camp06').name === P.name && one('camp06').id === 'camp06', 'once discovered it is an ordinary icon');
   const story = newState('', 'story'); game.loadState(story); game.mode = 'play'; map.reveal(P.x, P.z, 40);

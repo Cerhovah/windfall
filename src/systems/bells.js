@@ -782,5 +782,5 @@ function regionReach(R, T) {
 /** 자유 탐험의 물결이 가는 거리와 지나갈 칸을 불러올 때 재 둔다: 불을 붙이는 프레임에 지역 지도(65,536칸)를 훑으면 5~11 ms 걸린다. 지도는 바뀌지 않아 한 번이면 된다. */
 function prepareWave(R, T) {
   T.reach = Math.max(BEACON_FULL.radius, regionReach(R, T));
-  T.texels = R._waveTexels?.({ id: T.region, x: T.center.x, z: T.center.z, maxRadius: T.reach }) || null;
+  try { T.texels = R._waveTexels?.({ id: T.region, x: T.center.x, z: T.center.z, maxRadius: T.reach }) || null; } catch (_) { T.texels = null; } // 없으면 물결이 첫 걸음에 스스로 고른다
 }
