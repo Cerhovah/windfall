@@ -133,13 +133,12 @@ export class Game {
       r.compile?.(scene, cam);
       r.render(scene, cam);
       // below ground: the outdoor world never draws there, so it needs no second set of programs
-      const below = scene.children.filter((o) => !o.isLight && !OUTDOOR_ONLY.test(o.name));
+      this._compileBelow();
       for (const o of scene.children) if (!o.isLight && OUTDOOR_ONLY.test(o.name)) { const v = o.visible; o.visible = false; undo.push(() => { o.visible = v; }); }
       // the shadow pass does not read the fog: once was enough
       const sm = r.shadowMap;
       if (sm) { const auto = sm.autoUpdate; sm.autoUpdate = false; undo.push(() => { sm.autoUpdate = auto; }); }
       scene.fog = new THREE.FogExp2(0x16151b, 0.045);
-      for (const o of below) r.compile?.(o, cam, scene);
       r.render(scene, cam);
       return true;
     } catch (e) { console.error('[prewarm]', e); return false; }
@@ -147,6 +146,14 @@ export class Game {
       while (undo.length) { try { undo.pop()(); } catch (e) { console.error('[prewarm undo]', e); } }
       this.prewarmMs = Math.round(performance.now() - t0); // dev: how long the loading screen waited for it
     }
+  }
+
+  /** Queue the dungeon's programs: the same materials under its fog, without what is only ever drawn outdoors. The scene's own fog is back afterwards. */
+  _compileBelow() {
+    const scene = this.scene, fog = scene.fog;
+    if (!this.renderer?.compile || fog?.isFogExp2) return; // already below ground: the plain compile did it
+    scene.fog = new THREE.FogExp2(0x16151b, 0.045);
+    try { for (const o of scene.children) if (!o.isLight && !OUTDOOR_ONLY.test(o.name)) this.renderer.compile(o, this.camera, scene); } finally { scene.fog = fog; }
   }
 
   /** The graphics driver can take the context away (sleep, driver update, too many tabs): wait with a message instead of a black screen. */
@@ -244,7 +251,8 @@ export class Game {
     this.events.emit('game:play', {});
     // Pooled effects (elite name tags and markers, drop pillars, weapon-skill sparks...) sit invisible in the scene until first used;
     // without this each first use links its shader program on that frame (a one-off 10-50 ms hitch in the middle of a fight).
-    try { this.renderer.compile(this.scene, this.camera); } catch (_) { /* no GL context (tests) */ }
+    // Both fogs again: a mode may swap materials after the loading screen (the open world's hearths), and those were not there to be prewarmed.
+    try { this.renderer.compile(this.scene, this.camera); this._compileBelow(); } catch (_) { /* no GL context (tests) */ }
     this.requestLock();
   }
 

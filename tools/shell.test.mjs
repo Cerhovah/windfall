@@ -319,6 +319,19 @@ section('prewarm leaves everything as it was');
   W = build(); const back = revealAll(W.sc); ok(W.auto.visible === true, 'revealed'); back(); ok(W.auto.visible === false, 'the accessor answers again');
 }
 
+section('starting to play: the programs of materials a mode swapped in, under both fogs');
+{
+  const { g } = shell(); const sc = g.scene, fog = sc.fog = new THREE.Fog(0x112233, 5, 90), calls = [];
+  const mesh = (name) => Object.assign(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()), { name });
+  sc.add(mesh('hearth'), mesh('sky.dome'), new THREE.PointLight());
+  Object.assign(g, { rig: { snap() {} }, events: { emit() {} }, requestLock() {}, renderer: { compile(o) { calls.push(`${o.name || o.type}:${sc.fog.type || (sc.fog.isFogExp2 ? 'exp2' : 'linear')}`); } } });
+  g.ui.setScreen = () => {}; g.mode = 'title'; g.startPlay();
+  ok(g.mode === 'play' && calls.length === 2 && /^Scene:/.test(calls[0]) && /^hearth:/.test(calls[1]) && calls[0].split(':')[1] !== calls[1].split(':')[1], 'the whole scene outdoors, then what is seen below ground under its own fog: ' + calls.join(', '));
+  ok(sc.fog === fog, 'the outdoor fog is back');
+  g.renderer.compile = () => { if (sc.fog !== fog) throw new Error('lost'); }; g.startPlay(); ok(sc.fog === fog, 'also when compiling fails');
+  sc.fog = new THREE.FogExp2(1, 0.05); calls.length = 0; g.renderer.compile = (o) => calls.push(o.type); g.startPlay(); ok(calls.length === 1, 'loading below ground: once is enough');
+}
+
 section('context loss');
 {
   const { g, log, canvas } = shell();
