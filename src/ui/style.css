@@ -10,6 +10,8 @@
   --bone: #d6d0c4;
   --bone-soft: #a19b90;
   --bone-faint: #6d6860;
+  /* 바탕 없이 떠 있는 HUD 글자의 테두리: 흰 바닥(뿌리의 방, 눈밭) 위에서도 읽힌다 */
+  --hud-edge: 1px 0 1px rgba(0, 0, 0, .9), -1px 0 1px rgba(0, 0, 0, .9), 0 1px 1px rgba(0, 0, 0, .9), 0 -1px 1px rgba(0, 0, 0, .9), 0 0 4px #000, 0 0 8px rgba(0, 0, 0, .75);
   --earth: #5d5a4c;
   --moss: #4e5a49;
   --ember: #ff7a2a;
@@ -72,9 +74,9 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 
 /* interaction prompt */
 /* 보스 막대(두 번째 막대까지) 위에 앉는다 */
-#prompt { position: absolute; left: 50%; bottom: max(24%, calc(150px + 40px * var(--tb))); transform: translateX(-50%); background: rgba(12, 12, 14, .82); color: var(--bone); padding: 6px 16px; border: 1px solid #3a3936; font-size: max(12px, calc(16px * var(--ts))); display: none; }
+#prompt { position: absolute; left: 50%; bottom: max(24%, calc(150px + 40px * var(--tb))); transform: translateX(-50%); background: rgba(12, 12, 14, .82); color: var(--bone); padding: 6px 16px; border: 1px solid #3a3936; font-size: max(12px, calc(16px * var(--ts))); display: none; width: max-content; max-width: min(92vw, calc(860px * var(--tb))); text-align: center; word-break: keep-all; }
 #prompt.show { display: block; animation: toastIn .2s; }
-#prompt .more { display: block; margin-top: 3px; font-size: max(12px, calc(12px * var(--ts))); color: var(--bone-soft); text-align: center; white-space: nowrap; }
+#prompt .more { display: block; margin-top: 3px; font-size: max(12px, calc(12px * var(--ts))); color: var(--bone-soft); text-align: center; }
 
 /* banner (화 시작·끝) */
 /* 화면 가운데를 가리지 않게 나침반 아래에 작게 띄운다 */
@@ -128,7 +130,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 @keyframes hudFlash { 0% { opacity: 1; } 100% { opacity: 0; } }
 
 .hud-tl { position: absolute; left: 26px; top: 22px; display: flex; flex-direction: column; gap: 5px; }
-.hud-name { font-family: var(--serif); font-size: max(12px, calc(17px * var(--ts))); letter-spacing: 3px; color: var(--bone); text-shadow: 0 1px 3px #000; margin-bottom: 2px; }
+.hud-name { font-family: var(--serif); font-size: max(12px, calc(17px * var(--ts))); letter-spacing: 3px; color: var(--bone); text-shadow: var(--hud-edge); margin-bottom: 2px; }
 .hud-row { display: flex; align-items: center; gap: 10px; }
 .hud-row.sugar .lbl { font-size: max(12px, calc(11px * var(--ts))); color: #b9a3ff; letter-spacing: 1px; width: 28px; }
 .hud-bar { position: relative; height: 9px; width: 220px; background: rgba(10, 10, 12, .72); border: 1px solid rgba(160, 150, 140, .28); overflow: hidden; transition: width .4s; }
@@ -144,14 +146,14 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-bar.sg .fill { background: linear-gradient(90deg, #5b3ab8, #8a5cff); transition: width .6s; }
 .hud-bar.sg.hi .fill { box-shadow: 0 0 8px #8a5cff; }
 .hud-bar.sg .mk { width: 1px; background: rgba(207, 227, 255, .25); }
-.hud-num { font-family: var(--mono); font-size: max(12px, calc(12px * var(--ts))); color: var(--bone-soft); text-shadow: 0 1px 2px #000; }
+.hud-num { font-family: var(--mono); font-size: max(12px, calc(12px * var(--ts))); color: var(--bone); text-shadow: var(--hud-edge); }
 .hud-num.sg { color: #b9a3ff; }
 
 .hud-bl2 { position: absolute; left: 26px; bottom: 24px; display: flex; align-items: flex-end; gap: 16px; }
 .hud-wslot { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .hud-weapon { width: 62px; height: 62px; border: 1px solid rgba(160, 150, 140, .35); background: rgba(10, 10, 12, .66); display: flex; align-items: center; justify-content: center; }
 .hud-weapon svg { width: 48px; height: 48px; }
-.hud-weapon-nm { font-size: max(12px, calc(11px * var(--ts))); color: var(--bone-soft); letter-spacing: 1px; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.hud-weapon-nm { font-size: max(12px, calc(11px * var(--ts))); color: var(--bone); letter-spacing: 1px; text-shadow: var(--hud-edge); white-space: nowrap; }
 .hud-skills { display: flex; gap: 8px; }
 .hud-skill { position: relative; width: calc(46px * var(--tb)); height: calc(46px * var(--tb)); }
 .hud-skill svg { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -165,16 +167,18 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-skill.maleum.ready .rg-bg { stroke: var(--sys); filter: drop-shadow(0 0 3px rgba(138, 92, 255, .8)); }
 .hud-skill.maleum .sk-nm { color: var(--sys); font-family: var(--mono); }
 .hud-items { display: flex; flex-direction: column; gap: 4px; }
-.hud-flask { display: flex; align-items: center; gap: 6px; font: max(12px, calc(13px * var(--ts))) var(--mono); color: var(--bone); }
-.hud-flask .ic { width: 10px; height: 16px; border: 1px solid #9aa4a8; border-radius: 2px 2px 4px 4px; background: linear-gradient(transparent 35%, rgba(170, 190, 196, .55) 35%); }
-.hud-flask.empty { opacity: .45; }
-.hud-quick { display: flex; align-items: center; gap: 6px; font-size: max(12px, calc(12px * var(--ts))); color: var(--bone-soft); }
-.hud-quick.none, .hud-quick.zero { opacity: .35; }
+.hud-flask { display: flex; align-items: center; gap: 6px; font: max(12px, calc(13px * var(--ts))) var(--mono); color: var(--bone); text-shadow: var(--hud-edge); }
+.hud-flask .ic { width: 10px; height: 16px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .7); border: 1px solid #9aa4a8; border-radius: 2px 2px 4px 4px; background: linear-gradient(transparent 35%, rgba(170, 190, 196, .55) 35%); }
+.hud-flask.empty { opacity: .65; }
+.hud-quick { display: flex; align-items: center; gap: 6px; font-size: max(12px, calc(12px * var(--ts))); color: var(--bone); text-shadow: var(--hud-edge); }
+.hud-quick.none, .hud-quick.zero { opacity: .6; }
 .hud-skill.closed { opacity: .25; }
+/* 셋째 칸(마름 스킬)은 이야기 모드에만 있다 */
+.hud.open .hud-skill.maleum { display: none; }
 .hud-quick.none .nm::before { content: '빈손'; }
 
 .hud-oil { position: absolute; right: 28px; bottom: 26px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.hud-oil .lbl { font-size: max(12px, calc(12px * var(--ts))); color: var(--bone-soft); display: flex; align-items: center; gap: 6px; letter-spacing: 1px; }
+.hud-oil .lbl { font-size: max(12px, calc(12px * var(--ts))); color: var(--bone); text-shadow: var(--hud-edge); display: flex; align-items: center; gap: 6px; letter-spacing: 1px; }
 .hud-oil .flame { width: 7px; height: 11px; border-radius: 50% 50% 40% 40%; background: #55504a; }
 .hud-oil.lit .flame { background: radial-gradient(circle at 50% 70%, #ffd2a0, var(--ember) 60%, transparent 70%); box-shadow: 0 0 8px var(--ember); }
 .hud-bar.oil { width: 140px; height: 5px; }
@@ -185,28 +189,32 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 /* bottom 112px: clear of the bottom-left block (health, flask, skill slots: top edge at 104px) at 1280 wide */
 .hud-boss { position: absolute; left: 50%; bottom: 112px; width: min(720px, 70vw); transform: translateX(-50%); opacity: 0; transition: opacity .6s; text-align: left; }
 .hud-boss.on { opacity: 1; }
-.hud-boss .nm { font-family: var(--serif); font-size: max(12px, calc(17px * var(--ts))); letter-spacing: 4px; color: var(--bone); text-shadow: 0 1px 4px #000; margin-bottom: 5px; }
+.hud-boss .nm { font-family: var(--serif); font-size: max(12px, calc(17px * var(--ts))); letter-spacing: 4px; color: var(--bone); text-shadow: var(--hud-edge); margin-bottom: 5px; }
 .hud-bar.boss { width: 100%; height: 8px; }
 .hud-bar.boss .fill { background: linear-gradient(#8a2a22, #5e1a16); }
 .hud-bar.boss .lag { background: rgba(214, 208, 196, .3); }
 .hud-boss.harvest .hud-bar.boss .fill { background: linear-gradient(90deg, #5b3ab8, #cfe3ff); }
-.hud-boss .sub { font: max(12px, calc(12px * var(--ts))) var(--mono); color: var(--bone-soft); margin-top: 4px; text-align: right; }
+.hud-boss .sub { font: max(12px, calc(12px * var(--ts))) var(--mono); color: var(--bone); text-shadow: var(--hud-edge); margin-top: 4px; text-align: right; }
 .hud-boss.harvest .sub { color: var(--sys); }
-.hud-boss .nm .lb { font: max(12px, calc(11px * var(--ts))) var(--mono); letter-spacing: 1px; color: var(--bone-soft); margin-left: 12px; }
+.hud-boss .nm .lb { font: max(12px, calc(11px * var(--ts))) var(--mono); letter-spacing: 1px; color: var(--bone); margin-left: 12px; }
 .hud-boss.harvest .nm .lb { color: var(--sys); }
 .hud-bar.bpoise { width: 100%; height: 3px; margin-top: 2px; border-color: rgba(160, 150, 140, .18); }
 .hud-bar.bpoise .fill { background: linear-gradient(90deg, #6e6658, #b9ae98); }
 .hud-boss.broken .hud-bar.bpoise .fill { background: #d6d0c4; animation: exBlink .4s steps(2) infinite; }
 .hud-boss-sub { margin-top: 6px; width: 46%; }
-.hud-boss-sub .nm2 { font: max(12px, calc(12px * var(--ts))) var(--serif); letter-spacing: 3px; color: var(--bone-soft); margin-bottom: 3px; }
+.hud-boss-sub .nm2 { font: max(12px, calc(12px * var(--ts))) var(--serif); letter-spacing: 3px; color: var(--bone); text-shadow: var(--hud-edge); margin-bottom: 3px; }
 .hud-bar.boss2 { width: 100%; height: 5px; }
 .hud-bar.boss2 .fill { background: linear-gradient(#7a3a2a, #4e2218); }
 
 .hud-tr { position: absolute; right: 26px; top: 22px; max-width: 340px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .hud-quota { font: max(12px, calc(12px * var(--ts))) var(--mono); color: var(--sys); background: var(--sys-bg); border: 1px solid rgba(143, 166, 200, .45); padding: 4px 10px; }
 .hud-quota:empty { display: none; }
-.hud-quest { background: rgba(10, 10, 12, .62); border-left: 2px solid #5a5853; padding: 8px 12px; font-size: max(12px, calc(14px * var(--ts))); color: var(--bone); }
+.hud-quest { background: rgba(10, 10, 12, .62); border-left: 2px solid #5a5853; padding: 8px 12px; font-size: max(12px, calc(14px * var(--ts))); color: var(--bone); word-break: keep-all; overflow-wrap: break-word; }
 .hud-quest:empty { display: none; }
+/* 목표 줄의 토막: 저마다 앞에 점을 달고 왼쪽으로 한 칸 당긴다. 줄 맨 앞에 온 점은 잘려 보이지 않는다. */
+.hud-quest .ow-next { display: flex; flex-wrap: wrap; margin-left: -1em; clip-path: inset(0 0 0 .8em); }
+.hud-quest .ow-next > span { position: relative; padding-left: 1em; }
+.hud-quest .ow-next > span + span::before { content: '·'; position: absolute; left: .36em; }
 .hud-quest .qt { font-size: max(12px, calc(12px * var(--ts))); color: var(--bone-soft); letter-spacing: 2px; margin-bottom: 2px; }
 .hud-compass { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: 420px; height: calc(38px * var(--tb)); overflow: hidden;
   background: linear-gradient(90deg, transparent, rgba(10, 10, 12, .6) 18%, rgba(10, 10, 12, .6) 82%, transparent); border-bottom: 1px solid rgba(160, 150, 140, .22); }
@@ -220,6 +228,8 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-compass .mark.nav.unk { font-size: max(12px, calc(12px * var(--ts))); top: calc(5px * var(--tb)); font-weight: 700; opacity: .5; }
 .hud-compass .note { position: absolute; left: 0; right: 0; bottom: 0; height: calc(14px * var(--tb)); line-height: calc(14px * var(--tb)); text-align: center; font-size: max(12px, calc(10.5px * var(--ts))); letter-spacing: .5px; color: var(--bone); white-space: nowrap; overflow: hidden; }
 .hud-compass .center { position: absolute; left: 50%; top: calc(19px * var(--tb)); width: 1px; height: calc(5px * var(--tb)); background: var(--bone-soft); }
+/* 좁은 창: 목표 칸이 나침반 오른쪽 끝을 덮지 않게 그 아래로 내린다(목표 칸은 340px, 나침반은 420px까지 넓어진다) */
+@media (max-width: 1160px) { .hud-tr { top: calc(20px + 38px * var(--tb)); } .hud-loot { top: max(36%, calc(140px + 145px * var(--tb))); } #ui .ow-hint { top: calc(32px + 150px * var(--tb)); } #ui:has(.ow-hint.on) #toasts, #ui:has(.ow-hint.on) .hud-loot { top: calc(60px + 215px * var(--tb)); } }
 /* 자유 탐험: 이야기 전용 표시를 가린다 */
 .hud.open .hud-row.sugar, .hud.open .hud-quota { display: none; }
 .hud-lock { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
@@ -265,7 +275,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .mr-whisper.on { opacity: .75; }
 
 /* 상태창(§5.1) */
-.mr-status { font-family: var(--mono); color: var(--sys); background: var(--sys-bg); border: 1px solid var(--sys-line); padding: 14px 18px; font-size: 15px; line-height: 1.65; min-width: min(560px, 90vw); text-shadow: 0 0 5px rgba(207, 227, 255, .2); }
+.mr-status { font-family: var(--mono); color: var(--sys); background: var(--sys-bg); border: 1px solid var(--sys-line); padding: 14px 18px; font-size: max(12px, calc(15px * var(--ts))); line-height: 1.65; min-width: min(560px, 90vw); text-shadow: 0 0 5px rgba(207, 227, 255, .2); }
 .mr-status .mr-title { color: #e8f1ff; }
 .mr-status .mr-rule { border-top: 1px solid rgba(143, 166, 200, .45); margin: 6px 0; }
 .mr-status .mr-row { display: flex; flex-wrap: wrap; gap: 4px 26px; }
@@ -377,3 +387,42 @@ body #wf-combat-fx .wf-cue { font-size: max(12px, calc(20px * var(--ts))); }
 body #wf-combat-fx .wf-cue.warn { font-size: max(12px, calc(15px * var(--ts))); }
 body #wf-combat-fx .wf-combo { font-size: max(12px, calc(14px * var(--ts))); }
 body #wf-combat-fx .wf-combo b { font-size: max(12px, calc(30px * var(--ts))); }
+
+/* 쉼터에서 여는 창(레벨 업·숙성·계약·특기, stats.js가 넣는 .wf-*): 색은 그 파일 것이고 글자 크기만 설정을 따른다 */
+#ui .wf-sys { font-size: max(12px, calc(14px * var(--ts))); width: min(calc(780px * var(--tb)), 94vw); word-break: keep-all; }
+#ui .wf-sys h3 { font-size: max(12px, calc(15px * var(--ts))); }
+#ui .wf-sys.wf-level { width: min(calc(640px * var(--tb)), 94vw); }
+#ui .wf-sys.wf-level h3 { font-size: max(12px, calc(20px * var(--ts))); }
+#ui .wf-sys.wf-level .wf-lv { font-size: max(12px, calc(17px * var(--ts))); }
+#ui .wf-sys.wf-level .wf-dim { font-size: max(12px, calc(13px * var(--ts))); }
+#ui .wf-btn { font-size: max(12px, calc(13px * var(--ts))); }
+#ui .wf-cell { font-size: max(12px, calc(12px * var(--ts))); }
+#ui .wf-cell .k, #ui .wf-cell .b { font-size: max(12px, calc(10px * var(--ts))); }
+#ui .wf-cell.name .ch { font-size: max(12px, calc(22px * var(--ts))); }
+#ui .wf-perkcell .nm { font-size: max(12px, calc(14px * var(--ts))); }
+#ui .wf-perkcell .b { font-size: max(12px, calc(12px * var(--ts))); }
+#ui .wf-statcell { font-size: max(12px, calc(14px * var(--ts))); }
+#ui .wf-statcell .nm { font-size: max(12px, calc(15px * var(--ts))); }
+#ui .wf-sys.wf-level .wf-statcell .b { font-size: max(12px, calc(12.5px * var(--ts))); }
+#ui .wf-tag { font-size: max(12px, calc(11px * var(--ts))); }
+/* 길어서 넘겨 보는 창은 막대가 언제나 보인다 */
+#ui .wf-sys::-webkit-scrollbar { width: 11px; }
+#ui .wf-sys::-webkit-scrollbar-thumb { background: rgba(160, 170, 190, .55); }
+#ui .wf-sys::-webkit-scrollbar-track { background: rgba(255, 255, 255, .07); }
+/* 계약 창: 신마다 스킬·금기·저주 두 줄. 닫기 줄은 창 아래에 붙는다 */
+#ui .wf-contract .wf-god { margin: 0; }
+#ui .wf-contract .wf-god + .wf-row { margin-top: 12px; }
+#ui .wf-contract > .wf-row:last-child { position: sticky; bottom: -18px; margin: 0 -22px -18px; padding: 8px 22px 12px; background: #080a10; }
+/* 레벨 업 창에 고를 특기가 있으면 능력치 옆에 나란히 놓는다(아래에 두면 낮은 화면에서 보이지 않는다).
+   특기는 되돌릴 수 없으므로, 능력치를 거듭 누르던 손이 새로 생긴 카드를 누르지 않게 처음 0.7초는 눌리지 않는다. */
+#ui .wf-sys.wf-level:has(> .wf-perks) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: 18px; align-content: start; width: min(calc(980px * var(--tb)), 94vw); }
+#ui .wf-sys.wf-level:has(> .wf-perks) > * { grid-column: 1 / -1; }
+#ui .wf-sys.wf-level:has(> .wf-perks) > .wf-line { grid-column: 1; grid-row: 4; }
+#ui .wf-sys.wf-level:has(> .wf-perks) > .wf-line.wf-dim, #ui .wf-sys.wf-level > .wf-rule:has(+ .wf-line + .wf-perks) { display: none; }
+#ui .wf-sys.wf-level > .wf-line:has(+ .wf-perks) { grid-column: 2 !important; color: #e0b25a; }
+#ui .wf-sys.wf-level:has(> .wf-perks) > .wf-stats { grid-column: 1; grid-row: 5; }
+#ui .wf-sys.wf-level > .wf-perks { grid-column: 2 !important; grid-row: 5; grid-template-columns: minmax(0, 1fr); align-content: start; animation: wfPerkIn .7s ease-out; }
+#ui .wf-sys.wf-level > .wf-perks .wf-perkcell { min-height: 0; border-color: #e0b25a; }
+@keyframes wfPerkIn { 0% { opacity: 0; pointer-events: none; } 99% { opacity: 1; pointer-events: none; } 100% { pointer-events: auto; } }
+/* 창이 열려 있는 동안 첫 조작 안내가 창을 덮지 않는다 */
+#ui:has(#modal-layer.show) .ow-hint { visibility: hidden; }
