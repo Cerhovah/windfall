@@ -246,7 +246,7 @@ section('prompt: a broken enemy with nothing else in reach');
   g.input.bindings.interact = ['KeyE']; g.input.pressedThisFrame.add('KeyE');
   g.sys.enemies.findExecutable = () => ({ broken: true }); g._interactables();
   ok(/마무리 일격/.test(log.prompt.at(-1)) && opened === 0, 'beside a chest: the blow first');
-  g.player.state = 'locked'; g._interactables(); ok(opened === 0, 'also for the moment the player cannot move: E does not slip through to the chest'); g.player.state = 'ground';
+  g.player.state = 'locked'; g.player.speed = 0; g._interactables(); ok(opened === 0 && /마무리 일격/.test(log.prompt.at(-1)), 'also for the moment the player cannot move: E does not slip through to the chest'); g.player.state = 'ground';
   g.sys.enemies.findExecutable = () => null; g._interactables();
   ok(/상자를 연다/.test(log.prompt.at(-1)) && opened === 1, 'then the chest');
 }
