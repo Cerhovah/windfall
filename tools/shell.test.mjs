@@ -324,8 +324,7 @@ section('one slot in two tabs');
   ({ g, t } = begin()); OTHER.writeSlot(1, make(99, 2000));
   g.mode = 'title'; g._applyStateToWorld = () => {}; g.setMode = () => {}; g.newGame(1, '새', { mode: 'open' });
   ok(g.save() === true && main().name === '새', 'a new game chosen on the title replaces the slot');
-  OTHER.claimSlot(1); OTHER.writeSlot(1, make(99, 2000)); g.mode = 'play'; g.newGame(1, '다음', { mode: 'open' });
-  ok(g.save() === false && main().salt === 99, 'the next cycle of a running game does not');
+  OTHER.claimSlot(1); OTHER.writeSlot(1, make(99, 2000)); for (const m of ['play', 'paused', 'cutscene']) { g.mode = m; g.newGame(1, '다음', { mode: 'open' }); ok(g.save() === false && main().salt === 99, `the next cycle of a running game does not (${m})`); }
   ({ g, t } = begin()); OTHER.writeSlot(2, make(1, 1)); ok(g.save() === true, 'another slot does not matter');
   OTHER.deleteSlot(1); g.state.salt = 21; ok(!takenElsewhere(1) && g.save() === true && main().salt === 21, 'an emptied slot has nothing to lose: saved again');
   // looking is not playing

@@ -354,7 +354,7 @@ export class Game {
   newGame(slot, name = '', opts = {}) {
     const mode = opts.mode || (this.mode === 'play' && this.state?.mode ? this.state.mode : 'open');
     // chosen at the title: the slot is this page's from now on. The next cycle of a running game keeps to the rule of save() instead.
-    if (this.mode !== 'play' || slot !== this.slot) this._takeSlot(slot);
+    if (this.mode === 'title' || this.mode === 'loading' || slot !== this.slot) this._takeSlot(slot);
     this.slot = slot;
     this.state = newState(name || (mode === 'open' ? '여행자' : ''), mode);
     this._applyStateToWorld(true);
