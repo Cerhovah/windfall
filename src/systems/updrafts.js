@@ -134,6 +134,8 @@ export const updrafts = {
     if (!on && this.mesh) this.mesh.visible = false;
     this._seeT = 0; this._hopY = null;
   },
+  /** 새 놀이·불러오기: 도움말 간격과 뜀을 처음으로 되돌린다. */
+  reset() { this._tipT[0] = this._tipT[1] = 0; this._seeT = 0; this._hopY = null; },
   setVisible(on) { if (this.mesh && !on) this.mesh.visible = false; this._seeT = 0; },
   drawCalls() { return this.mesh ? 1 : 0; },
 

@@ -336,6 +336,7 @@ export const poisSystem = {
   onSave(state) { this._all(state); },
   _resetLive() {
     this.live.clear(); this._owner.clear(); this.trial = null; this._bossGroup = null;
+    updrafts.reset();
     this._refreshMarks(); this._trialMarker(null);
     this._scanT = 0; this._beamT = 0; this._markT = 0;
     this._markers(true);

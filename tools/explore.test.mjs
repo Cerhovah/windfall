@@ -304,6 +304,8 @@ section('솟는 바람: 자리 규칙');
   reset();
   at(V.x, V.z); S.update(0.5, game); S.update(0.5, game);
   ok(cues.filter((c) => /솟는 바람/.test(c.t)).length === 1 && !/[A-Z]|Space/.test(cues.find((c) => /솟는 바람/.test(c.t)).t), '처음 만나면 타는 법을 한 번 알려 준다(키 이름은 적지 않는다)');
+  reset(); at(V.x, V.z); S.update(0.1, game);
+  ok(cues.filter((c) => /솟는 바람/.test(c.t)).length === 1, '새 놀이를 시작하면 곧바로 다시 알려 준다');
 }
 
 // ---- 실제 Walker 로 탄다
