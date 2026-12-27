@@ -35,10 +35,12 @@ export function rawKey(code) {
 }
 /** 지금 그 동작에 묶인 키 이름. 묶인 키가 없으면 ''. */
 export function keyOf(game, action) {
+  const B = game?.input?.bindings;
+  if (B && !B[action]?.[0]) return ''; // keyLabel은 묶인 키가 없으면 '없음'을 준다: 글 속에 '등불(없음)'이라고 쓰지 않는다
   let k = null;
   try { k = game?.keyLabel?.(action); } catch (_) { k = null; }
   if (typeof k === 'string' && k) return k;
-  return rawKey(game?.input?.bindings?.[action]?.[0]);
+  return rawKey(B?.[action]?.[0]);
 }
 
 /** 내려찍기를 쓸 수 있는 몸인가(전투 쪽이 player.canPlunge나 TUNING.combat.plunge를 둘 때만). */
