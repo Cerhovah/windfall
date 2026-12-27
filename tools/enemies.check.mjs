@@ -1640,15 +1640,16 @@ const flatSite = (() => { // 둘레 20 m가 가장 평평한 곳
     const a = RANGED[kind];
     ok(a.windup === wu && a.minRange === lo && a.reach === hi && !a.unparryable && a.tells.flash, `${kind}.${a.id}: 예비동작 ${wu}초, ${lo}~${hi} m, 튕겨낼 수 있다`);
     ok(!ENEMIES[kind].attacks.some((x) => x.tags.includes('ranged')), kind + ': 이야기 모드가 쓰는 공격 목록에는 없다');
-    let minLead = 9, hitN = 0, n = 0, lateS = 9;
+    let minLead = 9, still = 0, hitN = 0, n = 0, lateS = 9;
     for (const d0 of [lo + 0.2, (lo + hi) / 2, hi - 0.3]) for (const sp of [0, 4.2, 6.8, -2.2]) {
       const r = shoot(kind, d0, sp); n++;
       ok(r.did && shotAt >= wu - 0.02, `${kind}: ${d0.toFixed(1)} m ${sp} m/s 쏜다(${shotAt.toFixed(2)}초)`);
       lateS = Math.min(lateS, shotAt - soundAt);
-      if (hitAt >= 0) { hitN++; minLead = Math.min(minLead, hitAt - flashAt); if (flashAt < 0) minLead = 0; }
+      if (hitAt >= 0) { hitN++; minLead = Math.min(minLead, hitAt - flashAt); if (flashAt < 0) minLead = 0; if (sp === 0) still = Math.max(still, hitAt - flashAt); }
     }
     ok(hitN >= n * 0.7, `${kind}: 곧게 움직이는 상대는 대개 맞는다 (${hitN}/${n})`);
     ok(minLead >= 0.38, `${kind}: 섬광이 접촉보다 0.38초 이상 앞선다 (${minLead.toFixed(2)})`);
+    ok(still > 0 && still <= 0.46, `${kind}: 서 있는 상대에게는 거리와 상관없이 섬광 0.40초 뒤에 닿는다(가까운 포물선 포함, 가장 긴 간격 ${still.toFixed(2)})`);
     ok(lateS >= 0.38, `${kind}: 쏘기 0.4초 전에 소리가 난다 (${lateS.toFixed(2)})`);
     reset(); const e = E.spawn(kind, HX, HZ + 9, { aggro: true, noBurrow: true, affixes: false }); E.update(0, game); e.atkCd = e.shotCd = 0;
     const can = (d, set) => { e.attack = null; e.atkPhase = null; e.shooter = false; e.shotCd = e.atkCd = 0; E.tokens.clear(); E._go(e, 'strafe'); const undo = set?.(); const r = E._tryShot(e, p, d); e.attack = null; e.atkPhase = null; undo?.(); return r; };

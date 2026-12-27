@@ -32,6 +32,10 @@ const LUNGE_DIST = 2.5;
 const CLOSE_MAX = 6.8;
 /** 닿을 길이 없는 상대(자유 탐험): 이만큼 나아가지 못하면(초) 물러나 r 거리에서 지켜본다. 플레이어가 moved(m)만큼 움직이거나 retry(초)가 지나면 다시 다가간다. back: 가장 가까웠던 때보다 이만큼(m) 멀어졌으면 거기서부터 새로 잰다. */
 const NOWAY = { after: 4, r: [6, 8], moved: 2.5, retry: 14, again: 2, back: 3 };
+/** 포물선으로 던진 것이 나는 시간의 범위(초). 가까워도 이보다 빨리 닿지 않는다. */
+const ARC_T = [0.6, 1.25];
+/** 투사체가 수평으로 나아가는 빠르기. dx: 손끝에서 상대까지의 수평 거리 */
+const shotV = (P, dx) => { dx = Math.max(0.3, dx); return P.arc ? dx / clamp(dx / P.speed, ARC_T[0], ARC_T[1]) : P.speed; };
 const MELEE_KINDS = new Set(['light', 'heavy', 'run', 'roll', 'plunge', 'counter', 'charge', 'melee']);
 
 const _m = new THREE.Matrix4(), _ml = new THREE.Matrix4(), _q = new THREE.Quaternion(), _eu = new THREE.Euler();
@@ -1603,7 +1607,7 @@ export const enemiesSystem = {
   /** 활성 시작부터 플레이어에 닿기까지의 예상 시간(초). 제자리 공격(이동 ≤1.2)은 0. */
   _contactDelay(e, a) {
     const p = this.game.player;
-    if (p && a.proj) return Math.max(0, hyp(p.pos.x - e.pos.x, p.pos.z - e.pos.z) - a.proj.r - PLAYER_R - e.radius - 0.2) / a.proj.speed; // 날아가는 시간(손끝에서 몸까지)
+    if (p && a.proj) { const dx = hyp(p.pos.x - e.pos.x, p.pos.z - e.pos.z) - e.radius - 0.2; return Math.max(0, dx - a.proj.r - PLAYER_R) / shotV(a.proj, dx); } // 날아가는 시간(손끝에서 몸까지)
     if (!p || !a.move || !(a.move.dist > 1.2) || a.tags.includes('aoe')) return 0;
     const mt = a.move.t || a.active;
     const v = a.move.dist / Math.max(1e-3, mt);
@@ -1621,9 +1625,9 @@ export const enemiesSystem = {
    */
   _retime(e, a, p) {
     const active = e.atkPhase === 'active';
-    const mt = a.proj ? 9 : a.move.t || a.active, v = a.proj ? a.proj.speed : a.move.dist / Math.max(1e-3, mt);
     const reach = (a.proj ? a.proj.r + e.radius + 0.2 : a.tags.includes('charge') ? e.radius + 0.5 : a.range * e.scale) + PLAYER_R;
     const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d = hyp(dx, dz), gap = d - reach;
+    const mt = a.proj ? 9 : a.move.t || a.active, v = a.proj ? shotV(a.proj, d - e.radius - 0.2) : a.move.dist / Math.max(1e-3, mt);
     const c = p.vel && p.state !== 'dodge' && d > 1e-3 ? clamp((p.vel.x * dx + p.vel.z * dz) / d, -CLOSE_MAX, CLOSE_MAX) : 0; // 다가오는 속도(+)
     const left = active ? 0 : Math.max(0, e.windup - e.atkT), rel = Math.max(0.5, v + c);
     let t = left + clamp((gap - c * left) / rel, 0, active ? Math.max(0, mt - e.atkT) : mt);
@@ -2754,7 +2758,7 @@ export const enemiesSystem = {
     let dx = p.pos.x - x, dz = p.pos.z - z;
     const ty = p.pos.y + 1.05 - y;
     let T = Math.max(0.05, hyp(dx, dz) / P.speed);
-    if (P.arc) T = clamp(T, 0.6, 1.25);
+    if (P.arc) T = clamp(T, ARC_T[0], ARC_T[1]);
     if (lead) { dx += clamp(v.x, -CLOSE_MAX, CLOSE_MAX) * lead * T; dz += clamp(v.z, -CLOSE_MAX, CLOSE_MAX) * lead * T; }
     let vx, vy, vz;
     if (P.arc) { vx = dx / T; vz = dz / T; vy = ty / T + 0.5 * P.arc * T; }
