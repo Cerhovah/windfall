@@ -57,7 +57,7 @@ export const B1_RINGS = [
   { r: 34, door: 0, w: 4.2, mid: 46, h: 6, colH: 8 },
   { r: 16, door: Math.PI, w: 4.0, mid: 25, h: 5, colH: 7 },
 ];
-const B1_AHEAD = 0.45;                    // 길 안내 표식이 복도를 따라 앞서 가는 각(rad). 0.5면 안쪽 벽에 붙어 걷는 사람에게 벽을 스치는 직선이 된다
+const B1_STEP = 0.5, B1_SIGHT = 0.6;       // 길목: 문에서부터 거꾸로 B1_STEP(rad)마다 하나씩 선 붙박이 자리. B1_SIGHT 안에 든 것 가운데 가장 먼 것을 가리킨다(0.64를 넘으면 안쪽 벽에 붙어 걷는 사람에게 벽을 스치는 직선이 된다)
 const B1_AT_DOOR = 0.25;                  // 문까지 이만큼 남으면 표식이 문 자체로 간다(rad)
 const B1_INSIDE = 2;                      // 문 표식은 문턱보다 이만큼 안쪽에 둔다(m): 문턱에 두면 표식 위에서 맴돌게 된다
 const B1_FRONT = 4;                       // 문 옆 벽에 가려 안쪽이 곧장 보이지 않으면 문 앞 이만큼(m)에 둔다: 벽 이음매에 걸려 서지 않게
@@ -75,7 +75,7 @@ const GUIDE_SEC = 7, RULE_SEC = 8;
 const OPEN_GUIDE = [
   { text: '벽을 돌아 한가운데 구멍으로 내려간다', label: '아래층으로 내려가는 구멍', way: '다음 길목', door: '안쪽으로 들어가는 문' },
   { text: '바닥의 구멍을 찾아 내려간다', label: '아래층으로 내려가는 구멍' },
-  { text: '선로를 따라 터널 끝 구멍으로 내려간다', label: '터널 끝 · 아래층으로 내려가는 구멍' },
+  { text: '선로를 따라 터널 끝 구멍으로 내려간다', label: '터널 끝 · 아래층으로 내려가는 구멍', way: '터널 입구' },
 ];
 
 export const FLOORS = [
@@ -1197,13 +1197,21 @@ export const abyssSystem = {
     const k = this.zone?.k ?? infoK(g.interior);
     const G = OPEN_GUIDE[k], S = FLOORS[k]?.shaft;
     if (!G || !S) return null;
-    const W = k === 0 ? this._b1Way() : null;
-    if (W) return { k, floor: 1, text: G.text, label: W.door ? G.door : G.way, x: W.x, z: W.z };
+    const W = k === 0 ? this._b1Way() : k === 2 ? this._b3Way(S) : null;
+    if (W) return { k, floor: k + 1, text: G.text, label: W.door ? G.door : G.way, x: W.x, z: W.z };
     return { k, floor: k + 1, text: G.text, label: G.label, x: S.x, z: S.z };
+  },
+  /** B3의 길목: 구멍까지의 직선이 승강장 끝 벽에 막히면 선로 위 터널 입구 {x, z}, 아니면 null(곧장 간다). */
+  _b3Way(S) {
+    const p = this.game.player?.pos, wall = B3O.z - 100.4;
+    if (!p || p.z <= wall) { this._b3On = false; return null; }
+    const at = p.x + ((S.x - p.x) * (wall - p.z)) / (S.z - p.z); // 벽이 선 자리를 지나는 x. 터널은 B3O.x ± 4.3
+    this._b3On = Math.abs(at - B3O.x) > (this._b3On ? 2.6 : 3.4);
+    return this._b3On ? { x: B3O.x, z: wall - 3, door: false } : null;
   },
   /**
    * B1의 다음 길목 {x, z, door} 또는 null(가장 안쪽 벽 안: 구멍이 곧장 보인다).
-   * 지금 복도의 한가운데를 따라 B1_AHEAD 만큼 앞을 가리키고, 문이 가까우면 문을 가리킨다: 문 안쪽까지 곧은 길이 나 있으면 안쪽을,
+   * 지금 복도의 한가운데에 선 붙박이 길목 가운데 곧장 걸어갈 수 있는 가장 먼 것을 가리키므로 걷는 만큼 거리가 준다. 문이 가까우면 문을 가리킨다: 문 안쪽까지 곧은 길이 나 있으면 안쪽을,
    * 벽에 가리면 문 앞을. 짧은 쪽으로 돌고, 복도가 바뀌기 전에는 도는 방향을 바꾸지 않는다(정반대편에서 좌우로 뒤집히지 않게).
    * 문을 지나쳐서 그 방향이 훨씬 먼 길이 되었을 때만 돌아선다. 양쪽이 비슷하면 바라보는 쪽으로 돈다.
    */
@@ -1233,7 +1241,7 @@ export const abyssSystem = {
     }
     let togo = M.dir > 0 ? (left + TAU) % TAU : (TAU - left) % TAU; // 정한 방향으로 돌 때 남은 각
     if (togo > Math.PI + B1_BACK) { M.dir = -M.dir; togo = TAU - togo; }
-    const at = a + M.dir * Math.min(B1_AHEAD, togo);
+    const at = a + M.dir * (togo - Math.max(0, Math.ceil((togo - B1_SIGHT) / B1_STEP)) * B1_STEP);
     return { x: q(Math.sin(at) * R.mid), z: q(Math.cos(at) * R.mid), door: false };
   },
 
@@ -1423,7 +1431,7 @@ export const abyssSystem = {
   _buildNoiseHud() {
     if (!HAS_DOM) return;
     injectStyle('ws-abyss-css', `
-      .ws-noise{position:fixed;left:50%;top:96px;transform:translateX(-50%);width:220px;font:12px "D2Coding","Consolas",monospace;color:#cfe3ff;opacity:0;transition:opacity .4s;pointer-events:none;z-index:1;text-align:center;letter-spacing:1px}
+      .ws-noise{position:fixed;left:50%;top:calc(90px + 60px * var(--tb, 1));transform:translateX(-50%);width:220px;font:12px "D2Coding","Consolas",monospace;color:#cfe3ff;opacity:0;transition:opacity .4s;pointer-events:none;z-index:1;text-align:center;letter-spacing:1px}
       .ws-noise.on{opacity:.9}
       .ws-noise .bar{height:4px;margin-top:4px;background:rgba(207,227,255,.15);border:1px solid rgba(143,166,200,.6)}
       .ws-noise .fill{height:100%;width:0;background:#cfe3ff;transition:width .1s}
