@@ -351,6 +351,58 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
   const T = med(['light', 'skill', 'heavy'].flatMap((use) => Array.from({ length: 5 }, () => fight('scale', usual('scale'), { ...FULL, use }).t)));
   console.log(`  저울, 레벨 5, 붙어서만(세 가지 싸움법): ${T.toFixed(1)}초`);
   ok(T >= 45 * (1 - NOISE) && T <= 75, `저울, 레벨 5, 붙어서만: ${T.toFixed(1)}초 (목표 45~75, 검사는 ${(45 * (1 - NOISE)).toFixed(1)}초부터)`);
+  // 저울을 처음 만난 사람: 신호를 보고 0.35초 뒤에 구르고, 다섯 번에 한 번은 신호를 놓치고, 물병은 세 개, 체력은 저절로 차지 않는다.
+  // 권장 레벨에서는 넷에 셋은 이긴다. NOVICE=<판수>로 늘린다. 저울의 피해 배율(data/bosses.js open.dmg)마다 150판씩, 레벨 1 / 3 / 5 / 7에서 이긴 비율:
+  //   0.6 = 100 / 100 / 100 / 100%, 0.75 = 86 / 99 / 99 / 100%, 0.9 = 57 / 80 / 89 / 98%, 1.05 = 29 / 66 / 83 / 94%
+  // 지금 0.75는 openworld.test가 허용하는 가장 큰 값이다.
+  function novice(level, lv) {
+    const { g, w, S } = world({ job: 'conv', order: PTS, level, weapon: 'pipe', lv, charms: [], bosses: 0 });
+    const K = { react: 0.35, sd: 0.1, miss: 0.2, lead: 0.24 }, gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += Math.random(); return (u - 3) / 0.707; };
+    delete combatSystem.hitPlayer; g.state.items.flask = 3;
+    const A = S.arenaOf('scale'), b = S.bosses.scale, R = { t: 0, won: false, flasks: 0, left: 0 }; b.ensureBuilt();
+    w.teleport(A.x, physics.groundAt(A.x, A.z - A.r + 3, 9999).y, A.z - A.r + 3, 0); w.hp = w.hpMax; S.start('scale', { short: true });
+    const seen = new WeakMap(); let act = null, plan = null, cd = 0, dcd = 0, combo = 0, wait = 0;
+    for (let i = 0; R.t < 300 && b.alive && w.state !== 'dead'; i++, R.t += DT) {
+      const p = w.pos, inp = w.input; inp.move.x = inp.move.y = 0; inp.sprint = false; cd -= DT; dcd -= DT; wait -= DT;
+      if (b.state === 'fight') {
+        const dx = b.pos.x - p.x, dz = b.pos.z - p.z, d = Math.hypot(dx, dz), at = Math.atan2(dx, dz), free = w.state === 'idle' || w.state === 'move';
+        if (b.act !== act) { act = b.act; plan = act ? { t0: R.t, miss: Math.random() < K.miss, lead: Math.max(0.08, K.lead + gauss() * K.sd), done: false } : null; }
+        const left = act?.phase === 'windup' ? act.windup - act.t : null, range = act?.id === 'sweep' ? 8.5 : act?.id === 'ledger' ? 20 : 7, Q = b.quota;
+        let shot = false; // 원반과 장부 쪽: 하나하나 보고 0.35초가 지난 것만, 몸에 닿기 직전에
+        for (const o of [...S.paper.items, ...(b.discs || [])]) {
+          const q = o.p || o.pos, v = o.v || o.vel; if (!q || !v || o.alive === false || o.delay > 0) continue;
+          let s = seen.get(o); if (!s || R.t - s.last > 0.1) seen.set(o, s = { t0: R.t, last: 0, miss: Math.random() < K.miss }); s.last = R.t;
+          const ox = p.x - q.x, oz = p.z - q.z, tt = (ox * v.x + oz * v.z) / ((v.x ** 2 + v.z ** 2) || 1);
+          if (!s.miss && R.t - s.t0 > K.react && tt > 0 && tt < 0.2 && Math.hypot(ox - v.x * tt, oz - v.z * tt) < 1.4) shot = true;
+        }
+        const inQ = Q && Q.phase !== 'off' && Math.hypot(p.x - A.x, p.z - A.z) < A.r && Math.abs(Math.atan2(Math.sin(Math.atan2(p.x - A.x, p.z - A.z) - Q.yaw), Math.cos(Math.atan2(p.x - A.x, p.z - A.z) - Q.yaw))) < Math.PI / 4 + 0.1;
+        const roll = () => { inp.camYaw = at + (Math.random() < 0.5 ? 1 : -1) * 1.5; inp.move.y = 1; inp.dodgePressed = true; dcd = 0.55; combo = 0; };
+        inp.camYaw = at;
+        if (dcd <= 0 && (shot || (plan && !plan.done && !plan.miss && left != null && left <= plan.lead && R.t - plan.t0 >= K.react && d < range))) { roll(); if (plan) plan.done = true; }
+        else if (w.hp < w.hpMax * 0.45 && g.state.items.flask > 0 && wait <= 0 && (left == null || d > range)) { inp.flaskPressed = true; wait = 1.2; }
+        else if (inQ) { const a = Math.atan2(p.x - A.x, p.z - A.z), s = Math.sin(a - Q.yaw) >= 0 ? 1 : -1; inp.camYaw = a + s * 1.4; inp.move.y = 1; inp.sprint = true; }
+        else if (b.broken) { if (d > 3) inp.move.y = 1; else if (free) inp.interactPressed = true; }
+        else if (d > b.radius + 1.6) { if (free) { inp.move.y = 1; inp.sprint = d > 9; } }
+        else if (cd <= 0 && w.stamina > 24 && (left == null || left > 0.5) && !w.buffer) { if (combo >= 3) { combo = 0; cd = 0.6; } else { inp.attackLPressed = true; combo++; cd = 0.42; } }
+      }
+      w.step(DT); g.time += DT; combatSystem.fixed(DT, g); S.fixed(DT, g); if (i % 2 === 0) { S.update(DT * 2, g); statsSystem.update?.(DT * 2, g); itemsSystem.update?.(DT * 2, g); }
+    }
+    R.won = !b.alive; R.left = b.hp / b.hpMax; R.hp = w.hp / w.hpMax; R.flasks = 3 - g.state.items.flask;
+    release(S);
+    return R;
+  }
+  {
+    const n = +process.env.NOVICE || 40, win = {};
+    console.log(`  저울을 처음 만난 사람(반응 0.35초, 신호 다섯에 하나는 놓침, 물병 3개), ${n}판씩:`);
+    for (const [level, lv] of [[1, 0], [3, 0], [5, 1], [7, 1]]) {
+      const a = Array.from({ length: n }, () => novice(level, lv)), W = a.filter((r) => r.won), L = a.filter((r) => !r.won);
+      win[level] = W.length / n;
+      console.log(`    레벨 ${level} pipe+${lv}: ${W.length}/${n}승${W.length ? ` · 이기면 ${clock(med(W.map((r) => r.t)))}, 남은 체력 ${(med(W.map((r) => r.hp)) * 100).toFixed(0)}%, 물병 ${med(W.map((r) => r.flasks))}개` : ''}${L.length ? ` · 지면 ${clock(med(L.map((r) => r.t)))}, 저울 체력 ${(med(L.map((r) => r.left)) * 100).toFixed(0)}% 남음` : ''}`);
+    }
+    ok(win[5] >= 0.68, `저울: 권장 레벨의 처음 만난 사람은 넷에 셋은 이긴다 (${(win[5] * 100).toFixed(0)}%)`);
+    ok(win[1] <= 0.95, `저울: 레벨 1로 늘 이기지는 못한다 (이긴 것 ${(win[1] * 100).toFixed(0)}%)`);
+    ok(win[7] >= win[5] - 0.1 && win[3] >= win[1] - 0.1, '저울: 레벨이 오르면 쉬워진다');
+  }
   const bare = runs('root', { ...usual('root'), lv: 0 }, SLOW, 3);
   console.log(`  뿌리, 레벨 17, 강화 없는 mace: ${clock(bare.t)}`);
   ok(rows.root.ref.t <= 360 && bare.t <= 360, `뿌리: ${clock(rows.root.ref.t)}, 강화 없이 ${clock(bare.t)} (6:00 안)`);

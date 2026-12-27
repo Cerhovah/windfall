@@ -436,6 +436,7 @@ const targetsOf = (b) => [b, ...(b.plateParts || []), ...(b.parts || []).filter(
   ok(st.S.bosses.root.cores.length === 4 && st.S.bosses.root.cores.every((c) => c.hpMax === BOSSES.root.cores.hp && c.defense === 0), `story root cores: ${BOSSES.root.cores.hp} hp, defence 0`);
   op.S.bosses.root.buildMeshes(); op.S.bosses.root.resetStats();
   ok(op.S.bosses.root.cores.every((c) => c.hpMax === 410) && BOSSES.root.open.phaseHp[1] === 4 * 410, 'open root cores: 410 hp each, the bar shows their sum');
+  ok(BOSSES.scale.open.dmg >= 0.7 && BOSSES.scale.open.dmg <= 1.1, `open scale: a level 1 novice does not win every time (damage x${BOSSES.scale.open.dmg}, win table in balance.sim)`);
   ok(BOSSES.scale.open.hp === 1700 && BOSSES.scale.open.hitCap === 30 && BOSSES.scale.open.defense >= 20 && BOSSES.scale.open.defense <= 40, `open scale: hp 1700, hitCap 30, defence ${BOSSES.scale.open.defense}`);
   ok(eff.scale < eff.neulbom && eff.neulbom < eff.minkyu && eff.minkyu < eff.root && eff.root > 4 * 1700, 'effective hp rises: ' + JSON.stringify(eff));
   console.log('  effective hp', JSON.stringify(eff));
