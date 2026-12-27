@@ -182,7 +182,7 @@ section('길과 샛길의 조우');
   ok(R.length <= 40 && R.length >= 30, `30~40곳 (${R.length})`);
   ok(T.length >= 12 && by.every((k) => k >= 1), '지역마다 샛길 자리가 하나는 있다');
   ok(TRAIL_MIX.length === 4 && n('pack') * 2 === T.length && n('gather') * 4 === T.length && n('loot') * 4 === T.length, '무리 50%, 채집 25%, 꾸러미 25%');
-  ok(ROADSIDE.apart === 100 && ROADSIDE.restClear === 70 && ROADSIDE.trail.first === 70 && ROADSIDE.trail.spacing === 120, '간격 값');
+  ok(ROADSIDE.apart === 100 && ROADSIDE.restClear === 70 && ROADSIDE.trail.first === 70 && ROADSIDE.trail.spacing === 120 && ROADSIDE.back.gather === 1 && ROADSIDE.back.loot === 3, '간격과 돌아오는 날');
   ok(JSON.stringify(R) === JSON.stringify(roadsidePoints()), '몇 번을 세어도 같은 자리');
   ok(new Set(R.map((P) => P.id)).size === R.length, '자리 id는 겹치지 않는다');
   ok(R.every((P) => (P.what === 'pack') === (P.foes.length > 0)), '무리가 아닌 자리에는 적이 없다');
@@ -268,6 +268,7 @@ section('길가 자리의 규칙');
 // ================================================================== 4. 게시판
 section('게시판 의뢰');
 {
+  ok(LEVEL_AHEAD === 2, '의뢰하는 장소는 레벨 + 2까지');
   const fits = (b, L) => !b.poi || (POI_BY_ID[b.poi].level || 1) <= L + LEVEL_AHEAD;
   for (const B of BOARDS) for (let L = 1; L <= 22; L++) for (let slot = 0; slot < SLOTS; slot++) for (let seq = 1; seq <= 4; seq++) {
     const b = makeBounty(B, slot, seq, { level: L }), here = POIS.filter((P) => B.regions.includes(P.region));
