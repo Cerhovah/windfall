@@ -158,6 +158,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
 
 // ---- open-world look: colour grade, clearer sky, bosses at night. The story keeps every value of 79f175d.
 {
+  const { FOG_WALL_NIGHT } = await import('../src/systems/bosses.js');
   const { openGrade, gradedAlbedo, charLight, landLight, BOSS_RIM, RESTORE_GLSL, GRADE_GLSL, patchCharacter } = await import('../src/world/restore.js');
   const { terrainColor } = await import('../src/world/terrain.js');
   const { natureMaterial } = await import('../src/world/vegetation.js');
@@ -298,7 +299,9 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   ok(near(bossCh(0.3, 0.7, 1, 1, 30, 0.8, 0), 0.38, 1e-9) && near(bossCh(0.3, 0.7, 1, 1, 130, 0.8, 0.5), 0.7, 1e-9), 'the boss clearing and outline fade out far away');
   const Y = (d) => { const [r, g, b] = d.map((v) => dec(Math.min(1, v))); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const RIM_MEAN = 0.225; // mean over a sphere's visible face of f·(0.35 + 0.65 f), f = 1 - cos(view angle)
-  const WALL = 0.118; // luminance of the arena's fog wall behind a fight at night, measured in the browser (bosses.js FogWall: not lit, so equal day and night)
+  // luminance of the arena's fog wall behind a fight at night, measured in the browser at five values of the night dimming (bosses.js FogWall: the wall is not lit): 0.118 undimmed, 0.028 at x0.4
+  const wallAt = (dim = 1) => dec(0.056 + 0.32 * dim), WALL = wallAt(); // WALL: undimmed (늘봄, the abyss)
+  ok([[1, 0.118], [0.55, 0.044], [0.45, 0.034], [0.4, 0.028], [0.3, 0.02]].every(([dim, y]) => near(wallAt(dim), y, 0.004)), 'wall model matches the browser');
   const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   // front: a flat face turned to the camera in the moon's shade (no outline to help), else the mean over a round body
   const contrast = (hex, d, o, front = false) => {
@@ -307,8 +310,17 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
     const fog = arr(scene.fog.color).map(enc), k = step(scene.fog.near, scene.fog.far, d);
     const f = (Math.sqrt(0.1225 + 2.6 * F) - 0.35) / 1.3; // the view angle whose f·(0.35 + 0.65 f) is F
     const px = Y(body.map((v, i) => bossCh(v, fog[i], k, 1 - f, d, charLight.uBossClear.value, arr(charLight.uBossRim.value)[i])));
-    return { c: ratio(px, Y(fog)), wall: ratio(px, WALL), far: scene.fog.far };
+    return { c: ratio(px, Y(fog)), wall: ratio(px, WALL), y: px, far: scene.fog.far };
   };
+  // the two bosses fought in the open by night: mean body luminance against the wall, for the parts that make up the body (저울: paper, 탁민규: jacket, trousers, skin)
+  for (const [id, name, parts] of [['scale', '저울', ['#e9e4d8', '#cfc9bb']], ['minkyu', '탁민규', ['#a8873f', '#5a544c', '#9c8a7a']]]) for (const d of [6, 11, 15]) {
+    const y = parts.reduce((a, hex) => a + contrast(hex, d, { mode: 'open', fight: true }).y / parts.length, 0), W = wallAt(FOG_WALL_NIGHT[id]);
+    ok(ratio(y, W) >= 1.8, `${name} at ${d} m in front of its fog wall at 23:00: contrast ${ratio(y, W).toFixed(2)} (undimmed ${ratio(y, WALL).toFixed(2)})`);
+  }
+  for (const [id, hex] of [['scale', '#e9e4d8'], ['scale', '#c9c6bb'], ['minkyu', '#a8873f'], ['minkyu', '#9c8a7a']]) for (const d of [15, 30]) {
+    const y = contrast(hex, d, { mode: 'open', fight: true }, true).y, W = wallAt(FOG_WALL_NIGHT[id]);
+    ok(ratio(y, W) >= 1.2, `${id}: a face ${hex} in the shade at ${d} m against its dark wall: ${ratio(y, W).toFixed(2)}`);
+  }
   const FOGS = [['clear', {}], ['forest', { x: -520, z: -200 }], ['dense', { x: -520, z: -200, wf: 2.4, dim: 0.25, tint: '#5f6a6c' }]];
   const row = [];
   for (const [name, f] of FOGS) {
@@ -317,7 +329,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
     ok(F.c >= 1.2, `boss at 30 m in a night fight, ${name} fog: contrast ${F.c.toFixed(2)}`);
     ok(D.c >= 1.1, `dormant boss at 30 m at night, ${name} fog: contrast ${D.c.toFixed(2)}`);
     ok(contrast('#3a3640', 30, { mode: 'open', fight: true, ...f }).c >= 1.1, `ink parts at 30 m, ${name} fog`);
-    // in the arena the pale fog wall stands behind the boss: paper, bone and cloth faces must not have its brightness
+    // in the arena the pale fog wall stands behind the boss (undimmed for 늘봄 and in the abyss): paper, bone and cloth faces must not have its brightness
     for (const hex of ['#e9e4d8', '#c9c6bb', '#5a625e']) for (const d of [15, 30]) {
       const q = contrast(hex, d, { mode: 'open', fight: true, ...f }, true);
       ok(q.c >= 1.2 && q.wall >= 1.2, `boss face ${hex} at ${d} m in a night fight, ${name} fog: ${q.c.toFixed(2)} against the fog, ${q.wall.toFixed(2)} against the fog wall`);

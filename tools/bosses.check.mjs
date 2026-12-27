@@ -569,7 +569,7 @@ for (const mode of ['open', 'story']) { // fog walls: every wall is built on the
   release(W1.S);
 }
 
-{ // the pale outdoor wall darkens with the night in the open world; by day, in the story and in the abyss it keeps its colour
+{ // the pale outdoor wall of the two bright bosses darkens with the night in the open world; by day, for the dark whale, in the story and in the abyss it keeps its colour
   const { FOG_WALL_NIGHT } = await import('../src/systems/bosses.js');
   const tone = (mode, id, night) => {
     const W0 = world({ mode, level: 17 }); W0.g.setFlag(`boss.${id}.open`, true); W0.g.sky = { nightness: 0 };
@@ -578,12 +578,12 @@ for (const mode of ['open', 'story']) { // fog walls: every wall is built on the
     W0.g.sky.nightness = 0; W0.S.update(1 / 60, W0.g); const back = c().every((v, i) => v === day[i]);
     release(W0.S); return { hex: new THREE.Color(...day).getHexString(), k, back, b };
   };
-  for (const id of ['scale', 'neulbom', 'minkyu']) {
-    const full = tone('open', id, 1), half = tone('open', id, 0.5);
-    ok(full.hex === 'd9d6cf' && full.k.every((v) => Math.abs(v - FOG_WALL_NIGHT) < 1e-6) && full.back, `open ${id}: wall colour x${full.k[0].toFixed(2)} at full night, unchanged by day`);
-    ok(half.k.every((v) => Math.abs(v - (1 + FOG_WALL_NIGHT) / 2) < 1e-6), `open ${id}: x${half.k[0].toFixed(2)} at dusk`);
+  for (const id of ['scale', 'minkyu']) {
+    const K = FOG_WALL_NIGHT[id], full = tone('open', id, 1), half = tone('open', id, 0.5);
+    ok(full.hex === 'd9d6cf' && full.k.every((v) => Math.abs(v - K) < 1e-6) && K < 0.6 && full.back, `open ${id}: wall colour x${full.k[0].toFixed(2)} at full night, unchanged by day`);
+    ok(half.k.every((v) => Math.abs(v - (1 + K) / 2) < 1e-6), `open ${id}: x${half.k[0].toFixed(2)} at dusk`);
   }
-  for (const [mode, id] of [['story', 'scale'], ['story', 'minkyu'], ['open', 'root'], ['story', 'root']]) { const q = tone(mode, id, 1); ok(q.hex === 'd9d6cf' && q.k.every((v) => v === 1), `${mode} ${id}: the wall does not change at night`); }
+  for (const [mode, id] of [['open', 'neulbom'], ['story', 'scale'], ['story', 'minkyu'], ['open', 'root'], ['story', 'root']]) { const q = tone(mode, id, 1); ok(q.hex === 'd9d6cf' && q.k.every((v) => v === 1), `${mode} ${id}: the wall does not change at night`); }
 }
 
 { // the challenge mark near the first rest site: a red pillar means "too hard for you" (data/pois.js), so in the open world this one is a pale gold

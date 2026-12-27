@@ -506,12 +506,15 @@ function fogMaterial(low = 0.2) {
   });
 }
 
-/** 자유 탐험의 한밤에 안개 벽 색에 곱하는 값(tools/world.check.mjs 가 이 벽 앞의 보스가 보이는지 잰다). */
-export const FOG_WALL_NIGHT = 0.55;
+/**
+ * 자유 탐험의 한밤에 그 싸움터의 안개 벽 색에 곱하는 값. 저울과 탁민규는 몸이 밝아 벽이 어두울수록 잘 보인다(1.1~2.1배 → 2~4배).
+ * 없는 보스는 1: 늘봄은 몸이 어두워 흰 벽 앞에서 가장 잘 보인다. tools/world.check.mjs 가 잰다.
+ */
+export const FOG_WALL_NIGHT = { scale: 0.4, minkyu: 0.4 };
 
 class FogWall {
-  constructor(sys, arena) {
-    this.sys = sys; this.arena = arena;
+  constructor(sys, arena, night = 1) {
+    this.sys = sys; this.arena = arena; this.night = night;
     this.colliders = [];
     this.alpha = 0; this.target = 0;
     // sample the ring to fit the cylinder over uneven ground
@@ -556,8 +559,8 @@ class FogWall {
     this.alpha += (this.target - this.alpha) * Math.min(1, dt * (this.target > this.alpha ? 2.5 : 0.8));
     this.mat.uniforms.uTime.value = time;
     this.mat.uniforms.uAlpha.value = this.alpha * 0.85;
-    // 자유 탐험의 밤: 빛을 받지 않는 흰 벽이 낮 그대로 밝으면 앞에 선 보스가 묻힌다. 어두운 만큼 벽도 어둡게(실내 싸움터와 이야기 모드는 그대로)
-    const g = this.sys.game, dim = isOpen(g) && !this.arena.interior ? 1 - (1 - FOG_WALL_NIGHT) * Math.min(1, Math.max(0, g.sky?.nightness || 0)) : 1;
+    // 자유 탐험의 밤: 빛을 받지 않는 흰 벽이 낮 그대로 밝으면 앞에 선 밝은 보스가 묻힌다. 어두운 만큼 벽도 어둡게(실내 싸움터와 이야기 모드는 그대로)
+    const g = this.sys.game, dim = isOpen(g) && !this.arena.interior ? 1 - (1 - this.night) * Math.min(1, Math.max(0, g.sky?.nightness || 0)) : 1;
     if (dim !== this.dim) { this.dim = dim; this.mat.uniforms.uColor.value.copy(this.color).multiplyScalar(dim); }
     this.mesh.visible = near && this.alpha > 0.01;
   }
@@ -3251,7 +3254,7 @@ export const bossesSystem = {
 
   // ---------------------------------------------------------------- helpers used by bosses
   wall(id) {
-    if (!this.walls[id]) this.walls[id] = new FogWall(this, this.arenaOf(id));
+    if (!this.walls[id]) this.walls[id] = new FogWall(this, this.arenaOf(id), FOG_WALL_NIGHT[id]);
     return this.walls[id];
   },
   groundY(x, z, yHint) {
