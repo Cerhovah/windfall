@@ -55,7 +55,7 @@ export const UPGRADE_MAX = 5;
 export const SETTLED_PRICE_HP = 12;
 /**
  * 자유 탐험의 +6~+8(은화 450 / 650 / 900, 과심석 4 / 5 / 6). 이야기 모드에는 없다.
- * +1~+8을 다 올리면 은화 2,750과 과심석 19: 끝까지 모으면 무기 하나는 닿고 둘은 못 닿는다(tools/economy.sim.mjs).
+ * +1~+8을 다 올리면 은화 2,750과 과심석 19: 보통 한 판이면 무기 하나는 닿고 둘은 못 닿는다. 장소를 하나도 남기지 않으면 둘까지 닿는다(tools/economy.sim.mjs).
  */
 export const OPEN_UPGRADE_EXTRA = [
   { lv: 6, mats: { coreStone: 4 }, salt: 450 },
