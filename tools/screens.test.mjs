@@ -330,6 +330,28 @@ await t('shops: 빈울 counter and workbench only in open mode, previews before 
   assert.ok(I.shopList('native', 'yeommak').every((e) => !e.key.startsWith('ow_')));
   assert.deepEqual(I.shopList('native', 'yeommak').map((e) => e.key), NATIVE_SHOP.filter((e) => !e.village || e.village === 'yeommak').map((e) => e.key), '이야기 모드의 진열 순서는 표 그대로');
 });
+await t('shop preview of a new weapon equals buying and holding it (one weapon, two weapons)', () => {
+  for (const extra of [[], ['axe']]) {
+    const g = openGame(); g.state.salt = 500; for (const id of extra) I.giveWeapon(id, { silent: true }); ST._recompute(g);
+    const L0 = JSON.stringify(g.state.gear), P = I.previewGear({ main: { id: 'sickle', lv: 0 } }).next;
+    assert.equal(JSON.stringify(g.state.gear), L0, '미리보기는 무기를 늘리지 않는다');
+    assert.ok(I.buy('native', 'ow_sickle', { village: 'binul' }).ok); I.setMain(g.state.gear.weapons.findIndex((w) => w.id === 'sickle')); ST._recompute(g);
+    const d = ST.derived;
+    assert.ok(Math.abs(P.weight - d.weight) < 1e-9 && P.tier === d.weightTier && Math.abs(P.ap - I.weaponAP()) < 1e-9, `무기 ${1 + extra.length}개: 미리보기 무게 ${P.weight} 단계 ${P.tier} / 실제 ${d.weight} ${d.weightTier}`);
+  }
+});
+await t('gear screen: after equipping a charm the weapon rows and the comparison start from the same attack', () => {
+  const g = openGame(), G = g.state.gear; G.weapons.push({ id: 'axe', lv: 0 }); G.owned.charms.push('rusty_nail'); ST._recompute(g);
+  I.equipCharm(0, 'rusty_nail'); // 책을 펴 둔 동안에는 stats.update가 돌지 않는다
+  const b = body(); SC._renderGear(b); const row = b.textContent.match(/공격력 (\d+) ·/), chip = b.textContent.match(/공격력 (\d+) → \d+/);
+  assert.ok(row && chip && row[1] === chip[1], `${row?.[0]} / ${chip?.[0]}`);
+});
+await t('shop window: goods keep their places after a purchase, so a double click never buys the next one', () => {
+  const g = openGame(); g.state.salt = 500; SC._nativeShop({ village: 'binul' });
+  const cards = () => g.modal.all().filter((e) => e.has('tw-good')), names = () => cards().map((e) => e.children[0].textContent), before = names();
+  cards()[0].btn(/사기/).click(); const left = g.state.salt; cards()[0].btn(/사기/).click();
+  assert.deepEqual(names(), before); assert.ok(left === 430 && g.state.salt === left, `은화 ${g.state.salt}`);
+});
 await t('gear screen: weapon comparison, weight line and lamp buttons (open), old rows in story', () => {
   const g = openGame(); g.state.gear.weapons.push({ id: 'axe', lv: 0 }); g.state.gear.owned.lamps = ['old', 'saltlamp', 'keeper']; g.state.gear.owned.armor.push('miner');
   let b = body(); SC._renderGear(b);
@@ -379,9 +401,10 @@ await t('rest sites: smiths, shops, respec and waiting in the open menu; story m
     assert.equal(!!M.list.btn(/대장간/), !!smith, id + ' 대장간'); assert.equal(!!M.list.btn(/^상점/), !!shop, id + ' 상점'); assert.equal(!!M.list.btn(/능력치 다시 나누기/), !!respec, id + ' 능력치'); assert.ok(M.list.btn(/시간 보내기/), id + ' 시간 보내기');
   }
   // 능력치 다시 나누기: 두 번 눌러야 하고 점수는 그대로 돌아온다
-  let g = openGame(); g.state.stats.str += 4; g.state.ripen = 5; ST.openLevelUp = () => { g.opened = true; }; ST._recompute(g);
+  let g = openGame(); g.state.stats.str += 4; g.state.ripen = 5; const openLv = ST.openLevelUp; ST.openLevelUp = () => { g.opened = true; }; ST._recompute(g);
   let M = menu(g, 'moss'); M.list.btn(/능력치 다시 나누기/).click(); assert.equal(g.state.stats.pts | 0, 0, '한 번으로는 바뀌지 않는다'); assert.ok(M.note.textContent.includes('4점') && M.note.textContent.includes('무료'));
-  M.list.btn(/그래도 다시 나눈다/).click(); assert.equal(g.state.stats.pts, 4); assert.ok(g.opened); delete ST.openLevelUp;
+  M.list.btn(/그래도 다시 나눈다/).click(); assert.equal(g.state.stats.pts, 4); assert.ok(g.opened); ST.openLevelUp = openLv;
+  M = menu(g, 'moss'); assert.ok(M.list.btn(/^레벨 업/).textContent.includes('남은 능력치 점수 4'), '나누다 만 점수는 메뉴에 보인다: ' + M.list.btn(/^레벨 업/).textContent);
   // 핏빛 달
   g = openGame(); g.sky.hours = 22; g.sky.bloodMoon = true; M = menu(g, 'binul'); M.list.btn(/시간 보내기/).click();
   assert.ok(!M.list.btn(/아침까지/) && !M.list.btn(/해 질 녘까지/) && M.note.textContent.includes('핏빛 달'));
@@ -401,6 +424,7 @@ await t('rest until morning / dusk: the day advances, one rest event, refused on
     R = await run(setup, 'morning', mode); assert.ok(R.r === false && R.n === 0 && R.g.sky.hours === 12 && R.g.sky.day === 3, name);
   }
   R = await run(null, undefined); assert.ok(R.r && R.n === 1 && R.g.sky.hours === 12, '그냥 쉬면 시각은 그대로');
+  R = await run((g) => { g.sky.hours = 17.49; g.ui.fade = async (on) => { if (on) g.sky.hours = 17.51; }; }, 'dusk'); assert.ok(R.g.sky.day === 3 && R.g.sky.hours === 18, `화면이 어두워지는 사이에 하루가 더 가지 않는다(${R.g.sky.day}일)`);
 });
 await t('fast travel to a discovered vista: works without pois, same guards as fastTravel', async () => {
   const g = openGame(); let ft = 0, rest = 0; g.events.on('fasttravel', () => ft++); g.events.on('rest', () => rest++);
@@ -410,6 +434,24 @@ await t('fast travel to a discovered vista: works without pois, same guards as f
   g.sys.bosses = null; assert.equal(await RS.fastTravelTo({ id: 'vista09', x: 0, z: 0 }), false, '발견하지 않은 곳으로는 못 간다');
   assert.equal(await RS.fastTravelTo('vista01'), true); assert.ok(Math.hypot(g.player.pos.x + 484, g.player.pos.z - 364) < 5 && ft === 1 && rest === 0);
   openGame('story').sys.pois = { travelPoints: () => list }; assert.deepEqual(RS.travelSpots(), []);
+});
+await t('map: a discovered vista travels on click, tooltips carry the reward text (open only)', async () => {
+  const P = (id, found) => ({ id, type: 'vista', name: id, x: 40, z: 60, level: 3, found, cleared: found, label: '전망', icon: '◎', color: '#fff' });
+  const pois = { travelPoints: () => [{ id: 'v1', name: '첫 언덕', x: 40, z: 60 }], rewardInfo: (id) => ({ text: '보상 ' + id, tier: 'common', first: true }) };
+  const M = { commit() {}, draw() {}, version: 1, waypoint: null, set: 0, setWaypoint() { this.set++; }, explored: () => 0, regionRows: () => [], villages: () => [], beacons: () => [], bosses: () => [], restSites: () => [], seenAt: () => true, pois: () => [P('v1', true), P('v2', true), P('v3', false)] };
+  const open = async (mode) => {
+    const g = openGame(mode); g.sys.pois = pois; SC._map = M; SC._mapState = null; M.set = 0; const b = body(); SC._renderMap(b);
+    const ics = b.all().filter((e) => e.has('poi')), tip = b.all().find((e) => e.has('tw-map-tip')); assert.equal(ics.length, 2, '발견한 곳만');
+    return { g, b, ics, read: (e) => { for (const f of e._on.mouseenter || []) f(); return tip.textContent; } };
+  };
+  let o = await open('open');
+  assert.ok(o.read(o.ics[0]).includes('보상 v1') && o.read(o.ics[0]).includes('누르면 빠른 이동') && !o.read(o.ics[1]).includes('빠른 이동'), o.read(o.ics[0])); assert.ok(o.b.textContent.includes('발견한 전망 지점'));
+  o.ics[1].click(); assert.equal(M.set, 1, '옮겨 갈 수 없는 곳은 표식을 찍는다');
+  let went = null; const ft = RS.fastTravelTo; RS.fastTravelTo = (p) => { went = p.id; }; SC.confirm = async () => true; SC._closeAll = () => {};
+  o.ics[0].click(); await null; await null; assert.equal(went, 'v1');
+  went = null; o.g.sys.enemies = { aggroCount: 1 }; o.ics[0].click(); await null; await null; assert.equal(went, null, '싸우는 중에는 가지 않는다');
+  RS.fastTravelTo = ft; delete SC.confirm; delete SC._closeAll;
+  o = await open('story'); const x = o.read(o.ics[0]); assert.ok(!x.includes('보상') && !x.includes('빠른 이동'), x); SC._map = null; SC._mapState = null;
 });
 await t('a broken contract heals after two rests and can be signed again (open); story keeps the curse', () => {
   const g = openGame(), C = g.state.contracts; assert.equal(OPEN_CURSE_RESTS, 2);

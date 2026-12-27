@@ -365,7 +365,8 @@ export const restSitesSystem = {
       this.discover(S.id);
       if (!opts.instant) await g.ui?.fade?.(true, true);
       // 시각은 적이 돌아오기 전에 넘긴다(밤에만 나오는 적과 날마다 돌아오는 것들이 새 시각을 본다). day를 함께 넘겨야 날짜가 실제로 간다.
-      if (wait) { const w = this.waitInfo(opts.until); g.sky.setTime(w.hour, { day: w.day }); }
+      // 목표는 고른 때의 것을 쓴다: 화면이 어두워지는 사이에 '30분 안쪽'으로 넘어가도 하루가 더 가지 않는다.
+      if (wait) g.sky.setTime(wait.hour, { day: wait.day });
       const p = g.player;
       p.hp = p.hpMax; p.stamina = p.staminaMax; p.exhaustT = 0;
       g.events.emit('player:heal', { n: p.hpMax });
@@ -616,7 +617,8 @@ export const restSitesSystem = {
     if (ST?.openLevelUp) {
       const can = !!ST.canLevelUp?.();
       const need = ST.need?.() ?? 0, xp = Math.round(st.essence || 0);
-      const tag = (st.ripen || 1) >= (ST.levelMax?.() ?? 99) ? '최고 레벨' : can ? '올릴 수 있다' : `경험치 ${Math.max(0, need - xp).toLocaleString()} 부족`;
+      const pts = st.stats?.pts | 0; // 능력치를 다시 나누다 만 점수
+      const tag = pts > 0 ? `남은 능력치 점수 ${pts}` : (st.ripen || 1) >= (ST.levelMax?.() ?? 99) ? '최고 레벨' : can ? '올릴 수 있다' : `경험치 ${Math.max(0, need - xp).toLocaleString()} 부족`;
       // 레벨 업 화면을 닫으면 쉼터 메뉴로 돌아온다
       items.push(this._btn('레벨 업', tag, () => this._handOff(() => ST.openLevelUp({ onClose: () => { if (!this.menu && g.mode === 'play' && this._here(S)) this.openMenu(S.id); } }))));
     }
@@ -942,7 +944,8 @@ export const restSitesSystem = {
       .ws-rest.plain{font-family:var(--font)}
       .ws-rest.plain .note{font-style:normal}
       .ws-rest h3 .kind{float:right;font-size:11px;font-weight:400;letter-spacing:1px;opacity:.6;border:1px solid currentColor;padding:1px 6px;margin-top:3px}
-      .ws-rest .list{max-height:74vh;overflow-y:auto}
+      .ws-rest .list{max-height:62vh;overflow-y:auto}
+      .ws-rest.plain .list{max-height:74vh}
       .ws-rest .sec{font-size:12px;letter-spacing:2px;opacity:.65;margin:10px 0 2px}
       .ws-rest button.on{border-color:currentColor;background:rgba(216,207,194,.08)}
       .ws-rest button .desc{display:block;clear:both;font-size:12.5px;line-height:1.5;opacity:.75;margin-top:4px;white-space:normal;word-break:keep-all}

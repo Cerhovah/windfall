@@ -694,6 +694,8 @@ export const screensSystem = {
     const game = this.game, st = game.state;
     const items = game.sys.items;
     const gear = st.gear || { weapons: [], main: 0, armor: {}, charms: [] };
+    // 자유 탐험: 책을 펴 둔 동안에는 능력치가 다시 셈해지지 않는다. 방금 갈아 낀 것까지 반영해야 무기 줄의 공격력과 비교 줄이 같은 수에서 시작한다.
+    if (isOpen(game)) { try { game.sys.stats?._recompute?.(game); } catch (_) { /* 능력치 없이도 목록은 그린다 */ } }
     const A5 = { ARMOR: ITEMDATA.ARMOR || {}, LAMPS: ITEMDATA.LAMPS || {}, CHARMS: ITEMDATA.CHARMS || {} };
     const nameOf = (id, table, key) => { if (!id) return ''; const d = A5[key]?.[id]; return plain(game, d?.name || table[id]?.name || (typeof table[id] === 'string' ? table[id] : '') || id); };
     const wsec = h('div.tw-sec', {}, h('h3', {}, '무기', h('span.tw-count', {}, h('span.key', {}, 'X'), ' 교체')));
@@ -1065,7 +1067,7 @@ export const screensSystem = {
     let spots = [];
     try { spots = (typeof game.sys.restSites?.fastTravelTo === 'function' && game.sys.restSites.travelSpots?.()) || []; } catch (_) { spots = []; }
     const spotOf = new Map(spots.map((p) => [p.id, p]));
-    const rewardOf = (id) => { try { return game.sys.pois?.rewardInfo?.(id)?.text || ''; } catch (_) { return ''; } };
+    const rewardOf = (id) => { if (!isOpen(game)) return ''; try { return game.sys.pois?.rewardInfo?.(id)?.text || ''; } catch (_) { return ''; } };
     for (const P of M.pois()) {
       if (!P.found) continue;
       const spot = spotOf.get(P.id);
@@ -1515,6 +1517,7 @@ export const screensSystem = {
     const ref = {};
     const village = opts.village || 'yeommak';
     const body = h('div.tw-body');
+    const order = new Map(); // 자유 탐험: 창을 연 때의 진열 순서. 산 것이 맨 아래로 내려가면 다음 물건이 누르던 자리로 올라와 두 번 누른 손에 팔린다.
     const render = () => {
       body.innerHTML = '';
       const st = game.state;
@@ -1524,6 +1527,7 @@ export const screensSystem = {
         (st.sugar || 0) >= 50 ? h('div.tw-stat.bad', {}, h('span', {}, '단내'), h('b', {}, '+40%')) : null,
         trust >= 4 ? h('div.tw-stat.good', {}, h('span', {}, '신뢰'), h('b', {}, '−20%')) : null));
       const list = this._shopList('native', village);
+      if (list && isOpen(game)) { for (const e of list) if (!order.has(e.key)) order.set(e.key, order.size); list.sort((a, b) => order.get(a.key) - order.get(b.key)); }
       if (list) {
         if (!list.length) body.appendChild(h('div.tw-empty', {}, '내줄 것이 없다고 한다.'));
         let shards = false;

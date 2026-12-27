@@ -683,14 +683,15 @@ export const itemsSystem = {
   },
   /**
    * 장비나 능력치를 바꾸면 무엇이 달라지는가. 아무것도 바꾸지 않는다(장비·상점·레벨 업 화면이 읽는다).
-   * change: { main: 무기 칸 번호 | {id, lv, settled}, armor: {head, body, lamp}, charm: {slot, id}, stats: {str: 1, …} } 가운데 필요한 것만.
+   * change: { main: 가진 무기의 칸 번호 | 새로 얻어 쥘 무기 {id, lv, settled}, armor: {head, body, lamp}, charm: {slot, id}, stats: {str: 1, …} } 가운데 필요한 것만.
    * 반환 { now, next, delta }. 값: ap 공격력 · defense 방어 · weight 무게 · capacity 무게 한도 · ratio 비율 · tier 0 가벼움(30%까지) 1 보통(70%까지) 2 무거움
    *   · hpMax · staminaMax · skillMul · flaskMul · blockStaminaMul · procDurMul · reqMet(요구 능력치를 채웠는가)
    */
   previewGear(change = {}) {
     const G = this.game.state.gear, ch = change || {};
     const N = { weapons: G.weapons, main: G.main, alt: G.alt, armor: { ...G.armor, ...(ch.armor || {}) }, charms: G.charms.slice() };
-    if (ch.main && typeof ch.main === 'object') { N.weapons = G.weapons.slice(); N.weapons[G.main] = ch.main; }
+    // 새 무기: 얻어서 바로 쥔 뒤와 같다(giveWeapon → setMain). 무기가 하나뿐이었으면 쥐던 것이 보조 칸으로 가서 무게에 그대로 남는다.
+    if (ch.main && typeof ch.main === 'object') { N.weapons = G.weapons.concat(ch.main); N.main = G.weapons.length; if (!G.weapons[G.alt]) N.alt = G.main; }
     else if (typeof ch.main === 'number' && G.weapons[ch.main]) { N.main = ch.main; if (ch.main === G.alt) N.alt = G.main; }
     if (ch.charm) {
       const id = ch.charm.id ?? null, at = id ? N.charms.indexOf(id) : -1;
