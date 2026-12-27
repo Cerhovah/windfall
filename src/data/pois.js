@@ -2,7 +2,7 @@
 // 자리(POIS·SIGNPOSTS·WAYSTONES·VENTS)는 tools/pois.gen.mjs 가 tools/pois.seeds.mjs 의 손 목록을 실제 지형에 맞춰 써 넣는다.
 // 이름·적 구성·보상을 바꾸려면 seeds 를 고치고 생성기를 다시 돌린다.
 
-/** 종류별 이름·지도 표식·색(빛기둥과 지도 아이콘이 같은 색을 쓴다). */
+/** 종류별 이름·지도 표식·색(지도 아이콘은 이 색 그대로, 빛기둥은 흰빛을 섞어 옅게 쓰고 버거운 곳이면 BEAM_TINT 로 바꾼다). */
 export const POI_TYPES = {
   camp: { id: 'camp', label: '정예 야영지', icon: '⚑', color: '#b5533a', hint: '적을 모두 쓰러뜨리면 상자가 열린다.' },
   chest: { id: 'chest', label: '봉인 상자', icon: '▣', color: '#c9a24a', hint: '지키는 적을 쓰러뜨리거나, 높은 곳에서 활공해 닿는다.' },
