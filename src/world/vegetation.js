@@ -299,12 +299,16 @@ function mossyDead() {
   return { near, far, h: 31 };
 }
 
-/** Giant mushroom cap profile (r, y). */
+/**
+ * Giant mushroom cap profile (r, y), from the middle of the gills outward and up to the tip: LatheGeometry faces outward only when the
+ * profile runs this way (the other way round one looks through the dark top onto the gills). The gills reach the axis, so there is no gap
+ * around the stem.
+ */
 export function capProfile(R, top, under) {
   const k = top - under;
   return [
-    [0.001, top], [R * 0.45, top - k * 0.05], [R * 0.72, top - k * 0.22], [R * 0.9, top - k * 0.48],
-    [R, top - k * 0.75], [R * 0.97, under + k * 0.06], [R * 0.75, under], [R * 0.2, under + k * 0.1],
+    [0.001, under + k * 0.1], [R * 0.75, under], [R * 0.97, under + k * 0.06], [R, top - k * 0.75],
+    [R * 0.9, top - k * 0.48], [R * 0.72, top - k * 0.22], [R * 0.45, top - k * 0.05], [0.001, top],
   ].map(([r, y]) => new THREE.Vector2(r, y));
 }
 
