@@ -1,7 +1,8 @@
 // Guidance check (docs/OPEN_WORLD.md): what the open world tells the player to do next, and how it teaches.
 // Real modules over a headless shell (same shape as tools/openworld.test.mjs): Game.newGame / loadState, the Walker, physics,
 // the systems that feed the goal (progress, tips, stats, restSites, abyss, bosses, pois) and the compass list of worldMap.
-// Covers: next-goal table at levels 1/3/5/8/12 · level-up guidance that does not walk the player back · places set aside after two deaths · nothing too hard at level 1 from anywhere · a whole playthrough of goals ·
+// Covers: next-goal table at levels 1/3/5/8/12 · distances on foot (systems/wayfind.js) and the words for the way · goals that cannot be reached set aside, one line in a pit ·
+// failed trials · rest first with two levels or no flask · board and workbench of a new village · level-up guidance that does not walk the player back · places set aside after two deaths · nothing too hard at level 1 from anywhere · a whole playthrough of goals ·
 // hysteresis on a 200 m walk · B1 walked by the marker alone from 25 starts · floor rules told once, after the way cue ·
 // tips: throttle, expiry, once per save, blocked moments, key names · first-night grace · level-ready cue · '?' markers ·
 // story mode and the settings turn everything off · abyss.prewarm restores what it touched ·
@@ -412,6 +413,150 @@ section('같은 자리에서 두 번 쓰러지면 잠시 미뤄 둔다');
   const story = newState('', 'story'); game.loadState(story); game.mode = 'play'; die(B1.x, B1.z); die(B1.x, B1.z); ok(!st().progress?.setbacks, 'story: no record');
 }
 
+// ================================================================ 3d. the way on foot, not the straight line
+section('거리는 걷는 길로 잰다');
+/** the goal chosen from scratch here, with the ways on foot from this spot and from every lit site already measured */
+const know = (x, z) => { place(x, z); PR._spotL = null; PR._way.flush(p.pos, PR._spots(game), PR._points(game)); PR._goal = null; PR._goalT = 0; return PR.nextGoal(); };
+{
+  const { Wayfind } = await import('../src/systems/wayfind.js');
+  const FIRST = restSitesSystem.site('first'), Y = new Wayfind(), slices = [];
+  ok(Y.walk(START.x, START.z, START.x, START.z) === null, 'not measured yet: not known, not a guess');
+  while (!Y.at && slices.length < 1e5) { const t0 = performance.now(); Y.tick(0.1, { x: FIRST.x, z: FIRST.z }, [], null); slices.push(performance.now() - t0); }
+  slices.shift(); slices.sort((a, b) => a - b); // (the first one makes the tables)
+  ok(Y.at && slices.length > 10 && slices[slices.length >> 1] < 2, `measured in small slices: ${slices.length} of ${slices[slices.length >> 1].toFixed(2)} ms (median)`);
+  const far = POIS.map((P) => ({ P, s: Math.hypot(P.x - FIRST.x, P.z - FIRST.z), w: Y.walk(FIRST.x, FIRST.z, P.x, P.z) }));
+  ok(far.every((q) => q.w >= q.s) && far.filter((q) => q.w === Infinity).every((q) => q.P.glide) && far.filter((q) => q.w === Infinity).length < 6, 'never shorter than the straight line, and every place without a way on foot is a gliding place: ' + far.filter((q) => q.w === Infinity).map((q) => q.P.id).join());
+  ok([2, 5].every((n) => { const b = BEACONS.find((q) => q.n === n); return Y.walk(FIRST.x, FIRST.z, b.x, b.z) === Infinity; }), 'beacons 2 and 5 cannot be walked to');
+  // the reported case: level 9, the first region finished, at the hidden boss
+  fresh(9); done(...inR(0).map((P) => P.id)); st().rest.visited.push('binul', 'gate'); st().progress.bosses.scale = 1; for (const b of [1, 3]) st().flags['beacon.' + b] = true;
+  let G = know(-592, 225); const by = (q) => PR._goalCtx(game).to(q.x, q.z).d;
+  ok(G.id !== 'vista07' && by(PID.vista07) > GOAL.far, `the vista behind the ridge is ${Math.hypot(PID.vista07.x + 592, PID.vista07.z - 225).toFixed(0)} m away and ${by(PID.vista07).toFixed(0)} m to walk: not a near place — ` + show(G));
+  // anywhere: a place "right here" is the one with the shortest walk, not the one nearest through a wall
+  let n = 0, wrong = 0, other = 0; const ex = [];
+  for (let i = 0; i < 48; i++) {
+    const Q = POIS[(i * 17) % POIS.length], a = i * 2.4, x = Q.x + Math.sin(a) * 90, z = Q.z + Math.cos(a) * 90; if (height(x, z) < 1) continue;
+    fresh(Math.min(20, Q.level + 2)); PR._restGoal0 = null; for (const id of MAIN_BOSSES) st().progress.bosses[id] = 1; st().progress.regions = [0, 1, 2, 3, 4, 5]; for (const s of ['binul', 'yeommak', 'smithy', 'moss', 'icecamp']) st().rest.visited.push(s);
+    G = know(x, z); if (G.kind !== 'poi') continue; n++;
+    const easy = POIS.filter((P) => !P.glide && P.level <= st().ripen + GOAL.poiL), w = Math.min(...easy.map(by)); if (by(G) > w + 1) { wrong++; ex.push(`${show(G)} ${by(G).toFixed(0)} > ${w.toFixed(0)}`); }
+    const s = easy.sort((A, B2) => Math.hypot(A.x - x, A.z - z) - Math.hypot(B2.x - x, B2.z - z))[0]; if (s.id !== G.id && by(s) > by(G) + 20) other++;
+  }
+  ok(n > 20 && wrong === 0 && other > 0, `${n} spots: always the shortest walk (${other} times not the place nearest by the straight line) — ` + ex.slice(0, 3).join(' | '));
+  // words for the way: only one of them, only when it is true
+  const tail = (G2) => G2.text.split(' · ').slice(1).filter((t) => !/^권장|^쉼터와/.test(t)).join(' · ');
+  fresh(7); done(...POIS.filter((P) => P.level <= 6).map((P) => P.id)); st().rest.visited.push('binul', 'flats', 'yeommak'); G = know(470, 640);
+  ok(G.id === 'scale' && tail(G) === '지도(M)에서 첫 흰 등으로 가면 가깝다' && G.travel?.id === 'first' && !G.travel.vista && Math.hypot(FIRST.x - G.x, FIRST.z - G.z) < 60, `저울 ${Math.hypot(G.x - 470, G.z - 640).toFixed(0)} m away, the lit site next to him: ` + show(G));
+  { const B0 = game.input.bindings.map; game.input.bindings.map = ['KeyN']; ok(/지도\(N\)에서/.test(know(470, 640).text), 'the key follows rebinding'); game.input.bindings.map = B0; }
+  G = know(PID.chest01.x, PID.chest01.z); ok(G.id === 'scale' && !G.travel && !/지도/.test(G.text), 'close by: nothing about the map — ' + show(G));
+  { const V = PID.vista07, near = PR._howTo(PR._goalCtx(game), PR._goalPoi(V)); place(V.x, V.z); const up = PR._howTo(PR._goalCtx(game), PR._goalPoi(V)); ok(/높은 곳$|돌아가는 길$|가깝다$/.test(near.text) && !/높은 곳|돌아가는/.test(up.text), 'a high place says so from below, not from the top: ' + near.text); }
+  // the words do not flicker at the edge
+  { fresh(5); const C = PR._goalCtx(game), G0 = PR._mk('boss', 'x', 'x', '보스', { x: p.pos.x + 200, z: p.pos.z }); const fake = (foot) => ({ ...C, to: () => ({ d: foot, s: 200, foot, spot: null, via: Infinity, air: false }) });
+    PR._tail = null; const seq = [310, 330, 310, 300, 330, 270, 310].map((f) => (/돌아가는 길$/.test(PR._howTo(fake(f), G0).text) ? 1 : 0)).join(''); ok(seq === '0111100', 'said at 1.6 times the straight line, kept down to 1.28 times: ' + seq); }
+  // the marker of the village of the reported case is not hard-coded: walking ways come from the terrain of the day
+  fresh(1); place(START.x, START.z);
+}
+
+// ================================================================ 3e. trying without getting closer, stuck in a pit
+section('막힌 길');
+{
+  const go = (y) => { p.input.move.x = 0; p.input.move.y = y; }, foesOn = (n) => { game.sys.enemies.aggroCount = n; };
+  fresh(3); PR._stuck = null; let G = know(START.x + 90, START.z + 40); const id0 = G.id; p.state = 'move';
+  go(1); wait(50); ok(PR.nextGoal().id === id0, '50 s against a wall: still the same goal — ' + show(PR.nextGoal()));
+  wait(13); G = PR.nextGoal(); ok(G && G.id !== id0 && st().progress.setbacks[id0]?.way === 1, 'after a minute of trying without coming closer: another one — ' + show(G));
+  wait(20); ok(PR.nextGoal().id !== id0, 'and it does not come back at once'); st().playTime = (st().playTime || 0) + SETBACK.sec + 5; go(0); PR._goal = null; PR._goalT = 0; ok(PR.nextGoal().id === id0, 'ten minutes later it does');
+  // standing still, fighting, a trial, a window: not trying
+  for (const [name, on, off] of [['standing still', () => go(0), () => {}], ['fighting', () => { go(1); foesOn(2); }, () => foesOn(0)], ['in a window', () => { go(1); game.ui.modalOpen = true; }, () => { game.ui.modalOpen = false; }]]) { fresh(3); know(START.x + 90, START.z + 40); p.state = 'move'; on(); wait(75); off(); ok(!st().progress.setbacks?.[id0], name + ' for 75 s is not trying'); }
+  // coming closer resets it, also when only the way on foot gets shorter
+  fresh(3); G = know(START.x + 90, START.z + 40); go(1); for (let i = 0; i < 9; i++) { wait(10); p.pos.x += (G.x - p.pos.x) * 0.12; p.pos.z += (G.z - p.pos.z) * 0.12; } ok(!st().progress.setbacks?.[id0], 'slow, but coming closer for 90 s: the goal stays');
+  // a pit with no way out: the pit of the gliding chest in the gorge
+  const PIT = PID.chest08, hint = () => cues.filter((c) => c.key === 'stuck');
+  fresh(9); done(...POIS.map((P) => P.id)); know(PIT.x, PIT.z); ok(PR._way.closed === true && PR._way.area < 45000, `chest08 stands in a pit of ${Math.round(PR._way.area)} m2 without a way out`);
+  const roam = (sec, r = 14) => { for (let t = 0; t < sec; t += 1) { const a = t * 0.6, x = PIT.x + Math.sin(a) * r, z = PIT.z + Math.cos(a) * r; p.pos.set(x, height(x, z), z); wait(1); } };
+  cues.length = 0; hud._cue = null; PR._stuck = null; go(1); roam(38); ok(hint().length === 0, 'nothing in the first 40 s'); roam(12);
+  ok(hint().length === 1 && /지도\(M\)/.test(hint()[0].text) && /쉼터/.test(hint()[0].text), 'then one line: ' + hint()[0]?.text); roam(150); ok(hint().length === 1, 'not again in the next minutes');
+  cues.length = 0; hud._cue = null; PR._stuck = null; delete st().pois.chest08; know(PIT.x, PIT.z); PR._goal = PR._goalPoi(PID.chest08); go(1); roam(70); ok(hint().length === 0 || PR._goal?.id !== 'chest08', 'the goal itself lies in the pit: there is business here');
+  // wedged in a crack, and the open field
+  fresh(3); done(...POIS.map((P) => P.id)); know(-456, 640); cues.length = 0; hud._cue = null; PR._stuck = null; ok(!PR._way.closed, 'an ordinary field is not a pit'); go(1); wait(52); ok(hint().length === 1, 'pushing against the same rock for 45 s: the same line');
+  PR._stuck = null; cues.length = 0; hud._cue = null; for (let i = 0; i < 70; i++) { p.pos.x += 2; wait(1); } ok(hint().length === 0, 'walking on: nothing');
+  place(START.x, START.z); PR._stuck = null; cues.length = 0; hud._cue = null; wait(70); ok(hint().length === 0, 'nothing beside a rest site');
+  go(0); foesOn(0); p.state = 'idle'; fresh(1);
+}
+
+// ================================================================ 3f. trials
+section('시험 실패도 센다 · 시험의 적은 한 번만 값을 준다');
+{
+  const S2 = PID.shrine02, fail = () => { game.time += 5; events.emit('poi:trial', { id: 'shrine02', state: 'fail', why: '맞았다' }); };
+  const setup = (L = 5) => { fresh(L); st().playTime = 1000; st().rest.visited.push('binul', 'flats', 'yeommak'); };
+  setup(); let G = goalAt(S2.x + 6, S2.z); ok(G.id === 'shrine02', 'at the altar: the altar — ' + show(G));
+  fail(); G = goalAt(S2.x + 6, S2.z); ok(G.id === 'shrine02', 'one failure: try again');
+  fail(); G = goalAt(S2.x + 6, S2.z); ok(G.id !== 'shrine02' && st().progress.setbacks.shrine02.n === 2, 'two failures: something else — ' + show(G));
+  setup(); st().essence = levelNeed(5); fail(); fail(); G = goalAt(S2.x + 6, S2.z); ok(G.kind === 'rest' && /레벨을 올린다/.test(G.text), 'with a level waiting: spend it first — ' + show(G));
+  while (st().essence >= PR.xpNeed()) { st().essence -= PR.xpNeed(); st().ripen++; } ok(goalAt(S2.x + 6, S2.z).id === 'shrine02', 'a level later the altar is back');
+  // killed in the trial: the death counts, not the failure on top of it
+  setup(); goalAt(S2.x + 6, S2.z); events.emit('player:death', { pos: p.pos.clone() }); p.state = 'dead'; events.emit('poi:trial', { id: 'shrine02', state: 'fail', why: '쓰러졌다' }); p.state = 'idle'; ok(st().progress.setbacks.shrine02.n === 1, 'a death in the trial counts once');
+  // the farm: only the first time a kill of this trial pays
+  setup(); const T = { P: S2, ents: [] }, wave = (n) => { for (let i = 0; i < n; i++) { const e = { alive: true, essence: 40, pos: p.pos.clone() }; T.ents.push({ e, id: undefined, dead: false }); } events.emit('poi:trial', { id: 'shrine02', state: 'wave' }); }, t0 = poisSystem.trial;
+  const pay = () => T.ents.reduce((a, r) => a + r.e.essence, 0), kill = (n) => { for (const r of T.ents.filter((q) => !q.dead).slice(0, n)) { events.emit('enemy:dead', { enemy: r.e, kind: 'chaff' }); r.dead = true; } };
+  poisSystem.trial = T; wave(3); const p1 = pay(); kill(2); fail(); T.ents = []; wave(3); const p2 = pay(); kill(3); fail(); T.ents = []; wave(3); const p3 = pay(); wave(2); const p4 = pay();
+  ok(p1 === 120 && p2 === 40 && p3 === 0 && p4 === 80, `XP on the ground at the start of three tries, two and three killed: ${p1}, ${p2}, ${p3}, and the next wave ${p4}`);
+  events.emit('poi:trial', { id: 'shrine02', state: 'done' }); T.ents = []; wave(2); ok(pay() === 80, 'won: the count starts over'); poisSystem.trial = t0;
+}
+
+// ================================================================ 3g. rest before the next thing
+section('쉼이 먼저인 때');
+{
+  const two = (L) => levelNeed(L) + levelNeed(L + 1), C1 = PID.camp01, FIRST = restSitesSystem.site('first');
+  // the reported case: camp01 done, two levels waiting, the vista at the west end is the next place
+  const setup = (xp) => { fresh(2); done('chest01', 'vista01', 'camp01', 'boss01', 'ruin01', 'camp02', 'chest02', 'chest03', 'ruin02'); st().rest.visited.push('binul'); st().essence = xp; };
+  setup(0); let G = goalAt(C1.x, C1.z); const d0 = Math.hypot(G.x - C1.x, G.z - C1.z), dS = Math.hypot(FIRST.x - C1.x, FIRST.z - C1.z);
+  ok(G.kind === 'poi' && d0 > dS, `the next place ${d0.toFixed(0)} m, the lit lamp ${dS.toFixed(0)} m — ` + show(G));
+  setup(levelNeed(2)); ok(goalAt(C1.x, C1.z).kind === 'poi', 'one level ready: the place'); setup(two(2)); G = goalAt(C1.x, C1.z); ok(G.kind === 'rest', 'two ready and the lamp closer: rest first — ' + show(G));
+  // no flask left and badly hurt
+  const hurt = (f, h) => { fresh(4); done('boss01'); st().rest.visited.push('binul'); st().items.flask = f; const B1 = PID.boss01; place(B1.x, B1.z); p.hp = p.hpMax * h; PR._goal = null; PR._goalT = 0; return PR.nextGoal(); };
+  G = hurt(0, 0.3); ok(G.kind === 'rest' && /체력과 병을 채운다/.test(G.text) && /지도\(M\)에서 누르면 바로 간다$/.test(G.text), 'after the hidden boss with no flask and 30 % health: rest first — ' + show(G));
+  p.hp = p.hpMax * 0.6; PR._goalT = 0; ok(PR.nextGoal().kind === 'rest', 'a little better: still rest'); st().items.flask = 3; p.hp = p.hpMax; ok(PR.nextGoal().kind !== 'rest', 'rested: on to the next place at once — ' + show(PR.nextGoal()));
+  ok(hurt(1, 0.3).kind === 'poi' && hurt(0, 0.9).kind === 'poi', 'a flask left, or hardly hurt: go on');
+  st().items.flask = 3; p.hp = p.hpMax;
+}
+
+// ================================================================ 3h. a new village
+section('새 마을: 게시판, 그다음 작업대');
+{
+  const at = { binul: new THREE.Vector3(-520, 6, 566), yeommak: new THREE.Vector3(600, 6, 500) }, BIN = restSitesSystem.site('binul'); at.binul.set(BIN.x + 24, 5, BIN.z + 20);
+  let can = true; const caps = [], had = [game.sys.bounties, game.sys.items, game.sys.villages], bench = { x: BIN.x - 30, y: 5, z: BIN.z + 10 };
+  game.sys.bounties = { boardPos: (v) => at[v] || at.binul, active: () => [], describe: () => ({ title: '' }) }; game.sys.items = { ...(had[1] || {}), upgradeInfo: (i, o) => { caps.push(o?.cap); return { can }; } }; game.sys.villages = { postOffice: { workshop: bench } };
+  const arrive = () => { fresh(2); caps.length = 0; done('chest01', 'vista01'); PR._boards = {}; const G0 = goalAt(BIN.x + 60, BIN.z); place(BIN.x + 20, BIN.z); restSitesSystem.discover('binul'); return G0; };
+  const G0 = arrive(); let G = PR.nextGoal(); ok(G0.id === 'binul' && G0.kind === 'village' && G.kind === 'board' && G.x === at.binul.x && /^게시판을 본다 \(빈울\)$/.test(G.text), 'the village found: the board is next — ' + show(G));
+  for (let i = 0; i < 30; i++) { p.pos.x += Math.sin(i) * 3; wait(1); } ok(PR.nextGoal().kind === 'board', 'until it is read');
+  events.emit('bounty:board', { village: 'binul' }); G = PR.nextGoal(); ok(G.kind === 'smith' && G.x === bench.x && caps.includes(2) && /무기를 강화한다 \(빈울 작업대\)/.test(G.text), 'then the workbench, an upgrade is affordable — ' + show(G));
+  events.emit('smith:open', {}); PR._goalT = 0; ok(!['board', 'smith'].includes(PR.nextGoal().kind), 'used: back to the island — ' + show(PR.nextGoal()));
+  can = false; arrive(); events.emit('bounty:board', { village: 'binul' }); PR._goalT = 0; ok(!['board', 'smith'].includes(PR.nextGoal().kind), 'nothing affordable: no workbench');
+  arrive(); PR.nextGoal(); place(BIN.x + 150, BIN.z); PR._goalT = 0; const k1 = PR.nextGoal().kind; place(BIN.x + 20, BIN.z); PR._goalT = 0; ok(k1 !== 'board' && PR.nextGoal().kind !== 'board', 'walked away: it lets go, for good');
+  can = true; arrive(); st().essence = levelNeed(2); PR._goalT = 0; ok(PR.nextGoal().kind === 'rest', 'a level waiting at the hearth right here: that first');
+  const story = newState('', 'story'); game.loadState(story); game.mode = 'play'; events.emit('rest:discover', { site: 'binul' }); ok(!PR._visit, 'story: nothing');
+  [game.sys.bounties, game.sys.items, game.sys.villages] = had; if (!had[0]) delete game.sys.bounties; if (!had[1]) delete game.sys.items; if (!had[2]) delete game.sys.villages; fresh(1);
+}
+
+// ================================================================ 3i. small texts, two equal bounties
+section('글과 게시판');
+{
+  const fs = await import('node:fs'), src = (f) => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+  ok(/id="load-text">[^<]{4,}</.test(src('index.html')) && !/막차|터널/.test(src('index.html')), 'the first loading line has no train in it: the open world has none');
+  ok(/소금물 병/.test(hintLines(game).join()) && !/회복 병/.test(hintLines(game).join()), 'one name for the flask');
+  const top = /\.ws-noise\{[^}]*top:calc\((\d+)px \+ (\d+)px \* var\(--tb, 1\)\)/.exec(src('src/systems/abyss.js')); ok(top && +top[1] + +top[2] >= 145, 'the noise gauge stands below the floor title (92–142 px)');
+  // a board never holds the same hunt twice, whatever is taken, finished and rested over
+  const { bountiesSystem } = await import('../src/systems/bounties.js'), { BOARDS } = await import('../src/data/bounties.js');
+  const Q = Object.create(bountiesSystem); Q.game = { state: { mode: 'open', ripen: 6, bounties: {} }, sys: { pois: { state: () => ({ c: true, d: true }), armed: () => false } }, events: new EventBus() };
+  let q = 5, twice = 0, hunts = 0; const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647; Q._fill();
+  for (let i = 0; i < 300; i++) for (const Bd of BOARDS) {
+    const L = Q.board(Bd.village), k = L.filter((b) => b.kind === 'kill' && b.state !== 'done').map((b) => b.region + ':' + b.enemy); hunts += k.length; if (new Set(k).size !== k.length) twice++;
+    for (const b of L) { const r = rnd(); if (b.state === 'open' && r < 0.4) b.state = 'taken'; else if (b.state === 'taken' && r < 0.3) b.state = 'done'; } if (rnd() < 0.5) Q._rotate();
+  }
+  ok(hunts > 1000 && twice === 0, `${hunts} hunts on 1500 boards, two equal ones on ${twice}`);
+  // a save from before with two equal ones that nobody took: put right when the board is read
+  const S2 = Q._st(); S2.list.binul = [0, 1].map((slot) => ({ id: `binul:${slot}:${4 + slot}`, village: 'binul', slot, kind: 'kill', region: 0, enemy: 'unripe', need: 4, have: 0, state: 'open', reward: { xp: 123, coin: 28 } })).concat(S2.list.binul[2]);
+  const now = Q.board('binul').slice(0, 2).map((b) => b.enemy); ok(now[0] !== now[1] && Q.board('binul').slice(0, 2).map((b) => b.enemy).join() === now.join(), 'an old save with two equal hunts: ' + now.join(' + ') + ', and it stays that way');
+}
+
 // ================================================================ 4. hysteresis
 section('목표가 흔들리지 않는다');
 {
@@ -437,8 +582,9 @@ section('목표가 흔들리지 않는다');
   // the same anywhere on the island, at any level and with anything already done: crossing into another region must not re-pick at once
   {
     let seed = 77; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    let soon = 0, n = 0; const ex = [];
+    let soon = 0, n = 0; const ex = [], tick0 = PR._wayTick;
     for (let i = 0; i < 500; i++) {
+      PR._wayTick = i % 5 ? () => {} : tick0; // every fifth line with the ways on foot measured as in the game (costly), the others by the straight line
       fresh(1 + Math.floor(rnd() * 20));
       let x, z, a2; do { x = -850 + rnd() * 1700; z = -850 + rnd() * 1700; a2 = rnd() * 6.283; } while (height(x, z) < 1 || height(x + Math.sin(a2) * 200, z + Math.cos(a2) * 200) < 1);
       const k = rnd(); for (const P of POIS) if (rnd() < k) done(P.id);
@@ -454,6 +600,7 @@ section('목표가 흔들리지 않는다');
       }
     }
     ok(n > 50 && soon === 0, `500 random 200 m lines, ${n} changes, ${soon} within 2 s — ` + ex.slice(0, 3).join(', '));
+    PR._wayTick = tick0;
   }
   // half-way between two equal places the first choice stays
   fresh(1);
@@ -530,6 +677,10 @@ section('깊은목 B1: 표식만 보고 걷기');
   console.log(`  ${starts.length}곳에서 구멍까지: 입구 ${times[0].toFixed(1)}초 · 가장 오래 ${worst.toFixed(1)}초 · 가장 오래 막힌 것 ${worstStuck.toFixed(1)}초 · 표식 이동 ${jumps}번`);
   ok(fail.length === 0, 'every start reaches the shaft in < 90 s, never stuck > 3 s — ' + fail.slice(0, 4).join(' | '));
   ok(jitter === 0, 'the marker moves in 2 m steps, no jitter: ' + jitter);
+  // the marker stands still while the player walks up to it: the distance shown shrinks
+  { let shrink = 0, all = 0; p.teleport(Math.sin(0.3) * 67.5, y0 + 0.05, Math.cos(0.3) * 67.5, 0.3 + Math.PI / 2); let M = A.guide(), d = Infinity; const legs = new Set();
+    for (let a = 0.3; a < Math.PI - 0.3; a += 0.01) { p.pos.set(Math.sin(a) * 67.5, y0, Math.cos(a) * 67.5); const G = A.guide(), e = Math.hypot(G.x - p.pos.x, G.z - p.pos.z); all++; if (G.x === M.x && G.z === M.z && e < d) shrink++; M = G; d = e; legs.add(G.x + ':' + G.z); }
+    ok(shrink / all > 0.9 && legs.size <= 8, `half round the outer ring: ${legs.size} way points, the distance shrinks on ${(100 * shrink / all).toFixed(0)} % of the way`); }
   // the direction holds until the ring changes, even across the point opposite the door
   A.enterFloor(0); await tick(0.05);
   p.teleport(Math.sin(0.02) * 67.5, y0, Math.cos(0.02) * 67.5, -Math.PI / 2); A.guide();
@@ -544,9 +695,18 @@ section('깊은목 B1: 표식만 보고 걷기');
     ok(A._b1Mem.dir === -1 && off(t) < 0.35, `0.35 rad past the door the marker leads back (${G.x}, ${G.z})`); }
   // B2, B3
   for (const k of [1, 2]) { A.enterFloor(k); await tick(0.05); const G = A.guide(); ok(G && G.x === FL[k].shaft.x && G.z === FL[k].shaft.z, `B${k + 1}: guide() points at the shaft — ${G?.text}`); }
+  // B3 from the far side of the platform: the line to the shaft ends at the wall where the platform stops, so the tunnel mouth comes first; from the tracks the shaft
+  { const y2 = A.floorBase(2), S2 = FL[2].shaft, back = [p.pos.x, p.pos.y, p.pos.z];
+    p.input.move.x = 0; for (const [x, z] of [[-5, -150], [-6, -60], [-2, -200]]) {
+      p.teleport(x, y2 + 1.2, z, Math.PI); let t = 0, seen = new Set(), low = Infinity;
+      while (t < 90 && Math.hypot(p.pos.x - S2.x, p.pos.z - S2.z) > 9 && game.interior?.k === 2) { const G = A.guide(); seen.add(G.label); p.input.camYaw = Math.atan2(G.x - p.pos.x, G.z - p.pos.z); p.input.move.y = 1; p.input.sprint = true; p.stamina = 100; p.step(1 / 120); p.step(1 / 120); t += 1 / 60; low = Math.min(low, p.pos.z); if (Math.round(t * 60) % 240 === 0) await new Promise((r) => setImmediate(r)); }
+      ok(t < 90 && seen.has(FL[2].k === 2 ? '터널 입구' : ''), `B3 from (${x}, ${z}) by the marker alone: at the shaft after ${t.toFixed(0)} s — ${[...seen].join(' → ')}`); }
+    p.input.move.y = 0; p.input.sprint = false; p.teleport(...back, 0); }
   ok(PR.nextGoal().kind === 'abyss' && PR.nextGoal().text === A.guide().text && !hud.markers.next, 'inside the dungeon the goal is abyss.guide(), without a second marker');
   await tick(0.6);
   ok(/다음: 선로를 따라/.test(hud.quest[1]) && /최종 던전: B3\/4/.test(hud.quest[1]), 'B3 tracker: ' + hud.quest[1].replace(/<[^>]+>/g, ' / '));
+  // after the ending: the way down is still shown, but the finished line does not repeat it
+  st().progress.bosses.root = 1; st().progress.ended = true; const F = PR.objectives().find((o) => o.id === 'final'); ok(F.done && F.text === '최종 던전: 끝냈다' && /선로를 따라/.test(PR.nextGoal().text), 'after the ending: ' + F.text); delete st().progress.bosses.root;
   A.leave(); place(START.x, START.z);
 }
 
@@ -646,9 +806,15 @@ section('도움말');
   const had = p.canPlunge, tune = TUNING.combat.plunge;
   const exposed = typeof p.canPlunge === 'function' || typeof p.startPlunge === 'function' || !!(tune || TUNING.walk.plunge || TUNING.plunge) || typeof p._startPlunge === 'function';
   if (!exposed) { wait(1); ok(tipCues().length === 0, 'no plunge attack in the moveset: no plunge tip'); }
+  st().progress.hints['tip.fly'] = true; // (how to steer comes first on the first glide, see below)
   p.canPlunge = () => true; wait(1);
   ok(tipCues().length === 1 && tipCues()[0].key === 'tip:plunge', 'gliding over an enemy with a plunge attack: ' + tipCues()[0]?.text);
   if (had) p.canPlunge = had; else delete p.canPlunge; foes.length = 0; p.state = 'idle';
+  // the first glide: how to steer, at once, also right after the cliff tip
+  reset(); place(START.x, START.z); p.pos.y += 40; p.state = 'glide'; wait(1);
+  ok(tipCues().length === 1 && tipCues()[0].key === 'tip:fly' && ['(W)', '(S)', '(A)(D)', '손을 떼면'].every((t) => tipCues()[0].text.includes(t)), 'first glide: ' + tipCues()[0]?.text); wait(40); ok(tipCues().length === 1, 'once'); p.state = 'idle';
+  reset(); TP.push('glide'); wait(3); p.state = 'glide'; wait(1); ok(tipCues().map((c) => c.key).join() === 'tip:glide,tip:fly', 'jumped off three seconds after the cliff tip: the next line follows — ' + tipCues().map((c) => c.key).join()); p.state = 'idle'; wait(40); ok(tipCues().length === 2, 'and neither comes back');
+  reset(); { const B0 = game.input.bindings.forward; game.input.bindings.forward = ['KeyI']; p.state = 'glide'; wait(1); ok(/앞\(I\)/.test(tipCues()[0]?.text), 'with the keys of the day: ' + tipCues()[0]?.text); game.input.bindings.forward = B0; p.state = 'idle'; }
   // a cue that lands on top of a fresh tip: shown again once, 20 s later
   reset(); events.emit('enemy:broken', { enemy: near }); wait(0.5); hud.cue('지원을 부른다', { sec: 1.6 }); wait(TIP_RULES.gap + 3);
   ok(tipCues().length === 2 && tipCues()[1].key === tipCues()[0].key, 'a covered tip is repeated once');
