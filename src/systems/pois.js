@@ -100,27 +100,28 @@ function buildSealed() {
 
 function buildRuin() {
   const P = [];
-  P.push({ geo: box(12, 0.5, 10), color: C.stone, m: xform([0, -0.02, -0.5]) });
-  P.push({ geo: box(9, 0.26, 6), color: C.stonePale, m: xform([0, 0.3, -1.6]) });
+  // 바닥판은 걷는 높이에 맞춘다(제단과 같다). 그 위의 것들은 땅까지 내려 박는다
+  P.push({ geo: box(12, 0.5, 10), color: C.stone, m: xform([0, -0.2, -0.5]) });
+  P.push({ geo: box(9, 0.26, 6), color: C.stonePale, m: xform([0, -0.04, -1.6]) });
   // 문 아치(기둥 둘 + 깨진 상인방)
   for (const sx of [-2.6, 2.6]) {
     P.push({ geo: cyl(0.55, 0.65, 8.6, 6), color: C.stonePale, m: xform([sx, 4.5, 3.4]) });
-    P.push({ geo: box(1.5, 0.5, 1.5), color: C.stone, m: xform([sx, 0.5, 3.4]) });
+    P.push({ geo: box(1.5, 0.8, 1.5), color: C.stone, m: xform([sx, 0.35, 3.4]) });
     P.push({ geo: box(1.4, 0.4, 1.4), color: C.stone, m: xform([sx, 8.9, 3.4]) });
   }
   P.push({ geo: box(4.4, 0.9, 1.3), color: C.stone, m: xform([-1.2, 9.5, 3.4], [0, 0, 0.04]) });
   P.push({ geo: box(1.6, 0.8, 1.2), color: C.stoneDark, m: xform([2.9, 9.4, 3.4], [0, 0, -0.2]) });
   // 무너진 기둥들과 뒷벽
   const cols = [[-4.6, -1.0, 5.2], [4.6, -1.2, 3.4], [-4.4, -4.6, 6.6], [4.5, -4.8, 2.2]];
-  for (const [x, z, hh] of cols) { P.push({ geo: cyl(0.5, 0.6, hh, 6), color: C.stonePale, m: xform([x, hh / 2 + 0.2, z], [0, 0, x > 0 ? 0.03 : -0.02]) }); P.push({ geo: box(1.3, 0.4, 1.3), color: C.stone, m: xform([x, 0.4, z]) }); }
-  P.push({ geo: box(6.2, 3.4, 0.9), color: C.stone, m: xform([-1.4, 1.9, -5.4]) });
-  P.push({ geo: box(2.4, 5.6, 0.9), color: C.stoneDark, m: xform([-3.3, 3.0, -5.4]) });
-  P.push({ geo: box(2.0, 1.6, 0.9), color: C.stoneDark, m: xform([3.2, 1.0, -5.4], [0, 0, 0.1]) });
+  for (const [x, z, hh] of cols) { P.push({ geo: cyl(0.5, 0.6, hh, 6), color: C.stonePale, m: xform([x, hh / 2 + 0.2, z], [0, 0, x > 0 ? 0.03 : -0.02]) }); P.push({ geo: box(1.3, 0.65, 1.3), color: C.stone, m: xform([x, 0.275, z]) }); }
+  P.push({ geo: box(6.2, 3.7, 0.9), color: C.stone, m: xform([-1.4, 1.75, -5.4]) });
+  P.push({ geo: box(2.4, 5.9, 0.9), color: C.stoneDark, m: xform([-3.3, 2.85, -5.4]) });
+  P.push({ geo: box(2.0, 1.9, 0.9), color: C.stoneDark, m: xform([3.2, 0.85, -5.4], [0, 0, 0.1]) });
   // 궤짝 받침과 부스러기
-  P.push({ geo: box(2.4, 0.5, 1.6), color: C.stoneDark, m: xform([0, 0.5, -2.2]) });
-  P.push({ geo: cyl(0.5, 0.5, 2.2, 6), color: C.stonePale, m: xform([1.9, 0.75, 1.2], [Math.PI / 2, 0.5, 0]) });
-  P.push({ geo: box(0.9, 0.6, 0.8), color: C.stone, m: xform([-1.6, 0.6, 0.9], [0.2, 0.7, 0.1]) });
-  P.push({ geo: box(0.6, 0.4, 0.7), color: C.stoneDark, m: xform([3.6, 0.5, 0.2], [0.1, 0.3, 0.3]) });
+  P.push({ geo: box(2.4, 0.8, 1.6), color: C.stoneDark, m: xform([0, 0.35, -2.2]) });
+  P.push({ geo: cyl(0.5, 0.5, 2.2, 6), color: C.stonePale, m: xform([1.9, 0.56, 1.2], [Math.PI / 2, 0.5, 0]) });
+  P.push({ geo: box(0.9, 0.6, 0.8), color: C.stone, m: xform([-1.6, 0.38, 0.9], [0.2, 0.7, 0.1]) });
+  P.push({ geo: box(0.6, 0.4, 0.7), color: C.stoneDark, m: xform([3.6, 0.28, 0.2], [0.1, 0.3, 0.3]) });
   return P;
 }
 

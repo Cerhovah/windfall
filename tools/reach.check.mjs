@@ -432,13 +432,21 @@ section('바늘바위: 바람을 타고 날아가 앉고, 돌아온다');
 }
 
 // ================================================================ 도전 제단
-section('도전 제단: 그려진 바닥판이 딛고 서는 땅과 같은 높이');
+section('도전 제단과 유적: 그려진 바닥판이 딛고 서는 땅과 같은 높이');
 {
-  const ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0), L = []; game.scene.traverse((o) => { if (o.isMesh && /shrine/.test(o.name)) { o.updateMatrixWorld(true); L.push(o); } });
-  ok(L.length > 0, '제단의 그림을 찾았다');
-  for (const P of D.POIS.filter((q) => q.type === 'shrine')) {
-    let worst = -9; for (let i = 0; i < 8; i++) for (const r of [2, 4.5, 7.4]) { const x = P.x + Math.sin((i + 0.5) / 8 * TAU) * r, z = P.z + Math.cos((i + 0.5) / 8 * TAU) * r, g = physics.groundAt(x, z, height(P.x, P.z) + 1.5).y; ray.set(new THREE.Vector3(x, g + 1.2, z), down); ray.far = 3; const h = ray.intersectObjects(L, false)[0]; if (h && h.point.y - g < 0.7) { if (ARG('--list')) console.log('   ', P.id, i, r, (h.point.y - g).toFixed(2), g.toFixed(2), height(P.x, P.z).toFixed(2)); worst = Math.max(worst, h.point.y - g); } }
-    ok(worst > -9 && worst < 0.2, `${P.id}: 바닥판이 발보다 ${worst.toFixed(2)} m 높다`);
+  const ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0), ring = []; for (let i = 0; i < 8; i++) for (const r of [2, 4.5, 7.4]) ring.push([Math.sin((i + 0.5) / 8 * TAU) * r, Math.cos((i + 0.5) / 8 * TAU) * r]);
+  const AT = { shrine: ring, ruin: [[-3.4, -2.8], [3, -3.4], [0, -0.4], [-3.4, 0.9], [5.2, 2.6], [-5.2, 2.6]] }; // 유적은 기둥과 부스러기를 피한 빈 바닥
+  for (const type of ['shrine', 'ruin']) {
+    const mesh = game.scene.getObjectByName('poi-' + type); mesh.updateMatrixWorld(true);
+    for (const P of D.POIS.filter((q) => q.type === type)) {
+      const yaw = S._yaw[P.id], cs = Math.cos(yaw), sn = Math.sin(yaw); let worst = -9;
+      for (const [lx, lz] of AT[type]) {
+        const x = P.x + lx * cs + lz * sn, z = P.z + lz * cs - lx * sn, g = physics.groundAt(x, z, height(P.x, P.z) + 1.5).y;
+        ray.set(new THREE.Vector3(x, g + 1.2, z), down); ray.far = 3;
+        const h = ray.intersectObject(mesh, false)[0]; if (h && h.point.y - g < 0.7) worst = Math.max(worst, h.point.y - g); // 0.7 m 위는 기둥과 제단
+      }
+      ok(worst > -9 && worst < 0.16, `${P.id}: 바닥판이 발보다 ${worst.toFixed(2)} m 높다`);
+    }
   }
 }
 
