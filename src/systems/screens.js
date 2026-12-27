@@ -16,6 +16,7 @@ import { plain } from '../data/strings.js';
 import { OPEN_SLOT2_LEVEL, OPEN_SWAP_COIN } from './contracts.js';
 import { BASIC_SMITH_CAP, SHARD_SHOP } from './items.js';
 import { injectStyle } from './bells.js';
+import { infoK } from './abyss.js';
 
 // ------------------------------------------------------------------ shared helpers (exports kept for other modules)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -47,6 +48,8 @@ const KEY_NAMES = {
   Insert: 'Ins', Delete: 'Del', Home: 'Home', End: 'End', PageUp: 'PgUp', PageDown: 'PgDn',
   Mouse0: '좌클릭', Mouse1: '휠 클릭', Mouse2: '우클릭', Mouse3: '마우스 4', Mouse4: '마우스 5',
 };
+/** 큰 수에는 자릿점을 찍는다(쉼터·대장간·상점·책이 같은 꼴). 수가 아니면 그대로. */
+const num = (v) => (typeof v === 'string' ? v : Math.round(v || 0).toLocaleString());
 export function keyLabel(code) {
   if (!code) return '없음';
   if (KEY_NAMES[code]) return KEY_NAMES[code];
@@ -142,15 +145,22 @@ export const REST_FALLBACK = [
 ];
 export const BEACONS = [[1, -760, 380], [2, 930, 880], [3, 800, -420], [4, -760, -460], [5, 120, -830]];
 
+/** 지도: 누른 자리에서 이만큼(px) 안에 옮겨 갈 수 있는 곳이 있으면 그곳을 누른 것으로 본다. */
+const PICK_PX = 13;
+/** 지도의 표식이 비켜 서는 자리(px), 가까운 것부터. 위로 비킨 표식은 아래로 짧은 줄을 내린다. */
+const MARK_SHIFT = [[0, 0], [0, -15], [15, 0], [-15, 0], [0, 15], [14, -14], [-14, -14], [14, 14], [-14, 14], [0, -30], [28, 0], [-28, 0]];
+/** 깊은목의 구덩이 어귀(섬 한가운데) */
+const PIT = { x: 0, z: 0 };
+
 const ACTIONS = [
   ['forward', '앞으로'], ['back', '뒤로'], ['left', '왼쪽'], ['right', '오른쪽'], ['sprint', '달리기'], ['dodge', '구르기'], ['jump', '점프 / 펼치기'],
   ['attackL', '약공격'], ['attackH', '강공격(길게: 차지)'], ['guard', '막기 / 튕겨내기'], ['lock', '락온'], ['skill1', '계약 스킬 1'], ['skill2', '계약 스킬 2'],
-  ['skillM', '마름 스킬'], ['flask', '소금물 병'], ['useItem', '퀵아이템'], ['lantern', '등불'], ['swap', '무기 교체'], ['weaponSkill', '무기 기술'], ['interact', '상호작용 · 마무리 일격'],
+  ['skillM', '마름 스킬'], ['flask', '소금물 병'], ['useItem', '퀵아이템'], ['hotbar1', '퀵아이템 1번 칸'], ['hotbar2', '퀵아이템 2번 칸'], ['hotbar3', '퀵아이템 3번 칸'], ['hotbar4', '퀵아이템 4번 칸'], ['lantern', '등불'], ['swap', '무기 교체'], ['weaponSkill', '무기 기술'], ['interact', '상호작용 · 마무리 일격'],
   ['inventory', '상태창(탭 책)'], ['map', '지도'], ['journal', '의뢰서'], ['photo', '사진 모드'],
 ];
 export const SETTINGS_DEFAULTS = {
   master: 0.9, music: 0.55, sfx: 0.8, sensitivity: 1, invertY: false, subtitles: true, fontScale: 1, resScale: 1, shadows: true, quality: 'normal',
-  brightness: 1, comfort: false, fxIntensity: 1, damageNumbers: false, trueHpAssist: false, lenientBill: false, streamer: false, streamerDelay: 20,
+  brightness: 1, comfort: false, fxIntensity: 1, damageNumbers: true, trueHpAssist: false, lenientBill: false, streamer: false, streamerDelay: 20,
   slowRipen: false, hitstop: true, invertAir: false, assist: false, hudNextGoal: true, tips: true,
 };
 /** 상점 화면 제목(마을별). */
@@ -189,7 +199,8 @@ export const screensSystem = {
       .tw-delta .tw-chip.up{border-color:#5d6b4a;color:#b9cc9c}
       .tw-row.opt{align-items:flex-start;padding-left:4.75em;flex-direction:column;gap:.1em}
       .tw-key-row.nokey .nm,.tw-key-row.nokey .btn{color:#e6b4ae}
-      .tw-keynote{margin:.3em 0 .5em;padding:.45em .7em;border-left:2px solid #6b2420;background:rgba(107,36,32,.16);color:#e6b4ae}`);
+      .tw-body>div:has(>.tw-keynote){position:sticky;top:0;z-index:2}
+      .tw-keynote{margin:.3em 0 .5em;padding:.45em .7em;border-left:2px solid #6b2420;background:#271918;color:#e6b4ae}`);
     this.applyExtraSettings();
     game.sys.settings = { name: 'settings', open: (opts) => this.openSettings(opts) };
 
@@ -594,10 +605,18 @@ export const screensSystem = {
         h('div.tw-sec', {}, h('h3', {}, '이야기'), rows.length ? rows.map((r) => h('div.tw-card.tw-quest', {}, h('div.nm', {}, r.title), r.text ? h('div.tw-sub', {}, r.text) : null)) : h('div.tw-empty', {}, '진행 중인 일이 없다.')),
         h('div.tw-sec.sys', {}, h('h3', {}, '[안내] 필수 할당'), quotaCard)]),
       jobSec, ksSec, dexSec);
-    const el = h('div.panel.tw.tw-journal', {}, head('의뢰서', '', ref), body, h('div.tw-foot', {}, h('span', {}, h('span.key', {}, 'J'), ' 닫기')));
+    const el = h('div.panel.tw.tw-journal', {}, head('의뢰서', '', ref), body, h('div.tw-foot', {}, h('span', {}, h('span.key', {}, this._k('journal')), ' 닫기')));
     this._journal = { el };
     ref.close = this._open(el, { onClose: () => { this._journal = null; } });
     this._journal.close = ref.close;
+  },
+
+  /** 지금 묶인 첫 키의 이름. 화면에 적는 키는 이것을 거친다(설정에서 바꾸면 따라간다). */
+  _k(action) { return keyLabel(this.game.input?.bindings?.[action]?.[0]); },
+  /** 퀵아이템 칸을 고르는 키: 이어진 숫자면 '1~4', 아니면 하나씩 */
+  _quickKeys() {
+    const ks = [1, 2, 3, 4].map((i) => this._k('hotbar' + i));
+    return ks.every((k, i) => /^\d$/.test(k) && +k === +ks[0] + i) ? `${ks[0]}~${ks[3]}` : ks.filter((k) => k !== '없음').join(' · ') || '없음';
   },
 
   // ------------------------------------------------------------------ book
@@ -610,7 +629,7 @@ export const screensSystem = {
     for (const [k, label] of bookTabs(game)) tabs.appendChild(h('button.tw-tab', { 'data-k': k, onclick: () => { sfx(game, 'ui'); this._setBookTab(k); } }, label));
     const body = h('div.tw-body');
     const el = h('div.panel.tw.tw-book', {}, head('탭 책', '', ref), tabs, body,
-      h('div.tw-foot', {}, h('span', {}, h('span.key', {}, 'Q'), h('span.key', {}, 'E'), ' 넘기기'), h('span', {}, h('span.key', {}, 'Tab'), ' 상태'), h('span', {}, h('span.key', {}, 'M'), ' 지도'), h('span', {}, h('span.key', {}, 'Esc'), ' 닫기')));
+      h('div.tw-foot', {}, h('span', {}, h('span.key', {}, 'Q'), h('span.key', {}, 'E'), ' 넘기기'), h('span', {}, h('span.key', {}, this._k('inventory')), ' 상태'), h('span', {}, h('span.key', {}, this._k('map')), ' 지도'), h('span', {}, h('span.key', {}, 'Esc'), ' 닫기')));
     this._book = { el, tabs, body, tab, close: null };
     ref.close = this._open(el, { onClose: () => { this._book = null; this._mapView = null; } });
     this._book.close = ref.close;
@@ -697,8 +716,8 @@ export const screensSystem = {
     // 자유 탐험: 책을 펴 둔 동안에는 능력치가 다시 셈해지지 않는다. 방금 갈아 낀 것까지 반영해야 무기 줄의 공격력과 비교 줄이 같은 수에서 시작한다.
     if (isOpen(game)) { try { game.sys.stats?._recompute?.(game); } catch (_) { /* 능력치 없이도 목록은 그린다 */ } }
     const A5 = { ARMOR: ITEMDATA.ARMOR || {}, LAMPS: ITEMDATA.LAMPS || {}, CHARMS: ITEMDATA.CHARMS || {} };
-    const nameOf = (id, table, key) => { if (!id) return ''; const d = A5[key]?.[id]; return plain(game, d?.name || table[id]?.name || (typeof table[id] === 'string' ? table[id] : '') || id); };
-    const wsec = h('div.tw-sec', {}, h('h3', {}, '무기', h('span.tw-count', {}, h('span.key', {}, 'X'), ' 교체')));
+    const nameOf = (id, table, key) => { if (!id) return ''; if (key === 'CHARMS' && isOpen(game) && A5.CHARMS[id]) return plain(game, ITEMDATA.charmName(id, true)); const d = A5[key]?.[id]; return plain(game, d?.name || table[id]?.name || (typeof table[id] === 'string' ? table[id] : '') || id); };
+    const wsec = h('div.tw-sec', {}, h('h3', {}, '무기', h('span.tw-count', {}, h('span.key', {}, this._k('swap')), ' 교체')));
     const wgrid = h('div.tw-grid2');
     let wl = null;
     try { wl = items?.weapons?.() || null; } catch (_) { wl = null; }
@@ -708,7 +727,7 @@ export const screensSystem = {
       const ap = info?.ap ?? weaponAPFallback(w.id, w.lv || 0, !!w.settled);
       const req = Object.entries(W.req || {}).map(([k, v]) => `${{ str: '근', dex: '민', vit: '지', sen: '감', wil: '의' }[k]} ${v}`).join(', ');
       wgrid.appendChild(h('div.tw-card.tw-weapon' + (i === gear.main ? '.on' : ''), {},
-        h('div.nm', {}, info?.name || ((w.settled ? '정산된 ' : '') + (W.name || w.id) + (w.lv ? ` +${w.lv}` : '')), info && info.reqMet === false ? h('span.tw-chip.bad', {}, '요구 미달') : null, info?.alt ? h('span.tw-chip', {}, 'X 교체 대상') : null),
+        h('div.nm', {}, info?.name || ((w.settled ? '정산된 ' : '') + (W.name || w.id) + (w.lv ? ` +${w.lv}` : '')), info && info.reqMet === false ? h('span.tw-chip.bad', {}, '요구 미달') : null, info?.alt ? h('span.tw-chip', {}, `${this._k('swap')} 교체 대상`) : null),
         h('div.tw-sub', {}, `${isOpen(game) ? '공격력' : 'AP'} ${Math.round(ap)} · 무게 ${W.weight ?? '—'}${req ? ` · 요구 ${req}` : ''}`),
         W.desc ? h('div.tw-desc', {}, W.desc + (w.settled ? ' 반품 불가.' : '')) : null,
         i === gear.main ? null : this._deltaRow({ main: i }, '쥐면', '쥐어도 수치는 그대로다.'),
@@ -775,7 +794,7 @@ export const screensSystem = {
     const eq = (gear.charms || []).filter(Boolean);
     const setRows = sets.filter((S) => S.parts.some((id) => ownedCharms.includes(id))).map((S) => {
       const on = S.parts.every((id) => eq.includes(id));
-      return h('div.tw-row.tw-set' + (on ? '.on' : ''), {}, h('span.lbl', {}, '세트 효과'), h('span.val', {}, `${plain(game, S.name)} — ${S.parts.map((id) => (ownedCharms.includes(id) ? plain(game, A5.CHARMS[id]?.name) : '알 수 없는 부적')).join(' + ')}`),
+      return h('div.tw-row.tw-set' + (on ? '.on' : ''), {}, h('span.lbl', {}, '세트 효과'), h('span.val', {}, `${plain(game, S.name)} — ${S.parts.map((id) => (ownedCharms.includes(id) ? nameOf(id, CHARMS, 'CHARMS') : '알 수 없는 부적')).join(' + ')}`),
         h('span.tw-sub', {}, on ? `${S.text} (발동 중)` : S.text));
     });
     for (const r of setRows) csec.appendChild(r);
@@ -802,14 +821,15 @@ export const screensSystem = {
           ['약초 달인 물', it.tonic || 0], ['재얼음 숫돌', it.whetstone || 0],
           ['고철', it.scrap || 0], ['재얼음', it.iceShard || 0], ['약초', it.herb || 0], ['과심석', it.coreStone || 0], [isOpen(game) ? '경험치 덩이' : '진액 덩이', it.essenceLump || 0], [isOpen(game) ? '빛바랜 조각' : '잔향 조각', it.echoShard || 0]]
           .filter(([k]) => !(isOpen(game) && (k === '빛바랜 조각' || k === '회복 앰플') && !(k === '회복 앰플' ? it.ampoule : it.echoShard)))
-          .map(([k, v]) => h('div.tw-stat', {}, h('span', {}, k), h('b', {}, String(v))))));
-    // 퀵아이템 칸(V로 사용, 1~4로 선택): 눌러서 가진 것 중 다음 것으로 바꾼다
+          .map(([k, v]) => h('div.tw-stat', {}, h('span', {}, k), h('b', {}, num(v))))));
+    // 퀵아이템 칸(쓰는 키와 고르는 키는 설정을 따른다): 눌러서 가진 것 중 다음 것으로 바꾼다
     if (items?.cycleQuick && Array.isArray(gear.quick)) {
+      const use = this._k('useItem'), pick = this._quickKeys();
       const qrow = h('div.tw-row', {}, h('span.lbl', {}, '퀵아이템'));
       gear.quick.forEach((qid, i) => qrow.appendChild(h('button.btn.sm' + (i === gear.quickIdx ? '' : '.ghost'), { onclick: () => { items.cycleQuick(i); this._renderBookTab(); } },
         `${i + 1} · ${plain(game, ITEMDATA.CONSUMABLES?.[qid]?.name || qid)} ${it[qid] || 0}`)));
       isec.appendChild(qrow);
-      isec.appendChild(h('div.tw-sub', {}, '칸을 누르면 가진 것 중 다음 것으로 바뀐다. V로 쓰고 1~4로 고른다.'));
+      isec.appendChild(h('div.tw-sub', {}, `칸을 누르면 가진 것 중 다음 것으로 바뀐다. ${use}${toRo(use)} 쓰고 ${pick}${toRo(pick)} 고른다.`));
     }
     // 사냥 기록: 적마다 처치 수, 나오는 부적, 확정 보상까지 남은 처치 수
     let hunt = null;
@@ -857,14 +877,15 @@ export const screensSystem = {
     try { ml = game.sys.maleumSkills?.list?.() || null; } catch (_) { ml = null; }
     if (!ml) ml = Object.entries(MALEUM_SKILLS).map(([id, d]) => ({ id, name: d.name, text: `${d.desc} ${d.cost}.`, cd: d.cd, owned: (st.skills?.maleum || []).includes(id), mastery: lvOf('m:' + id) }));
     const malRows = ml.map((d) => h('div.tw-card.sys' + (d.owned ? '' : '.locked'), {},
-      h('div.nm', {}, d.owned ? d.name : '[미하사]', d.owned ? h('span.tw-chip.sys', {}, `숙련 ${d.mastery || 0}`) : null, d.equipped ? h('span.tw-chip.sys', {}, 'G') : null),
+      h('div.nm', {}, d.owned ? d.name : '[미하사]', d.owned ? h('span.tw-chip.sys', {}, `숙련 ${d.mastery || 0}`) : null, d.equipped ? h('span.tw-chip.sys', {}, this._k('skillM')) : null),
       h('div.tw-sub', {}, d.owned ? `${d.text || d.desc || ''}${d.sugar ? ` 당도 +${d.sugar}.` : ''} 재사용 ${d.cd}초.` : `쉼터(흰 등)에서 숙성 ${d.level || '3·6·10·14'}에 하사.`),
-      d.owned && !d.equipped && game.sys.maleumSkills?.equip ? h('button.btn.sys.sm', { onclick: () => { game.sys.maleumSkills.equip(d.id); this._renderBookTab(); } }, 'G에 두기') : null));
+      d.owned && !d.equipped && game.sys.maleumSkills?.equip ? h('button.btn.sys.sm', { onclick: () => { game.sys.maleumSkills.equip(d.id); this._renderBookTab(); } }, `${this._k('skillM')}에 두기`) : null));
     const cl = this._contractList();
     const slots = st.contracts?.slots || [null, null];
+    const SK = [this._k('skill1'), this._k('skill2')];
     const conRows = [0, 1].map((i) => {
       const g = cl.find((c) => c.id === slots[i]);
-      return h('div.tw-card' + (g ? '' : '.locked'), {}, h('div.nm', {}, g ? `${['Q', 'R'][i]} · ${g.skill}` : `${['Q', 'R'][i]} · 빈 슬롯`, g ? h('span.tw-chip', {}, `숙련 ${lvOf('c:' + g.id)}`) : null),
+      return h('div.tw-card' + (g ? '' : '.locked'), {}, h('div.nm', {}, g ? `${SK[i]} · ${g.skill}` : `${SK[i]} · 빈 슬롯`, g ? h('span.tw-chip', {}, `숙련 ${lvOf('c:' + g.id)}`) : null),
         h('div.tw-sub', {}, g ? g.skillText : '죽은 신의 잔해와 계약하면 채워진다.'));
     });
     const nat = st.skills?.native || [];
@@ -882,8 +903,8 @@ export const screensSystem = {
     });
     // 자유 탐험: 마름 스킬은 얻을 길이 없으니 칸을 보이지 않는다.
     body.appendChild(h('div.tw-cols3', {},
-      isOpen(game) ? null : col('마름 스킬 · G', '.sys', malRows),
-      col('계약 스킬 · Q / R', '', conRows),
+      isOpen(game) ? null : col(`마름 스킬 · ${this._k('skillM')}`, '.sys', malRows),
+      col(`계약 스킬 · ${SK[0]} / ${SK[1]}`, '', conRows),
       col(isOpen(game) ? '마을 기술' : '원주민 기술', '.ember', natRows)));
     body.appendChild(h('div.tw-fine', {}, '숙련은 사용 15 / 40 / 80 / 130 / 200회마다 오른다. 숙련 1당 위력 +5%, 후딜 +3%, 흉터 1개.'));
   },
@@ -903,17 +924,18 @@ export const screensSystem = {
     const C = st.contracts || { slots: [], open: 1 };
     const list = this._contractList();
     const open = C.open ?? 1;
+    const SK = [this._k('skill1'), this._k('skill2')];
     const sec = h('div.tw-sec', {}, h('h3', {}, '현재 계약', h('span.tw-count', {}, `${(C.slots || []).filter(Boolean).length} / ${open}`)));
     for (let i = 0; i < 2; i++) {
       const g = list.find((c) => c.id === (C.slots || [])[i]);
       sec.appendChild(g ? h('div.tw-card.tw-contract', {},
-        h('div.nm', {}, `${g.title} '${g.name}'`, h('span.tw-chip', {}, ['Q', 'R'][i])),
+        h('div.nm', {}, `${g.title} '${g.name}'`, h('span.tw-chip', {}, SK[i])),
         h('div.tw-row', {}, h('span.lbl', {}, '스킬'), h('span.val', {}, `${g.skill}. ${g.skillText || ''}`)),
         h('div.tw-row.taboo', {}, h('span.lbl', {}, '금기'), h('span.val', {}, g.taboo)),
         h('div.tw-row', {}, h('span.lbl', {}, '파기 시'), h('span.val', {}, g.curse)),
         g.cd > 0.05 ? h('div.tw-sub', {}, `재사용 대기 ${Math.ceil(g.cd)}초`) : null,
         g.graceUsed ? h('div.tw-sub', {}, '의지 유예: 사용함') : null)
-        : h('div.tw-card.locked', {}, h('div.nm', {}, `${['Q', 'R'][i]} · ${i < open ? '빈 슬롯' : '닫힌 슬롯'}`), h('div.tw-sub', {}, isOpen(game) ? (i === 0 ? '사당에서 죽은 신과 계약을 맺는다.' : `레벨 ${OPEN_SLOT2_LEVEL}에 두 번째 슬롯이 열린다.`) : i === 0 ? '3화에 첫 계약.' : '5화에 두 번째 슬롯이 열린다.')));
+        : h('div.tw-card.locked', {}, h('div.nm', {}, `${SK[i]} · ${i < open ? '빈 슬롯' : '닫힌 슬롯'}`), h('div.tw-sub', {}, isOpen(game) ? (i < open ? '사당에서 죽은 신과 계약을 맺는다.' : `레벨 ${OPEN_SLOT2_LEVEL}에 두 번째 슬롯이 열린다.`) : i === 0 ? '3화에 첫 계약.' : '5화에 두 번째 슬롯이 열린다.')));
     }
     const broken = list.filter((c) => c.broken || c.cursed);
     const sec2 = h('div.tw-sec', {}, h('h3', {}, '파기와 저주'),
@@ -1042,7 +1064,10 @@ export const screensSystem = {
       tip.style.display = text ? '' : 'none';
       if (el) { const low = parseFloat(el.style.top) > 50; tip.style.top = low ? '6px' : 'auto'; tip.style.bottom = low ? 'auto' : '44px'; }
     };
-    const p0 = game.player.pos;
+    // 깊은목 아래에서는 내 좌표가 땅 위의 엉뚱한 곳에 떨어진다: 나를 구덩이 어귀에 세우고 몇 층인지 적는다. deep: 층(1~4), 0 이 지도에 없는 곳(잔향의 방), -1 땅 위
+    const deep = !game.interior ? -1 : game.interior.abyss ? infoK(game.interior) + 1 : 0;
+    const at = () => (deep < 0 ? game.player.pos : PIT);
+    const p0 = at();
     const prev = this._mapState;
     const V = this._mapState = prev && prev.owner === game.state ? prev : { owner: game.state, cx: 0, cz: 0, zoom: 1, sel: null };
     const clampView = () => {
@@ -1052,15 +1077,25 @@ export const screensSystem = {
     };
     const toPct = (x, z) => { const span = 2048 / V.zoom; return [((x - (V.cx - span / 2)) / span) * 100, ((z - (V.cz - span / 2)) / span) * 100]; };
     const toWorld = (ev) => { const r = view.getBoundingClientRect(), span = 2048 / V.zoom; return [V.cx - span / 2 + ((ev.clientX - r.left) / r.width) * span, V.cz - span / 2 + ((ev.clientY - r.top) / r.height) * span]; };
-    const items = []; // {el, x, z}
-    const put = (el, x, z, tipText, onClick) => {
-      items.push({ el, x, z });
+    const items = []; // {el, x, z, mark}
+    // 누르면 옮겨 가는 곳(켜진 쉼터, 발견한 전망 지점) {x, z, name, tip, go}: 표식이 곁에 있어도 누르기는 이쪽이 먼저 받는다
+    const travel = [];
+    const pxPerM = () => ((view.clientWidth || VS) * V.zoom) / 2048;
+    const travelNear = (x, z) => { let best = null, bd = PICK_PX / pxPerM(); for (const t of travel) { const d = Math.hypot(t.x - x, t.z - z); if (d <= bd) { bd = d; best = t; } } return best; };
+    const travelAt = (ev, it = null) => {
+      if (!Number.isFinite(ev?.clientX)) return null;
+      const [x, z] = toWorld(ev), t = travelNear(x, z);
+      return t && (!it || it.mark || Math.hypot(t.x - x, t.z - z) < Math.hypot(it.x - x, it.z - z)) ? t : null;
+    };
+    const put = (el, x, z, tipText, onClick, mark = false) => {
+      const it = { el, x, z, mark };
+      items.push(it);
       if (tipText) { el.addEventListener('mouseenter', () => { say(typeof tipText === 'function' ? tipText() : tipText, el); }); el.addEventListener('mouseleave', () => say('')); }
-      if (onClick) el.addEventListener('click', (ev) => { ev.stopPropagation(); if (performance.now() - (V._dragEnd || -1e9) < 250) return; onClick(ev); });
+      if (onClick) el.addEventListener('click', (ev) => { ev.stopPropagation(); if (performance.now() - (V._dragEnd || -1e9) < 250) return; const t = travelAt(ev, it); if (t) t.go(); else onClick(ev); });
       layer.appendChild(el);
       return el;
     };
-    const dist = (x, z) => Math.round(Math.hypot(x - game.player.pos.x, z - game.player.pos.z));
+    const dist = (x, z) => { const p = at(); return Math.round(Math.hypot(x - p.x, z - p.z)); };
     const canTravel = !!game.sys.restSites?.fastTravel;
     const inFight = () => (game.sys.enemies?.aggroCount | 0) > 0 || !!game.sys.bosses?.active;
     // 지역 이름(가 보지 않은 곳은 흐리게)과 권장 레벨
@@ -1093,13 +1128,16 @@ export const screensSystem = {
         game.sys.restSites.fastTravelTo(spot);
       };
       const el = put(h('div.tw-map-ic.poi' + (P.cleared ? '.done' : ''), {}, h('span', {}, P.icon)), P.x, P.z, tipText, go);
+      if (spot) travel.push({ x: P.x, z: P.z, name: P.name, tip: tipText, go });
       if (isOpen(game)) under.push({ x: P.x, z: P.z, name: P.name, tip: tipText, go });
       el.style.setProperty('--c', P.color);
     }
+    const marks = []; // 나침반에 올라 있는 표식 {x, z, label}
+    const beside = (x, z) => { const m = marks.find((q) => q.label && Math.hypot(q.x - x, q.z - z) <= PICK_PX / pxPerM()); return m ? ` · 가까이에 '${m.label}'` : ''; };
     // 쉼터: 발견한 곳은 밝게(누르면 빠른 이동), 지도에 드러났지만 가 보지 않은 곳은 흐리게
     for (const s of M.restSites()) {
       if (!s.found && !M.seenAt(s.x, s.z)) continue;
-      const tipText = () => `${s.name} · ${s.kind === 'hearth' ? '쉼터(화덕)' : '쉼터(흰 등)'}${s.found ? (canTravel ? ' · 누르면 빠른 이동' : '') : ' · 아직 가 보지 않았다'} · ${dist(s.x, s.z)} m`;
+      const tipText = () => `${s.name} · ${s.kind === 'hearth' ? '쉼터(화덕)' : '쉼터(흰 등)'}${s.found ? (canTravel ? ' · 누르면 빠른 이동' : '') : ' · 아직 가 보지 않았다'} · ${dist(s.x, s.z)} m${beside(s.x, s.z)}`;
       const go = async () => {
         if (!s.found || !canTravel) return;
         if (inFight()) { say('싸우는 중에는 빠른 이동을 할 수 없다.'); sfx(game, 'uiDeny'); return; }
@@ -1109,24 +1147,30 @@ export const screensSystem = {
         game.sys.restSites.fastTravel(s.id);
       };
       put(h('button.tw-map-site.' + s.kind + (s.found ? '.visited' : '') + (s.last ? '.last' : '')), s.x, s.z, tipText, go);
+      if (s.found && canTravel) travel.push({ x: s.x, z: s.z, name: s.name, tip: tipText, go });
       if (isOpen(game) && s.found && canTravel) under.push({ x: s.x, z: s.z, name: s.name, tip: tipText, go });
     }
     // 추적 중인 목표(나침반에 올라 있는 표식)
     // 이 표식은 장소 아이콘 위에 겹쳐 놓인다(가까운 탐험 장소 셋이 늘 그렇다). 그곳의 이름이 붙은 표식이면 말풍선과 누르기를 밑의 아이콘에 맡기고('의뢰 · ' 같은 앞말은 남긴다), 아니면 그 자리에 표식을 찍는다.
     // 아직 이름을 모르는 곳('?'이거나 안개 속)은 이름으로 견줄 수 없으므로 자리만 보고, 표식의 말에 권장 레벨을 덧붙인다(이름은 여전히 숨긴다).
-    for (const [, m] of game.sys.hud?.markers || []) {
-      if (!Number.isFinite(m.x)) continue;
+    // 쉼터나 전망 지점이 바로 곁에 있으면 말풍선은 둘 다 적고, 누르면 그곳으로 옮겨 간다(표식은 layout이 그 위로 비켜 그린다).
+    for (const [key, m] of game.sys.hud?.markers || []) {
+      if (!Number.isFinite(m.x) || (deep >= 0 && key === 'abyssNext')) continue; // 아래층의 계단은 이 지도의 자리가 아니다
       const label = m.label || '', U = under.find((u) => Math.hypot(u.x - m.x, u.z - m.z) < 2 && (label.startsWith(u.name) || label.endsWith(u.name)));
       const hid = U ? null : veiled.find((u) => Math.hypot(u.x - m.x, u.z - m.z) < 2);
       const lead = U && !label.startsWith(U.name) ? label.slice(0, -U.name.length) : '';
-      put(h('div.tw-map-q', m.color ? { style: { color: m.color } } : {}, m.icon || '◆'), m.x, m.z, U ? () => lead + U.tip() : () => `${label || '목표'}${hid ? ` · 권장 레벨 ${hid.level}` : ''} · ${dist(m.x, m.z)} m · 누르면 표식을 찍는다`,
-        U ? U.go : () => { M.setWaypoint(m.x, m.z); sfx(game, 'ui'); refreshWp(); });
+      const near = () => { const t = travelNear(m.x, m.z); return t && t.go !== U?.go ? t : null; };
+      const text = () => (U ? lead + U.tip() : `${label || '목표'}${hid ? ` · 권장 레벨 ${hid.level}` : ''} · ${dist(m.x, m.z)} m`);
+      marks.push({ x: m.x, z: m.z, label: U ? '' : label });
+      put(h('div.tw-map-q', m.color ? { style: { color: m.color } } : {}, m.icon || '◆'), m.x, m.z, () => { const t = near(); return t ? `${text()} — ${t.tip().replace(/ · 가까이에 '.*'$/, '')}` : U ? text() : `${text()} · 누르면 표식을 찍는다`; },
+        () => { const t = near(); if (t) t.go(); else if (U) U.go(); else { M.setWaypoint(m.x, m.z); sfx(game, 'ui'); refreshWp(); } }, true);
     }
     // 직접 찍는 표식, 나
-    const wpEl = put(h('div.tw-map-wp', {}, '▼'), 0, 0, () => { const w = M.waypoint; return w ? `표식 · ${dist(w.x, w.z)} m · 누르면 지운다` : ''; }, () => { M.setWaypoint(null); sfx(game, 'ui'); refreshWp(); });
+    const wpEl = put(h('div.tw-map-wp', {}, '▼'), 0, 0, () => { const w = M.waypoint; return w ? `표식 · ${dist(w.x, w.z)} m · 누르면 지운다` : ''; }, () => { M.setWaypoint(null); sfx(game, 'ui'); refreshWp(); }, true);
     const wpItem = items[items.length - 1];
-    const me = h('div.tw-map-me');
+    const me = h('div.tw-map-me', deep === 0 ? { style: { display: 'none' } } : {});
     layer.appendChild(me);
+    if (deep >= 0) view.appendChild(h('div.tw-map-deep', {}, deep > 0 ? `지금 깊은목 아래 B${deep}에 있다. 이 지도는 땅 위만 보여 준다.` : '지금 있는 곳은 이 지도에 없다.'));
     const wpNote = h('div.tw-map-wpnote');
     const layout = () => {
       for (const it of items) {
@@ -1134,6 +1178,23 @@ export const screensSystem = {
         const vis = l > -3 && l < 103 && t > -3 && t < 103;
         it.el.style.display = vis && it.el !== wpEl ? '' : it.el === wpEl && vis && M.waypoint ? '' : 'none';
         if (vis) { it.el.style.left = `${l.toFixed(2)}%`; it.el.style.top = `${t.toFixed(2)}%`; }
+        // 지역 이름은 지도 가장자리에서 잘리지 않게 안쪽으로 당긴다
+        if (vis && it.el.classList.contains('tw-map-label')) {
+          if (!it.w) { it.w = it.el.offsetWidth || 0; it.hh = it.el.offsetHeight || 0; }
+          const size = view.clientWidth || VS, half = (it.w / 2 / size) * 100, halfH = (it.hh / 2 / size) * 100;
+          if (half) { it.el.style.left = `${clamp(l, Math.min(half, 50), Math.max(100 - half, 50)).toFixed(2)}%`; it.el.style.top = `${clamp(t, halfH, 100 - halfH).toFixed(2)}%`; }
+        }
+      }
+      // 표식이 쉼터·전망 지점이나 먼저 그린 표식을 덮으면 바로 곁의 빈자리로 한 칸 비켜 세운다
+      const k = pxPerM(), used = travel.map((t) => [t.x * k, t.z * k, 14]);
+      for (const it of items) {
+        if (!it.mark || (it.el === wpEl && !M.waypoint)) continue;
+        const x = it.x * k, y = it.z * k;
+        const [dx, dy] = MARK_SHIFT.find(([a, b]) => used.every(([ux, uy, rad]) => Math.hypot(ux - x - a, uy - y - b) >= rad)) || MARK_SHIFT[0];
+        used.push([x + dx, y + dy, 9]);
+        it.el.style.marginLeft = dx ? `${dx}px` : '';
+        it.el.style.marginTop = dy ? `${dy}px` : '';
+        it.el.classList.toggle('off', !dx && dy < 0);
       }
       layer.classList.toggle('far', V.zoom < 1.8);
     };
@@ -1170,6 +1231,8 @@ export const screensSystem = {
       if (d.moved) { try { view.releasePointerCapture(d.id); } catch (_) { /* ignore */ } V._dragEnd = performance.now(); return; }
       if (ev.type !== 'pointerup') return;
       if (!d.bg || !isBg(ev.target)) return; // 아이콘 위에서 누른 것은 아이콘의 click이 맡는다
+      const near = travelAt(ev);
+      if (near) { near.go(); return; }
       const [wx, wz] = toWorld(ev);
       M.setWaypoint(wx, wz); sfx(game, 'ui'); refreshWp();
     };
@@ -1180,7 +1243,7 @@ export const screensSystem = {
     const btns = h('div.tw-map-btns', {},
       h('button.btn.sm.ghost', { title: '확대', onclick: () => zoomAt(1.5, V.cx, V.cz) }, '+'),
       h('button.btn.sm.ghost', { title: '축소', onclick: () => zoomAt(1 / 1.5, V.cx, V.cz) }, '−'),
-      h('button.btn.sm.ghost', { title: '내 자리로', onclick: () => { V.cx = game.player.pos.x; V.cz = game.player.pos.z; if (V.zoom < 2.5) V.zoom = 2.5; redraw(); } }, '내 자리'),
+      h('button.btn.sm.ghost', { title: '내 자리로', onclick: () => { const p = at(); V.cx = p.x; V.cz = p.z; if (V.zoom < 2.5) V.zoom = 2.5; redraw(); } }, '내 자리'),
       h('button.btn.sm.ghost', { title: '섬 전체', onclick: () => { V.zoom = 1; V.cx = 0; V.cz = 0; redraw(); } }, '전체'));
     view.appendChild(btns);
 
@@ -1197,21 +1260,21 @@ export const screensSystem = {
       regList.appendChild(row);
     }
     const kinds = new Map();
-    for (const P of M.pois()) if (!kinds.has(P.type)) kinds.set(P.type, P);
+    for (const P of M.pois()) { const k = P.type + (P.hard ? '!' : ''); if (!kinds.has(k)) kinds.set(k, P); } // 붉은 '?'(버거움)는 따로 적는다
     const legend = h('div.tw-map-legend', {},
       h('div', {}, h('i.dot.me'), '나'), h('div', {}, h('i.dot.wp'), '직접 찍은 표식'),
       h('div', {}, h('i.dot.lamp'), '쉼터(흰 등)'), h('div', {}, h('i.dot.hearth'), '쉼터(화덕)'),
       h('div', {}, h('i.gl', {}, '⌂'), '마을'), h('div', {}, h('i.gl.boss', {}, '☠'), '보스'), h('div', {}, h('i.gl.beacon', {}, '▲'), '봉화탑'),
       ...[...kinds.values()].map((P) => h('div', {}, h('i.gl', { style: { color: P.color } }, P.icon), P.label)),
-      isOpen(game) ? h('div', {}, h('i.gl', { style: { color: '#d9c27a' } }, '✦'), '떨어뜨린 경험치') : null,
+      ...(isOpen(game) ? [['◇', '#ffe2a0', '다음 목표'], ['◆', '#d98a3a', '받은 의뢰'], ['❖', '#8fd3c9', '들판의 사건'], ['✦', '#d9c27a', '떨어뜨린 경험치']].map(([ic, color, text]) => h('div', {}, h('i.gl', { style: { color } }, ic), text)) : []),
       h('div', {}, h('i.sw.road'), '길'), h('div', {}, h('i.sw.fog'), '가 보지 않은 곳'));
     const total = h('div.tw-map-total', {}, `둘러본 땅 ${Math.round(M.explored() * 100)}%`);
     const side = h('div.tw-map-side', {},
-      h('div.col', {}, h('h3', {}, '지역'), regList, total, wpNote, over ? null : tip),
-      h('div.col.lg', {}, h('h3', {}, '범례'), legend, h('div.tw-fine', {}, `끌어서 옮기고 휠로 확대한다. 쉼터${spots.length ? '나 발견한 전망 지점을' : '를'} 누르면 빠른 이동, 빈 곳을 누르면 표식을 찍는다.`)));
+      h('div.col', {}, h('h3', {}, '지역'), regList, total, wpNote, over ? null : tip, h('div.tw-fine', {}, `끌어서 옮기고 휠로 확대한다. 쉼터${spots.length ? '나 발견한 전망 지점을' : '를'} 누르면 빠른 이동, 빈 곳을 누르면 표식을 찍는다.`)),
+      h('div.col.lg', {}, h('h3', {}, '범례'), legend));
     const wrap = h('div.tw-map', {}, view, side);
     body.appendChild(wrap);
-    this._mapView = { me, toPct, redraw, ver: -1, key: '' };
+    this._mapView = { me, toPct, redraw, at, ver: -1, key: '' };
     // 처음 열 때, 그리고 내가 화면 밖에 있을 때는 내 자리를 가운데로
     { const half = 1024 / V.zoom; if (!prev || prev.owner !== game.state) { V.cx = p0.x; V.cz = p0.z; V.zoom = 1.6; } else if (Math.abs(p0.x - V.cx) > half * 0.9 || Math.abs(p0.z - V.cz) > half * 0.9) { V.cx = p0.x; V.cz = p0.z; } }
     refreshWp();
@@ -1220,8 +1283,8 @@ export const screensSystem = {
   _updateMapLive() {
     const v = this._mapView; if (!v) return;
     if (v.ver !== this.map.version) { v.redraw(); return; }
-    const p = this.game.player;
-    const [l, t] = v.toPct(p.pos.x, p.pos.z);
+    const p = this.game.player, pos = v.at();
+    const [l, t] = v.toPct(pos.x, pos.z);
     const key = `${l.toFixed(1)}|${t.toFixed(1)}|${Math.round((Math.PI - p.yaw) * 30)}`;
     if (key === v.key) return;
     v.key = key;
@@ -1378,35 +1441,58 @@ export const screensSystem = {
       const btn = h('button.btn.sm.ghost', { onclick: () => this._startCapture(action, btn, render) }, codes.map(keyLabel).join(' / ') || '없음');
       list.appendChild(h('div.tw-key-row' + (codes.length ? '' : '.nokey'), {}, h('span.nm', {}, label), btn));
     }
-    body.append(h('div.tw-sub', {}, '항목을 누르고 새 키를 누른다. Esc로 취소.'));
-    if (this._keyNote) body.appendChild(h('div.tw-keynote', {}, this._keyNote));
-    body.append(list,
+    body.append(h('div.tw-sub', {}, '항목을 누르고 새 키를 누른다. 마우스 버튼은 그 칸 위에서 누른다. Esc를 누르거나 다른 곳을 클릭하면 취소된다.'));
+    const noteBox = h('div');
+    body.append(noteBox, list,
       h('div.tw-fine', {}, `게임패드: RB 약공격, RT 강공격, LB 막기, B 구르기·달리기, A 점프·상호작용, X 병, Y 퀵아이템, LT+X/Y 계약${isOpen(game) ? '' : ', LT+B 마름 스킬'}.`));
+    this._keyNoteBox = noteBox;
+    this._showKeyNote(this._keyNote);
   },
-  _cancelCapture() {
-    if (this._capture) { window.removeEventListener('keydown', this._capture, true); window.removeEventListener('mousedown', this._captureM, true); this._capture = null; }
+  /** 키 기다리기를 끝낸다. note가 있으면 단추를 되돌리고 그 말을 창 안에 남긴다(목록을 다시 그리지 않는다: 지금 누른 다른 단추가 사라지면 그 클릭이 먹힌다). */
+  _cancelCapture(note = '') {
+    if (!this._capture) return;
+    window.removeEventListener('keydown', this._capture, true); window.removeEventListener('mousedown', this._captureM, true);
+    this._capture = this._captureM = null;
+    const c = this._capBtn; this._capBtn = null;
+    if (c) { c.btn.textContent = c.label; c.btn.classList.remove('capture'); }
+    if (note) this._showKeyNote(note);
+  },
+  _showKeyNote(text) {
+    this._keyNote = text || '';
+    const box = this._keyNoteBox;
+    if (!box) return;
+    box.innerHTML = '';
+    if (text) box.appendChild(h('div.tw-keynote', {}, text));
   },
   _startCapture(action, btn, render) {
+    const name = ACTIONS.find(([k]) => k === action)?.[1] || action;
     this._cancelCapture();
+    this._capBtn = { btn, label: btn.textContent };
     btn.textContent = '키를 누른다…';
     btn.classList.add('capture');
+    const cancelled = `'${name}' 키는 그대로 둔다.`;
     const done = (code) => {
       this._cancelCapture();
-      const lost = code ? this._bindKey(action, code) : [];
+      const lost = this._bindKey(action, code);
       // 알림(toast)은 창 뒤에 깔려 보이지 않는다. 창 안에 적고, 다음 키를 바꾸거나 다른 탭으로 갈 때까지 남긴다.
       this._keyNote = lost.length ? this._lostKeyText(code, lost) : '';
       render();
     };
-    this._capture = (e) => { e.preventDefault(); e.stopPropagation(); done(e.code === 'Escape' ? null : e.code); };
-    this._captureM = (e) => { if (e.target === btn) return; e.preventDefault(); e.stopPropagation(); done('Mouse' + e.button); };
+    this._capture = (e) => { e.preventDefault(); e.stopPropagation(); if (e.code === 'Escape') this._cancelCapture(cancelled); else done(e.code); };
+    // 마우스 버튼은 이 칸 위에서 눌렀을 때만 건다. 다른 곳을 누르면 취소하고, 그 클릭은 누른 곳에 그대로 넘긴다.
+    this._captureM = (e) => {
+      if (e.target !== btn && !btn.contains?.(e.target)) { this._cancelCapture(cancelled); return; }
+      e.preventDefault(); e.stopPropagation(); done('Mouse' + e.button);
+    };
     window.addEventListener('keydown', this._capture, true);
-    setTimeout(() => window.addEventListener('mousedown', this._captureM, true), 50);
+    const onMouse = this._captureM;
+    setTimeout(() => { if (this._captureM === onMouse) window.addEventListener('mousedown', onMouse, true); }, 50);
   },
   /** 키를 빼앗긴 동작을 이름으로 알린다. */
   _lostKeyText(code, lost) {
     const b = this.game.input.bindings;
-    const name = (a) => ACTIONS.find(([k]) => k === a)?.[1] || (/^hotbar\d$/.test(a) ? `퀵아이템 ${a.slice(6)}` : a);
-    return lost.map((a) => (b[a]?.length ? `'${name(a)}'에서 ${keyLabel(code)} 키가 빠졌다. 남은 키: ${b[a].map(keyLabel).join(' / ')}.` : `${keyLabel(code)} 키를 '${name(a)}'에서 가져왔다. 이제 '${name(a)}'에는 키가 없다.`)).join(' ');
+    const name = (a) => ACTIONS.find(([k]) => k === a)?.[1] || a;
+    return lost.filter((a) => !(a === 'skillM' && isOpen(this.game))).map((a) => (b[a]?.length ? `'${name(a)}'에서 ${keyLabel(code)} 키가 빠졌다. 남은 키: ${b[a].map(keyLabel).join(' / ')}.` : `${keyLabel(code)} 키를 '${name(a)}'에서 가져왔다. 이제 '${name(a)}'에는 키가 없다.`)).join(' ');
   },
   /** action에 새 키를 건다. 같은 키를 쓰던 다른 동작에서는 빼고, 그 동작들의 이름(키)을 돌려준다. */
   _bindKey(action, code) {
@@ -1424,14 +1510,18 @@ export const screensSystem = {
     const game = this.game;
     const ref = {};
     const kb = (a) => (game.input.bindings[a] || []).map(keyLabel).join(' / ') || '없음';
+    const move = ['forward', 'left', 'back', 'right'].map((a) => this._k(a));
+    const moveKeys = move.join(move.every((k) => k.length === 1) ? '' : ' · ');
+    const inv = !!game.settings.invertAir; // 활공 상하 반전
     const rows = [
-      ['이동 / 시점', 'WASD / 마우스'], ['달리기', kb('sprint')], ['구르기', kb('dodge')], ['점프 / 펼치기', kb('jump')], ['약공격', kb('attackL')], ['강공격(길게: 차지)', kb('attackH')],
-      ['막기 / 튕겨내기', `${kb('guard')} (누르는 순간 0.14초)`], ['락온 / 대상 전환', `${kb('lock')} / 휠`], ['계약 스킬', `${kb('skill1')} · ${kb('skill2')}`], ['마름 스킬', kb('skillM')],
-      ['소금물 병', kb('flask')], ['퀵아이템 / 순환', `${kb('useItem')} / 1~4`], ['등불', kb('lantern')], ['무기 교체', kb('swap')], ['상호작용 · 마무리 일격', kb('interact')],
+      ['이동 / 시점', `${moveKeys} / 마우스`], ['달리기', kb('sprint')], ['구르기', kb('dodge')], ['점프 / 펼치기', kb('jump')], ['약공격', kb('attackL')], ['강공격(길게: 차지)', kb('attackH')],
+      ['막기 / 튕겨내기', `${kb('guard')} (누르는 순간 0.14초)`], ['락온 / 대상 전환', `${kb('lock')} / 휠`], ['무기 기술', kb('weaponSkill')], ['계약 스킬', `${kb('skill1')} · ${kb('skill2')}`], ['마름 스킬', kb('skillM')],
+      ['소금물 병', kb('flask')], ['퀵아이템 / 순환', `${kb('useItem')} / ${this._quickKeys()}`], ['등불', kb('lantern')], ['무기 교체', kb('swap')], ['상호작용 · 마무리 일격', kb('interact')],
       ['상태창 / 지도 / 의뢰서', `${kb('inventory')} / ${kb('map')} / ${kb('journal')}`], ['일시정지 / 사진', `Esc / ${kb('photo')}`],
     ].filter(([a]) => !(a === '마름 스킬' && isOpen(game)));
     const el = h('div.panel.tw.tw-controls', {}, head('조작', '공격과 구르기 입력은 0.25초 동안 기억된다.', ref),
-      h('div.tw-body', {}, h('div.tw-keys', {}, ...rows.map(([a, k]) => h('div.tw-key-row', {}, h('span.nm', {}, a), h('span.k', {}, k))))));
+      h('div.tw-body', {}, h('div.tw-keys', {}, ...rows.map(([a, k]) => h('div.tw-key-row', {}, h('span.nm', {}, a), h('span.k', {}, k)))),
+        h('div.tw-row.tw-glide', {}, h('span.lbl', {}, '활공'), h('span.val', {}, `공중에서 ${this._k('jump')} 키로 날개를 펴고 접는다. 아무것도 누르지 않으면 가장 멀리 난다. ${move[inv ? 2 : 0]} 급강하, ${move[inv ? 0 : 2]} 감속, ${move[1]} · ${move[3]} 방향.`))));
     ref.close = this._open(el, { onClose: () => { this._sheetClose = null; } });
     this._sheetClose = ref.close;
   },
@@ -1451,7 +1541,7 @@ export const screensSystem = {
       // 자유 탐험: 은화와 재료만 든다(경험치·신뢰 조건 없음). 값이 0인 칸은 보이지 않는다.
       const open = isOpen(game);
       const NM = open ? MAT_NAMES_OPEN : MAT_NAMES;
-      body.appendChild(h('div.tw-wallet', {}, ...['scrap', 'iceShard', 'salt', 'coreStone', 'essence'].filter((k) => !(open && k === 'essence')).map((k) => h('div.tw-stat', {}, h('span', {}, NM[k]), h('b', {}, String(Math.round(have(k))))))));
+      body.appendChild(h('div.tw-wallet', {}, ...['scrap', 'iceShard', 'salt', 'coreStone', 'essence'].filter((k) => !(open && k === 'essence')).map((k) => h('div.tw-stat', {}, h('span', {}, NM[k]), h('b', {}, num(have(k)))))));
       const trust = st.trust?.soeul || 0;
       gear.weapons.forEach((w, i) => {
         const W = WEAPONS[w.id] || { name: w.id };
@@ -1469,7 +1559,7 @@ export const screensSystem = {
         const gate = info?.reason === 'cap' || info?.reason === 'tier' ? this._smithGateText(info, cap) : '';
         const lacks = Object.entries(cost).filter(([k]) => k !== 'trust').filter(([k, n]) => have(k) < n);
         const trustLack = open ? false : info ? info.reason === 'trust' : (cost.trust || 0) > trust;
-        card.appendChild(h('div.tw-costs', {}, ...Object.entries(cost).filter(([k]) => k !== 'trust').filter(([, n]) => !(open && !n)).map(([k, n]) => h('span.tw-chip' + (have(k) < n ? '.bad' : ''), {}, `${NM[k] || k} ${n}`)),
+        card.appendChild(h('div.tw-costs', {}, ...Object.entries(cost).filter(([k]) => k !== 'trust').filter(([, n]) => !(open && !n)).map(([k, n]) => h('span.tw-chip' + (have(k) < n ? '.bad' : ''), {}, `${NM[k] || k} ${num(n)}`)),
           cost.trust ? h('span.tw-chip' + (trustLack ? '.bad' : ''), {}, `쇠울음 신뢰 ${cost.trust}`) : null));
         if (gate) card.appendChild(h('div.tw-row.bad', {}, h('span.lbl', { style: { minWidth: '0' } }, gate)));
         card.appendChild(h('button.btn.accent.sm', { disabled: lacks.length || trustLack || gate ? true : false, onclick: () => { if (this._upgrade(i, cost, { cap })) { sfx(game, 'build'); render(); } } }, `+${next} 강화`));
@@ -1544,7 +1634,7 @@ export const screensSystem = {
       const st = game.state;
       const trust = st.trust?.[village] || 0;
       const coin = isOpen(game) ? '은화' : '소금';
-      body.appendChild(h('div.tw-wallet', {}, h('div.tw-stat', {}, h('span', {}, coin), h('b', {}, String(Math.round(st.salt || 0)))),
+      body.appendChild(h('div.tw-wallet', {}, h('div.tw-stat', {}, h('span', {}, coin), h('b', {}, num(st.salt))),
         (st.sugar || 0) >= 50 ? h('div.tw-stat.bad', {}, h('span', {}, '단내'), h('b', {}, '+40%')) : null,
         trust >= 4 ? h('div.tw-stat.good', {}, h('span', {}, '신뢰'), h('b', {}, '−20%')) : null));
       const list = this._shopList('native', village);
@@ -1555,7 +1645,7 @@ export const screensSystem = {
         for (const e of list) {
           if (e.kind === 'shard' && !shards) { shards = true; body.appendChild(h('div.tw-sub', { style: { margin: '.9em 0 .4em' } }, `부적 조각 · 쉴 때마다 합쳐서 ${SHARD_SHOP.perRest}개까지 판다. 이번에 남은 수 ${e.left}.`)); }
           body.appendChild(h('div.tw-card.tw-good', {}, h('div.nm', {}, e.name), h('div.tw-sub', {}, e.desc || ''), this._shopDelta(e),
-            h('div.tw-row', {}, h('span.tw-chip', {}, `${coin} ${e.price?.salt ?? '—'}`), !e.can && e.reason ? h('span.tw-chip.gray', {}, this._reasonText(e.reason)) : null,
+            h('div.tw-row', {}, h('span.tw-chip', {}, `${coin} ${e.price?.salt == null ? '—' : num(e.price.salt)}`), !e.can && e.reason ? h('span.tw-chip.gray', {}, this._reasonText(e.reason)) : null,
               h('button.btn.sm.accent', { disabled: !e.can, onclick: () => {
                 const r = game.sys.items.buy('native', e.key, { village });
                 if (!r?.ok) { this._msg(this._reasonText(r?.reason) || '거래가 되지 않았다.'); return; }
