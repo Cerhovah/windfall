@@ -266,7 +266,8 @@ export const worldEventsSystem = {
       this._k = new THREE.InstancedBufferAttribute(new Float32Array([1]), 1);
       G.setAttribute('aK', this._k);
       this.beam = new THREE.InstancedMesh(G, src.material, 1);
-      this.beam.name = 'worldEvents.beam'; this.beam.castShadow = this.beam.receiveShadow = false; this.beam.renderOrder = 3; this.beam.frustumCulled = true;
+      this.beam.name = 'poi-worldEvent'; // 바깥 전용 이름(game.js OUTDOOR_ONLY)
+      this.beam.castShadow = this.beam.receiveShadow = false; this.beam.renderOrder = 3; this.beam.frustumCulled = true;
       this.beam.setColorAt(0, new THREE.Color('#ffffff'));
       this.game.scene.add(this.beam);
     }
@@ -306,7 +307,7 @@ export const worldEventsSystem = {
     const d = p ? Math.hypot(E.x - p.pos.x, E.z - p.pos.z) : Infinity;
     if (this.beam) {
       this.beam.visible = !inside;
-      const k = 0.4 + 0.6 * Math.min(1, Math.max(0, (d - 12) / 40));
+      const k = 0.12 + 0.88 * Math.min(1, Math.max(0, (d - 15) / 45)); // 가까이서는 옅게: 싸우는 적을 가리지 않는다
       if (this._k && Math.abs(this._k.array[0] - k) > 0.02) { this._k.array[0] = k; this._k.needsUpdate = true; }
     }
     if (E.fall > 0) { // 보급은 하늘에서 내려앉는다

@@ -269,7 +269,8 @@ export const roadsideSystem = {
     if (this._drawn === near.P.id && this.mesh?.visible) return;
     if (!this.mesh) {
       this.mesh = new THREE.InstancedMesh(src.geometry, src.material, 4);
-      this.mesh.name = 'roadside.pile'; this.mesh.castShadow = false; this.mesh.receiveShadow = true;
+      this.mesh.name = 'collect.roadside'; // 바깥 전용(game.js OUTDOOR_ONLY): 실내용 셰이더를 따로 엮지 않는다
+      this.mesh.castShadow = false; this.mesh.receiveShadow = true;
       this.game.scene?.add?.(this.mesh);
     }
     this.mesh.geometry = src.geometry; this.mesh.visible = true; this._drawn = near.P.id;

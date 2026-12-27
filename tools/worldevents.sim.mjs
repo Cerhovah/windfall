@@ -136,8 +136,8 @@ section('들판의 사건: 들판에서 열 시간');
   ok(Object.keys(EVENT_KINDS).every((k) => kinds[k] > 3), '세 종류가 고루 나온다');
   ok(!('worldEvents' in A.g.state) && !JSON.stringify(A.g.state).includes('worldEvent') && Object.keys(A.g.state).sort().join() === 'flags,items,mode,ripen', '저장할 상태에 아무것도 남기지 않는다');
   ok(A.g.log.marker.every(([id]) => id === 'worldEvent') && A.g.log.cue.length > 0, "제 표식만 쓴다('다음' 안내의 표식은 건드리지 않는다)");
-  const names = A.g.scene.children.filter((c) => c.name.startsWith('worldEvents'));
-  ok(names.length <= 1, `그리는 것은 많아야 하나 (${names.length})`);
+  const names = A.g.scene.children.filter((c) => c.name === 'poi-worldEvent');
+  ok(names.length <= 1 && A.g.scene.children.length === names.length, `그리는 것은 많아야 하나 (${names.length})`);
   // 관문
   const story = wander('story', 14, 2, 72); ok(story.starts.length === 0 && story.g.log.marker.length === 0 && story.g.log.spawn.length === 0, '이야기 모드에서는 아무 일도 없다');
   const low = wander('open', 2, 2, 73); ok(low.starts.length === 0, '레벨 3 전에는 없다');
@@ -250,7 +250,7 @@ section('길가 자리의 규칙');
   at(gem, 300); tick(1); ok(!g.sys.loot.drops.some((d) => d.on), '멀어지면 치운다');
   // 채집 더미
   at(pile, 2); tick(1); const it = g.its.find((q) => q.enabled()); ok(it && /채집/.test(it.label()) && S.mesh?.visible && S.mesh.castShadow === false, `채집 더미: "${it?.label()}"`);
-  const meshes = () => g.scene.children.filter((c) => c.name.startsWith('roadside'));
+  const meshes = () => g.scene.children.filter((c) => c.name === 'collect.roadside');
   ok(meshes().length === 1, '길가가 쓰는 메시는 하나'); g.log.items.length = 0; it.onInteract(); tick(1);
   ok(g.log.items.length === 1 && g.log.items[0][1] >= 3 && !it.enabled() && !S.mesh.visible, `한 번에 ${g.log.items[0]?.join(' ')}`);
   at(pile, 300); tick(1); g.sky.day += 1; at(pile, 2); tick(1); ok(it.enabled(), '이튿날 다시 난다');
