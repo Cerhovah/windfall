@@ -92,6 +92,12 @@ Object.assign(TUNING.combat, {
   },
   comboReset: 3.0,
   bleedPop: { normal: 0.08, boss: 0.012, apCap: 1.0 },
+  // 내리찍기(자유 탐험 전용): 공중·활공 중 공격. 땅에서 minH 이상 떠 있어야 나간다.
+  // fold 동안 날개를 접고, speed(m/s)로 내리꽂힌다. 피해 배율·붕괴는 떨어진 높이(m)에 비례하고 상한이 있다.
+  plunge: {
+    minH: 2.5, fold: 0.15, speed: 24, steer: 3, steerSpeed: 8, stamina: 24, recovery: 0.55, radius: 1.8,
+    mul: 1.4, mulPerM: 0.12, mulMax: 3.2, poise: 24, poisePerM: 3, poiseMax: 60, camBack: 0.6,
+  },
 });
 TUNING.camera.lock = { dist: 4.6, bossDist: 6.5, shoulder: 0.6, closePitch: -0.1 };
 

@@ -5,9 +5,12 @@
 //   burst(pos, kind, n, dir?)  kind: 'sap' | 'ash' | 'paper' | 'amber' | 'spark' | 'shock' (low dust ring: ground slams)
 //   emit(pos, n, color, spread, up, life)   legacy game.fx compatible emitter (same pool)
 //   meshFor(weaponId) -> Object3D | null,  tipWorld(out) -> Vector3 (current weapon tip, world)
+//   offMesh: the second dagger on the avatar's off-hand socket. Hidden while drinking, gliding, swimming and on the title screen.
+//   pose(dt, player, avatar, groundY)  called by the avatar once the hands are placed: bends the chain (coiled at rest, straight along the hit line)
 // The particle pool is one THREE.Points (<= 1024 particles, one draw call) shared with playerFx via getFxPool(game).
 import * as THREE from 'three';
 import { mergeParts, xform } from '../player/avatar.js';
+import { WEAPONS } from '../data/weapons.js';
 
 // ------------------------------------------------------------------ particle pool
 const MAX = 1024;
@@ -262,16 +265,15 @@ function buildAxe() {
 
 // ---- open-world weapons (data/weapons.js: daggers, greatsword, mace, spear, chain)
 function buildDaggers() {
+  // one blade; its twin is a second mesh on the avatar's off-hand socket (weaponFxSystem.offMesh)
   const parts = [];
-  // main-hand blade plus the twin held reversed along the forearm (one mesh: the off hand is not rigged for a weapon)
-  for (const [ox, dir] of [[0, 1], [0.05, -1]]) {
-    const r = dir < 0 ? [0, 0, Math.PI] : [0, 0, 0];
-    parts.push({ geo: new THREE.CylinderGeometry(0.018, 0.02, 0.14, 6), color: C.tape, m: xform([ox, 0, dir < 0 ? -0.03 : 0], r) });
-    parts.push({ geo: new THREE.BoxGeometry(0.09, 0.018, 0.03), color: C.ironDark, m: xform([ox, 0.08 * dir, dir < 0 ? -0.03 : 0], r) });
-    const s = new THREE.Shape();
-    s.moveTo(-0.026, 0.09); s.lineTo(0.026, 0.09); s.lineTo(0.02, 0.4); s.lineTo(0, 0.52); s.lineTo(-0.02, 0.4); s.lineTo(-0.026, 0.09);
-    parts.push({ geo: new THREE.ExtrudeGeometry(s, { depth: 0.01, bevelEnabled: false, curveSegments: 1 }), color: dir < 0 ? C.iron : C.edge, m: xform([ox, 0, dir < 0 ? -0.025 : -0.005], r) });
-  }
+  parts.push({ geo: new THREE.CylinderGeometry(0.018, 0.02, 0.14, 6), color: C.tape, m: xform([0, 0, 0]) });
+  parts.push({ geo: new THREE.BoxGeometry(0.11, 0.02, 0.034), color: C.ironDark, m: xform([0, 0.08, 0]) });
+  parts.push({ geo: new THREE.CylinderGeometry(0.026, 0.02, 0.03, 6), color: C.ironDark, m: xform([0, -0.08, 0]) });
+  const s = new THREE.Shape();
+  s.moveTo(-0.03, 0.09); s.lineTo(0.03, 0.09); s.lineTo(0.026, 0.38); s.lineTo(0, 0.52); s.lineTo(-0.026, 0.38); s.lineTo(-0.03, 0.09);
+  parts.push({ geo: new THREE.ExtrudeGeometry(s, { depth: 0.012, bevelEnabled: false, curveSegments: 1 }), color: C.edge, m: xform([0, 0, -0.006]) });
+  parts.push({ geo: new THREE.BoxGeometry(0.012, 0.26, 0.016), color: C.steelDark, m: xform([0, 0.23, 0]) });
   return { parts, tip: 0.52 };
 }
 
@@ -322,30 +324,45 @@ function buildSpear() {
   return { parts, tip: 2.08 };
 }
 
+// The chain bends: one mesh, but every vertex belongs to a piece (role) that is placed on a curve each frame (weaponFxSystem.pose).
+// piece 0 = handle (fixed), 1..CHAIN_N = links, CHAIN_N + 1 = hooked head. Links are built around the origin along +Y, 1 m long.
+const CHAIN_N = 7, CHAIN_Y0 = 0.18, CHAIN_LEN = 2.3;
 function buildChain() {
   const parts = [];
   parts.push({ geo: new THREE.CylinderGeometry(0.024, 0.026, 0.3, 6), color: C.wood, m: xform([0, 0, 0]) });
   parts.push({ geo: new THREE.CylinderGeometry(0.032, 0.032, 0.04, 6), color: C.ironDark, m: xform([0, 0.16, 0]) });
-  // links drawn stiff along the swing line (the hit segment is a straight line too), alternating a quarter turn
-  const n = 15;
-  for (let i = 0; i < n; i++) {
-    const y = 0.25 + i * 0.125;
-    parts.push({ geo: new THREE.TorusGeometry(0.038, 0.011, 3, 6), color: i % 3 === 2 ? C.rust : C.iron, m: xform([0, y, 0], [0, i % 2 ? Math.PI / 2 : 0, 0], [0.7, 1.5, 1]) });
+  for (let i = 0; i < CHAIN_N; i++) {
+    // a long flat link, every other one a quarter turn (1 m here: pose() scales it to its stretch of the curve)
+    const g = new THREE.TorusGeometry(0.5, 0.17, 4, 8).applyMatrix4(xform(null, null, [0.1, 0.78, 0.1])).applyMatrix4(xform(null, [0, i % 2 ? Math.PI / 2 : 0, 0]));
+    parts.push({ geo: g, color: i % 3 === 2 ? C.rust : C.iron, role: i + 1 });
   }
-  // weighted hooked head
-  parts.push({ geo: new THREE.CylinderGeometry(0.04, 0.05, 0.12, 6), color: C.ironDark, m: xform([0, 2.14, 0]) });
-  parts.push({ geo: new THREE.ConeGeometry(0.04, 0.16, 4), color: C.edge, m: xform([0, 2.27, 0]) });
-  parts.push({ geo: new THREE.ConeGeometry(0.02, 0.12, 3), color: C.edge, m: xform([0.05, 2.12, 0], [0, 0, 2.5]) });
-  parts.push({ geo: new THREE.ConeGeometry(0.02, 0.12, 3), color: C.edge, m: xform([-0.05, 2.12, 0], [0, 0, -2.5]) });
-  return { parts, tip: 2.3 };
+  // weighted hooked head: from the last link to the point
+  const H = CHAIN_N + 1;
+  parts.push({ geo: new THREE.CylinderGeometry(0.045, 0.055, 0.13, 6), color: C.ironDark, m: xform([0, 0.08, 0]), role: H });
+  parts.push({ geo: new THREE.ConeGeometry(0.045, 0.17, 4), color: C.edge, m: xform([0, 0.22, 0]), role: H });
+  parts.push({ geo: new THREE.ConeGeometry(0.022, 0.13, 3), color: C.edge, m: xform([0.06, 0.07, 0], [0, 0, 2.5]), role: H });
+  parts.push({ geo: new THREE.ConeGeometry(0.022, 0.13, 3), color: C.edge, m: xform([-0.06, 0.07, 0], [0, 0, -2.5]), role: H });
+  return { parts, tip: CHAIN_LEN };
 }
+const CHAIN_HEAD = 0.305; // length of the head piece
 
 const BUILDERS = { pipe: buildPipe, sickle: buildSickle, harpoon: buildHarpoon, axe: buildAxe, daggers: buildDaggers, greatsword: buildGreatsword, mace: buildMace, spear: buildSpear, chain: buildChain };
 
 // ------------------------------------------------------------------ trail ribbon (16 verts = 8 samples x 2 edges)
-const TRAIL_N = 8, TRAIL_FADE = 0.12, TRAIL_ALPHA = 0.6, TRAIL_DT = 1 / 60;
+const TRAIL_N = 8;
+// 무기 무게(WEAPONS[id].trail)에 따른 궤적: inner(안쪽 가장자리, 0 = 손 .. 1 = 끝. 작을수록 넓다), fade(초, 길이), alpha
+export const TRAIL = {
+  thin: { inner: 0.68, fade: 0.09, alpha: 0.5 },
+  mid:  { inner: 0.5,  fade: 0.12, alpha: 0.6 },
+  wide: { inner: 0.32, fade: 0.17, alpha: 0.7 },
+};
 const TRAIL_COL = new THREE.Color('#d9d4cc');
 const TRAIL_COUNTER = new THREE.Color('#d9a45a'); // counter swings (after a parry / just dodge): ember tint
+
+const _cp = Array.from({ length: CHAIN_N + 2 }, () => new THREE.Vector3()); // chain curve: handle end, 6 joints, last link end, point
+const _cq = _cp.map(() => new THREE.Vector3());
+const _w1 = new THREE.Vector3(), _w2 = new THREE.Vector3(), _w3 = new THREE.Vector3(), _w4 = new THREE.Vector3();
+const _mi = new THREE.Matrix4(), _wq = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
 
 export const weaponFxSystem = {
   name: 'weaponFx',
@@ -360,13 +377,22 @@ export const weaponFxSystem = {
     this.tips = {};
     for (const [id, build] of Object.entries(BUILDERS)) {
       const { parts, tip } = build();
-      const { geometry } = mergeParts(parts);
+      const { geometry, roles } = mergeParts(parts);
       const m = new THREE.Mesh(geometry, this.weaponMat);
       m.castShadow = true; m.visible = false; m.name = 'weapon-' + id;
       this.holder.add(m);
       this.meshes[id] = m;
       this.tips[id] = tip;
+      if (id === 'chain') {
+        geometry.attributes.position.setUsage(THREE.DynamicDrawUsage);
+        geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 6); // the curve moves inside this
+        this._chain = { mesh: m, base: geometry.attributes.position.array.slice(), roles, k: 0, tip: new THREE.Vector3(0, tip, 0), last: new THREE.Vector3(), side: new THREE.Vector3() };
+      }
     }
+    // the second dagger: same geometry and material, no shadow of its own (one extra draw call while the daggers are out)
+    this.offMesh = new THREE.Mesh(this.meshes.daggers.geometry, this.weaponMat);
+    this.offMesh.castShadow = false; this.offMesh.visible = false; this.offMesh.name = 'weapon-daggers-off';
+    game.avatar?.offHandSocket?.add(this.offMesh);
     const sock = game.avatar?.handSocket;
     if (sock) sock.add(this.holder); else game.scene.add(this.holder);
     this._shownId = null;
@@ -388,7 +414,7 @@ export const weaponFxSystem = {
     this.sOut = Array.from({ length: TRAIL_N }, () => new THREE.Vector3());
     this.sT = new Float32Array(TRAIL_N).fill(-9);
     this.head = 0;
-    this.clock = 0; this._sampleT = 0; this._wasActive = false; this._heavy = false;
+    this.clock = 0; this._sampleT = 0; this._wasActive = false; this._heavy = false; this._trail = TRAIL.mid;
   },
 
   burst(pos, kind = 'sap', n = 8, dir = null) { this.pool?.burst(pos, kind, n, dir); },
@@ -398,7 +424,76 @@ export const weaponFxSystem = {
   tipWorld(out = new THREE.Vector3()) {
     const id = this._shownId, m = id && this.meshes[id];
     if (!m) return out.copy(this.game.player.pos);
-    return m.localToWorld(out.set(0, this.tips[id], 0));
+    return m.localToWorld(id === 'chain' && this._chain ? out.copy(this._chain.tip) : out.set(0, this.tips[id], 0));
+  },
+
+  /** Called by avatar.update after the hands are placed. Only the chain changes shape. */
+  pose(dt, p, av, groundY) {
+    const Ch = this._chain;
+    if (!Ch || p.weaponId !== 'chain' || !Ch.mesh.visible || !av?.handSocket) return;
+    const a = p.state === 'attack' ? p.attack : null, m = a?.move, n = CHAIN_N + 1;
+    const M = this.holder.matrixWorld;
+    const end = _w1.set(0, CHAIN_Y0, 0).applyMatrix4(M);
+    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), rx = -fz, rz = fx;
+    // rest: a loose coil hanging under the hand, seen from behind. It sways a little and trails at a run.
+    const sp = p.state === 'move' ? p.speed : 0, sway = Math.sin(av.t * (sp > 0.3 ? 7 : 1.6)) * (sp > 0.3 ? 0.05 : 0.015);
+    for (let i = 0; i <= n; i++) {
+      const u = i / n, th = u * Math.PI * 2 * 1.55, r = 0.15 + 0.03 * u;
+      const lat = Math.sin(th) * r + sway * u, down = r * (1 - Math.cos(th)) + 0.1 * u, back = 0.045 * i * 0.6 + sp * 0.02 * u;
+      _cq[i].set(end.x + rx * lat - fx * back, end.y - down, end.z + rz * lat - fz * back);
+    }
+    // stretched: along the hit line while it is live, behind the hand in the windup, taut between the hands on guard
+    let want = 0, rate = 14;
+    const L = CHAIN_LEN - CHAIN_Y0;
+    if (a && m && !m.noHit && a.kind !== 'plunge') {
+      const seg = p.weaponSeg, dir = _w2;
+      const k = Math.max(0, Math.min(1, (a.t - m.windup) / Math.max(0.01, m.active)));
+      if (a.phase === 'active') { want = 1; rate = 60; Ch.k = Math.max(Ch.k, 0.6); dir.copy(seg.tip); if (dt > 0) { _w3.copy(seg.tip).sub(Ch.last); Ch.side.lerp(_w3.lengthSq() > 1e-8 ? _w3.normalize() : _w3.set(0, 0, 0), 0.5); } }
+      else if (a.phase === 'windup') { want = 0.85 * Math.min(1, a.t / Math.max(0.01, m.windup) * 1.6); rate = 30; dir.set(0, CHAIN_Y0 + L * 0.8, 0).applyMatrix4(M); Ch.side.set(0, 1.3, 0); }
+      else { const q = (a.t - m.windup - m.active) / Math.max(0.01, m.recovery); want = 1 - Math.min(1, q * 2.4); rate = 16; if (p._tipAt) p._tipAt(m, a, 1, dir); else dir.copy(seg.tip); Ch.side.set(0, 0.5, 0); }
+      Ch.last.copy(seg.tip);
+      const bend = a.phase === 'active' ? 0.55 * (1 - k) + 0.12 : 0.35;
+      for (let i = 0; i <= n; i++) {
+        const u = i / n, b = Math.sin(Math.PI * u) * bend;
+        _cp[i].copy(end).lerp(dir, u).addScaledVector(Ch.side, -b); // the middle lags behind the tip
+      }
+    } else if (p.state === 'guard' && av.offHandSocket) {
+      want = 1; rate = 24;
+      const to = av.offHandSocket.getWorldPosition(_w2);
+      for (let i = 0; i <= n; i++) { const u = i / n; _cp[i].copy(end).lerp(to, u); _cp[i].y -= Math.sin(Math.PI * u) * 0.16; }
+    } else if ((p.state === 'air' && p.plunge) || p.state === 'execute' || a?.kind === 'plunge') {
+      want = p.plunge?.phase === 'fold' ? 0.4 : a ? 1 - Math.min(1, a.t * 3) : 0.75; rate = 24;
+      const len = p.state === 'execute' ? 0.45 : 0.7;
+      for (let i = 0; i <= n; i++) _cp[i].set(0, CHAIN_Y0 + L * len * (i / n), 0).applyMatrix4(M);
+    } else for (let i = 0; i <= n; i++) _cp[i].set(0, CHAIN_Y0 + L * 0.8 * (i / n), 0).applyMatrix4(M);
+    Ch.k += (want - Ch.k) * (1 - Math.exp(-rate * dt));
+    const floor = (p.state === 'air' ? groundY : p.pos.y) + 0.09;
+    const inv = _mi.copy(M).invert();
+    for (let i = 0; i <= n; i++) { _cq[i].lerp(_cp[i], Ch.k); if (i && _cq[i].y < floor) _cq[i].y = floor; }
+    for (let i = 0; i <= n; i++) _cq[i].applyMatrix4(inv);
+    // the head keeps its length: the curve stops one head short of its last point
+    const hd = _w4.copy(_cq[n]).sub(_cq[n - 1]); if (hd.lengthSq() < 1e-8) hd.set(0, 1, 0); hd.normalize();
+    Ch.tip.copy(_cq[n]);
+    const hx = _w3.copy(_cq[n]).addScaledVector(hd, -CHAIN_HEAD);
+    if (hx.distanceTo(_cq[n - 2]) > 0.02 && _cq[n].distanceTo(_cq[n - 1]) < CHAIN_HEAD) _cq[n - 1].copy(hx);
+    const P = Ch.mesh.geometry.attributes.position.array, B = Ch.base, R = Ch.roles;
+    let role = -1;
+    const org = _w1, dv = _w2;
+    let sy = 1, th = 1;
+    for (let v = 0; v < R.length; v++) {
+      const q = R[v];
+      if (q === 0) continue; // handle: fixed
+      if (q !== role) {
+        role = q;
+        if (q <= CHAIN_N) { dv.copy(_cq[q]).sub(_cq[q - 1]); org.copy(_cq[q - 1]).addScaledVector(dv, 0.5); sy = Math.max(0.05, dv.length()) * 1.12; th = 0.75 + 0.25 * Math.min(1, sy / 0.25); }
+        else { dv.copy(hd); org.copy(_cq[n]).addScaledVector(hd, -CHAIN_HEAD); sy = 1; th = 1; }
+        if (dv.lengthSq() < 1e-10) dv.set(0, 1, 0); else dv.normalize();
+        _wq.setFromUnitVectors(UP, dv);
+      }
+      _t1.set(B[v * 3] * th, B[v * 3 + 1] * sy, B[v * 3 + 2] * th).applyQuaternion(_wq);
+      P[v * 3] = org.x + _t1.x; P[v * 3 + 1] = org.y + _t1.y; P[v * 3 + 2] = org.z + _t1.z;
+    }
+    Ch.mesh.geometry.attributes.position.needsUpdate = true;
   },
 
   fixed(dt, game) {
@@ -410,20 +505,21 @@ export const weaponFxSystem = {
         // new swing: collapse the ribbon onto the first sample so it never links two swings
         this._heavy = p.attack.kind === 'heavy' || p.attack.kind === 'skill' || !!p.attack.finisher;
         this._counter = !!p.attack.counter;
+        this._trail = TRAIL[WEAPONS[p.attack.weaponId || p.weaponId]?.trail] || TRAIL.mid;
         this._sample(seg, -9, true);
         this._sampleT = 0;
       }
       this._sampleT -= dt;
-      if (this._sampleT <= 0) { this._sampleT = TRAIL_DT; this.head = (this.head + 1) % TRAIL_N; }
+      if (this._sampleT <= 0) { this._sampleT += this._trail.fade / (TRAIL_N - 1); this.head = (this.head + 1) % TRAIL_N; }
       this._sample(seg, this.clock, false);
     }
     this._wasActive = active;
   },
 
   _sample(seg, t, fill) {
-    // inner edge halfway along the weapon line, outer edge at the tip
+    // inner edge partway along the weapon line (wider for heavy weapons), outer edge at the tip
     const h = this.head;
-    this.sIn[h].lerpVectors(seg.base, seg.tip, 0.5);
+    this.sIn[h].lerpVectors(seg.base, seg.tip, this._trail.inner);
     this.sOut[h].copy(seg.tip);
     this.sT[h] = t;
     if (fill) for (let i = 0; i < TRAIL_N; i++) { this.sIn[i].copy(this.sIn[h]); this.sOut[i].copy(this.sOut[h]); this.sT[i] = -9; }
@@ -442,15 +538,16 @@ export const weaponFxSystem = {
       for (const [k, m] of Object.entries(this.meshes)) m.visible = k === want;
       this._shownId = want;
     }
+    this.offMesh.visible = want === 'daggers' && p.state !== 'flask';
     // trail ribbon
     let any = false;
     const P = this.tPos, Cc = this.tCol;
-    const heavyMul = this._heavy ? 1.3 : 1;
+    const heavyMul = this._heavy ? 1.3 : 1, TR = this._trail;
     const TC = this._counter ? TRAIL_COUNTER : TRAIL_COL;
     for (let k = 0; k < TRAIL_N; k++) {
       const i = (this.head - k + TRAIL_N) % TRAIL_N;
       const age = this.clock - this.sT[i];
-      let a = this.sT[i] < 0 ? 0 : Math.max(0, 1 - age / TRAIL_FADE) * TRAIL_ALPHA * heavyMul * (1 - k / TRAIL_N * 0.7);
+      let a = this.sT[i] < 0 ? 0 : Math.max(0, 1 - age / TR.fade) * TR.alpha * heavyMul * (1 - k / TRAIL_N * 0.7);
       if (a > 0.004) any = true; else a = 0;
       const vi = k * 2;
       P[vi * 3] = this.sIn[i].x; P[vi * 3 + 1] = this.sIn[i].y; P[vi * 3 + 2] = this.sIn[i].z;

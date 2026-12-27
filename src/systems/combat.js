@@ -7,9 +7,10 @@
 //   execute(target)           called from 'player:execute' (damage lands on the stab frame)
 //   flash(kind)               'parry' | 'hurt' screen-edge flash (0.08 s)
 //   weaponAP(), playerMitigation(), fxMul() (settings.fxIntensity)
+//   plungeHit(p, a, radius)   area hit of a plunge attack (player/walker.js) around the landing point; returns the number of enemies hit
 //   weaponSkills(weaponId)    [{ id, name, desc, stamina, cd, active }] — the two skills of a weapon (rest-site picker; active = in use)
 // Hits sent to enemies.applyHit: { dmg (final: back x1.5, counter, boss x0.85 applied), poiseDmg (raw move value),
-//   kind 'light'|'heavy'|'run'|'roll'|'execute', dir, back, counter, source:'player', attacker, bossReduced }.
+//   kind 'light'|'heavy'|'run'|'roll'|'plunge'|'execute', dir, back, counter, source:'player', attacker, bossReduced }.
 // hitPlayer returns the player.receiveHit result object { result, dmg }; atk.kind 'bossHeavy' / atk.heavy = heavy boss hit.
 //   atk.proj / atk.projPos (projectile world pos): hit.dir and hit.facingSrc come from the projectile; hit.attacker stays the owner.
 //   A projectile parry does not call enemies.onParried; it gives the owner a small rate-limited poise chip instead.
@@ -77,6 +78,7 @@ export function feelTier(a) {
   const m = a.move || {};
   if (a.kind === 'skill') return a.stages && a.stage < a.stages.length - 1 ? 'finisher' : 'skill';
   if (a.kind === 'heavy') return m.chargeMax && a.charge >= m.chargeMax * 0.95 ? 'charged' : 'heavy';
+  if (a.kind === 'plunge') return (a.height || 0) >= 10 ? 'charged' : 'heavy';
   if (a.kind === 'run' || a.finisher || m.finisher) return 'finisher';
   return 'light';
 }
@@ -195,15 +197,16 @@ export const combatSystem = {
     ev.on('player:swing', (e) => {
       const heavy = e?.kind === 'heavy' || e?.kind === 'skill' || !!e?.finisher;
       const id = e?.weapon || game.player.weaponId;
-      const pitch = (id === 'axe' ? 0.8 : id === 'sickle' ? 1.2 : id === 'harpoon' ? 0.92 : 1) * (1 - 0.12 * (e?.charge || 0));
+      const pitch = (WEAPONS[id]?.pitch ?? 1) * (1 - 0.12 * (e?.charge || 0)); // 무기 무게에 따른 높낮이(data/weapons.js)
       game.audio?.sfx?.(heavy ? 'swingHeavy' : 'swingLight', { pitch: pitch * (0.95 + Math.random() * 0.1), volume: heavy ? 0.9 : 0.7 });
       if (e?.move?.shock) this._groundShock(e.move);
     });
     ev.on('player:attack', (e) => {
       if (!e?.skill || e.step) return;
-      const pitch = e.weapon === 'axe' ? 0.8 : e.weapon === 'sickle' ? 1.25 : 1;
+      const pitch = e.weapon === 'sickle' ? 1.25 : WEAPONS[e.weapon]?.pitch ?? 1;
       game.audio?.sfx?.('skillStart', { volume: 0.8, pitch });
     });
+    ev.on('player:plungedrop', (e) => game.audio?.sfx?.('swingHeavy', { pitch: (WEAPONS[e?.weapon]?.pitch ?? 1) * 0.8, volume: 0.9 }));
     ev.on('player:charged', () => {
       game.audio?.sfx?.('chargeReady', { volume: 0.9 });
       const fx = game.sys.weaponFx;
@@ -288,6 +291,12 @@ export const combatSystem = {
   _isPaperFaction(e) { return !!(e.maleum || e.def?.maleum || e.faction === 'maleum' || e.tags?.includes?.('maleum')); },
   _isMetal(e) { return !!(e.armored || e.material === 'metal' || e.shell || e.def?.armored || e.def?.shield || e.def?.frontShield || e.def?.material === 'metal'); },
   _derived() { return this.game.sys.stats?.derived || null; },
+  /** 감응: 자유 탐험에서만 무기 기술 피해에 곱한다(이야기 모드 피해는 그대로). */
+  _skillMul(a) {
+    if (!a?.skill || this.game.state?.mode !== 'open') return 1;
+    const v = +(this._derived()?.skillMul ?? 1);
+    return v > 0 && isFinite(v) ? v : 1;
+  },
 
   // ---------------------------------------------------------------- player -> enemies
   fixed(dt, game) {
@@ -300,6 +309,7 @@ export const combatSystem = {
     if (this._pendingPoise) { const q = this._pendingPoise; this._pendingPoise = null; this._addPoise(q.e, q.pd); }
     if (this._drag) this._dragStep(dt);
     const p = game.player, seg = p.weaponSeg, a = p.attack;
+    if (a?.move?.ring && a.phase === 'recovery' && a.ringMove !== a.move) { a.ringMove = a.move; this._ringHit(p, a); }
     if (!a || !seg || !seg.active) return;
     if (!a.hitIds) a.hitIds = new Set();
     const E = game.sys.enemies;
@@ -338,9 +348,59 @@ export const combatSystem = {
     this._flushFeedback();
   },
 
+  /** One circle hit around (x, z) at height y: every enemy (a boss once, through its best part) not in a.hitIds. Returns the count. */
+  _areaHit(p, a, x, y, z, radius) {
+    const list = this.game.sys.enemies?.hittables?.() || [];
+    const picks = new Map(); // owner (or the enemy itself) -> { e, s, d }
+    const done = new Set();  // already hit by this attack, through whichever part
+    for (const e of list) if (e && a.hitIds.has(e.id)) done.add(e.owner || e);
+    for (const e of list) {
+      if (!e || !e.pos || e.alive === false || e.invuln || done.has(e.owner || e)) continue;
+      const er = e.hitRadius ?? e.radius ?? 0.5, eh = e.hitHeight ?? e.height ?? 1.8;
+      const d = Math.hypot(e.pos.x - x, e.pos.z - z) - er;
+      if (d > radius || e.pos.y > y + 1.8 || e.pos.y + eh < y - 1.2) continue;
+      const own = e.owner || e, s = (e.plungeMul || 1) * (e.dmgMul || 1), q = picks.get(own);
+      if (!q || s > q.s || (s === q.s && d < q.d)) picks.set(own, { e, s, d });
+    }
+    let n = 0;
+    for (const { e } of picks.values()) {
+      a.hitIds.add(e.id);
+      const eh = e.hitHeight ?? e.height ?? 1.8;
+      _best.set(e.pos.x, Math.min(e.pos.y + eh * 0.7, Math.max(e.pos.y + 0.3, y + 0.9)), e.pos.z);
+      if (this._hitEnemy(p, a, e, _best)) n++;
+    }
+    return n;
+  },
+
+  /** 내리찍기 착지: 둘레 radius(m)를 한 번에 친다. 맞은 수를 돌려준다. */
+  plungeHit(p, a, radius) {
+    const g = this.game, h = a.height || 0, k = Math.min(1, h / 15);
+    _pt.set(p.pos.x, p.pos.y + 0.15, p.pos.z);
+    g.sys.weaponFx?.burst?.(_pt, 'shock', 18 + Math.round(14 * k), _tmp.set(0, 1, 0));
+    g.sys.weaponFx?.burst?.(_pt, 'ash', 10, null);
+    g.audio?.sfx?.('groundSlam', { volume: 0.75 + 0.25 * k, pitch: 0.9 + 0.2 * ((p.weapon?.pitch ?? 1) - 1) });
+    this._shake(0.12 + 0.1 * k, 0.26);
+    g.rig?.kick?.(0, 0, 0, -0.12 * this.fxMul());
+    const n = this._areaHit(p, a, p.pos.x, p.pos.y, p.pos.z, radius);
+    this._flushFeedback();
+    return n;
+  },
+
+  /** 내려친 자리에서 퍼지는 고리(move.ring: { r, mul, poise }): 내려친 한 방에 맞지 않은 적만 흔든다. */
+  _ringHit(p, a) {
+    const g = this.game, R = a.move.ring;
+    const x = p.pos.x + Math.sin(p.yaw) * 1.2, z = p.pos.z + Math.cos(p.yaw) * 1.2;
+    _pt.set(x, p.pos.y + 0.12, z);
+    g.sys.weaponFx?.burst?.(_pt, 'shock', 14, _tmp.set(0, 1, 0));
+    g.audio?.sfx?.('groundSlam', { volume: 0.6, pitch: 1.1 });
+    this._areaHit(p, { ...a, kind: 'light', finisher: false, counter: false, move: { ...a.move, mul: R.mul, poise: R.poise, finisher: false }, ring: true }, x, p.pos.y, z, R.r);
+    this._flushFeedback();
+  },
+
+  /** Returns true when the blow landed (false: buried, invulnerable or parried). */
   _hitEnemy(p, a, e, at) {
     const g = this.game;
-    const pw = p.attackPower?.() || { mul: a.move?.mul ?? 1, poise: a.move?.poise ?? 8 };
+    const pw = a.ring ? { mul: a.move.mul, poise: a.move.poise, base: a.move.mul } : p.attackPower?.() || { mul: a.move?.mul ?? 1, poise: a.move?.poise ?? 8 };
     const back = isBehind(e.pos.x, e.pos.z, e.yaw || 0, p.pos.x, p.pos.z);
     const W = p.weapon || WEAPONS.pipe;
     // the hit is counted before anything else reads the combo (combat:modify charms, enemy:dead loot, combat:hit)
@@ -370,7 +430,7 @@ export const combatSystem = {
     const baseMul = pw.base > 0 ? pw.base : (a.move?.mul || pw.mul || 1);
     const bonus = (pw.mul / baseMul) * (back ? 1.5 : 1) * bleedMul * (ctx.mul ?? 1);
     const capK = bonus > 0 ? capBonus(bonus) / bonus : 1;
-    const r = hitDamage({ ap: this.weaponAP(), moveMul: pw.mul, back, bleedMul, enemyMit: this._enemyMit(e, hitProbe), boss: !!e.isBoss, extraMul: (ctx.mul ?? 1) * capK, poise: pw.poise, rawPoise: true, poiseMul: ctx.poiseMul * (W.id === 'axe' && shieldUp ? (W.shieldBonus || 1) : 1) });
+    const r = hitDamage({ ap: this.weaponAP(), moveMul: pw.mul, back, bleedMul, enemyMit: this._enemyMit(e, hitProbe), boss: !!e.isBoss, extraMul: (ctx.mul ?? 1) * capK * this._skillMul(a), poise: pw.poise, rawPoise: true, poiseMul: ctx.poiseMul * (W.id === 'axe' && shieldUp ? (W.shieldBonus || 1) : 1) });
     let dmg = r.dmg;
     // bleed pop: 8 % of max HP (boss 4 %), capped at weapon AP x 2.5 so it scales with the build, not with the target's health
     if (pop) dmg += bleedPopDamage(e.hpMax || e.hp || 100, !!e.isBoss, this.weaponAP());
@@ -380,7 +440,7 @@ export const combatSystem = {
     if (res.ignored || res.parried) { // buried / intro / invulnerable / enemy parry: the receiver plays its own feedback; nothing landed
       this._comboRestore(comboPrev);
       if (W.bleed) { const b = this.bleed.get(e); if (b) { if (bleedSnap) { b.stacks = bleedSnap.stacks; b.t = bleedSnap.t; } else b.stacks = 0; } }
-      return;
+      return false;
     }
     // what the target really lost (shield affix, raised shields, shells...): numbers and events show this, not the value sent
     const applied = res.applied, absorbed = !res.killed && applied < dmg * 0.5;
@@ -407,7 +467,7 @@ export const combatSystem = {
     if (a.counter) fx?.burst?.(at, 'spark', a.counterKind === 'parry' ? 6 : 10, _dir);
     if (pop) fx?.burst?.(at, 'sap', 16, _tmp.set(0, 1, 0));
     const metal = this._isMetal(e) || res.blocked;
-    const wPitch = W.id === 'axe' ? 0.82 : W.id === 'sickle' ? 1.15 : 1;
+    const wPitch = W.hitPitch ?? 1;
     const hitPitch = wPitch * (0.92 + Math.random() * 0.16) * (tier === 'charged' ? 0.85 : 1);
     g.audio?.sfx?.(metal ? 'hitMetal' : 'hitFlesh', { volume: heavy ? 1 : 0.8, pitch: hitPitch, heavy });
     if (pop) g.audio?.sfx?.('hitFlesh', { volume: 1, pitch: 0.7, delay: 0.04 });
@@ -424,6 +484,7 @@ export const combatSystem = {
     this._number(at, applied, absorbed ? 'absorbed' : back ? 'back' : heavy ? 'big' : '');
     g.events.emit('combat:hit', { src: p, dst: e, dmg: applied, rawDmg: dmg, absorbed, poise: r.poise, kind, back, counter: !!a.counter, killed: !!res.killed, broke: !!res.broke, pos: at, bleedPop: pop, tier, knock, skill, finisher: tier === 'finisher', charged: tier === 'charged' });
     if (res.killed) g.events.emit('combat:kill', { src: p, dst: e, kind: e.kind, execute: false, last });
+    return true;
   },
 
   // ---------------------------------------------------------------- combo counter / kill finisher / cues

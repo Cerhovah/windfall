@@ -50,6 +50,10 @@ export class CameraRig {
     }
     // large boss (늘봄 40 m, 뿌리): the body fills the frame at melee range. Near it the camera pulls back, rises and
     // widens so the player stays in view; the boss material fades what still covers the player (restore.js patchOccluder).
+    // 내리찍기 동안 살짝 물러난다('화면 흔들림 줄이기'를 켜면 하지 않는다)
+    const comfort = this.motionComfort || !!player.game?.settings?.comfort;
+    this._plungeK = lerp(this._plungeK || 0, player.plunge && !comfort ? 1 : 0, 1 - Math.exp(-(player.plunge ? 14 : 5) * dt));
+    if (this._plungeK > 0.001) dist += (TUNING.combat.plunge?.camBack ?? 0) * this._plungeK;
     const big = this._bigK = lerp(this._bigK || 0, this._bigBoss(player), 1 - Math.exp(-2.2 * dt));
     if (big > 0.001) dist += (L.bigDist ?? 2.9) * big;
     const yaw = this.freeYaw, pitch = Math.max(this.freePitch, (L.bigPitch ?? 0.46) * big);
@@ -219,6 +223,8 @@ export class CameraRig {
     }
     cam.lookAt(this.look);
     if (player.state === 'glide') cam.rotateZ(-player.bank * 0.25);
+    // 자유 탐험: 활공을 끝내거나 내리찍을 때 화면이 날기 전 방향으로 홱 돌아가지 않게, 걷는 카메라의 방향을 맞춰 둔다
+    if (player.isWalker && player.game?.state?.mode === 'open') { this.freeYaw = yaw; this.freePitch = clamp(this.orbitPitch + 0.1, -0.35, 1.15); }
     const fovMax = this.motionComfort ? 70 : C.fovMax;
     const tf = this.fovOverride ?? lerp(C.fovMin, fovMax, clamp((speed - C.fovSpeedMin) / (C.fovSpeedMax - C.fovSpeedMin), 0, 1));
     cam.fov = lerp(cam.fov, tf, 1 - Math.exp(-3 * dt));

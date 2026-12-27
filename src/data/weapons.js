@@ -15,6 +15,9 @@
 //   guardPoint [t0, t1] (a frontal blow in this part of the windup is turned aside; the strike then goes out at once with
 //   guardMul damage / guardPoise poise). Frame data stays here; see docs/FUN_ACTION.md.
 // executeMul: damage multiplier of the execution stab with this weapon (default 1).
+// ring: { r (m), mul, poise } — after the blow lands a ring runs over the ground around the impact point (combat._ringHit). It only
+//   touches enemies the blow itself did not hit.
+// Look and sound (hand, stance, pose, pitch, hitPitch, trail) are set in LOOK at the end of this file. They never change a hitbox.
 export const WEAPONS = {
   pipe: {
     id: 'pipe', name: '쇠파이프', base: 26, sStr: 0.9, sDex: 0.3, weight: 6, req: {}, length: 1.15, kind: 'blunt', executeMul: 1.25,
@@ -186,11 +189,11 @@ Object.assign(WEAPONS, {
     desc: '거둠이의 등불을 쇠자루에 달았다. 피해는 평범하지만 맞은 쪽의 자세가 먼저 무너진다.',
     light: [
       { windup: 0.22, active: 0.11, recovery: 0.40, cancel: 0.28, mul: 1.13, poise: 16, stamina: 16, arc: 100, reach: 1.8, lunge: 0.5 },
-      { windup: 0.22, active: 0.11, recovery: 0.40, cancel: 0.28, mul: 1.18, poise: 16, stamina: 16, arc: 100, reach: 1.8, lunge: 0.5, mirror: true },
-      { windup: 0.28, active: 0.12, recovery: 0.52, cancel: 0.38, mul: 1.49, poise: 30, stamina: 20, arc: 40, reach: 1.9, lunge: 0.8, overhead: true, finisher: true },
+      { windup: 0.22, active: 0.11, recovery: 0.40, cancel: 0.28, mul: 1.18, poise: 16, stamina: 16, arc: 60, reach: 1.8, lunge: 0.5, mirror: true, low: true },
+      { windup: 0.28, active: 0.12, recovery: 0.52, cancel: 0.38, mul: 1.49, poise: 30, stamina: 20, arc: 40, reach: 1.9, lunge: 0.8, overhead: true, finisher: true, ring: { r: 1.6, mul: 0.4, poise: 18 } },
     ],
     heavy: { windup: 0.50, active: 0.13, recovery: 0.62, cancel: 0.46, mul: 2.06, poise: 44, stamina: 32, arc: 50, reach: 2.0, lunge: 0.9, overhead: true, chargeMax: 0.9, chargedMul: 3.09, chargedPoise: 70 },
-    run: { windup: 0.24, active: 0.12, recovery: 0.56, cancel: 99, mul: 1.54, poise: 24, stamina: 22, arc: 70, reach: 1.9, lunge: 2.0 },
+    run: { windup: 0.24, active: 0.12, recovery: 0.56, cancel: 99, mul: 1.54, poise: 34, stamina: 22, arc: 40, reach: 1.9, lunge: 2.6, overhead: true },
     roll: { windup: 0.14, active: 0.11, recovery: 0.46, cancel: 99, mul: 1.18, poise: 14, stamina: 17, arc: 90, reach: 1.8, lunge: 0.8 },
     feel: { stop: 1.25, shake: 1.2, knock: 1.3 },
     skills: [{
@@ -265,6 +268,34 @@ Object.assign(WEAPONS, {
 });
 
 for (const w of Object.values(WEAPONS)) w.skill = w.skills[0]; // alias kept for older callers
+
+// ------------------------------------------------------------------ 보이는 모양과 소리
+// 위 표가 판정(선딜·판정·후딜·호·리치)을 정하고, 여기 값은 자세·소리·궤적만 바꾼다(판정은 그대로다).
+// hand: 'one' | 'two' | 'dual', stance: 서 있고 걷는 자세(player/avatar.js STANCE), 자세 이름은 player/avatar.js ATK.
+// pitch: 휘두르는 소리 높낮이, hitPitch: 맞는 소리 높낮이, trail: 궤적 굵기·길이 등급('thin' | 'mid' | 'wide', systems/weaponFx.js).
+const LOOK = {
+  pipe:       { hand: 'one',  stance: 'plain', pitch: 1.0,  hitPitch: 1.0,  trail: 'mid',  light: ['swing', 'swing', 'overhead'], heavy: 'overhead', run: 'swing', roll: 'swing' },
+  sickle:     { hand: 'one',  stance: 'plain', pitch: 1.2,  hitPitch: 1.15, trail: 'thin', light: ['swing', 'swing', 'swing', 'swing'], heavy: 'swing', run: 'swing', roll: 'swing' },
+  harpoon:    { hand: 'two',  stance: 'staff', pitch: 0.92, hitPitch: 1.0,  trail: 'mid',  light: ['thrust', 'thrust', 'swing'], heavy: 'thrust', run: 'thrust', roll: 'thrust' },
+  axe:        { hand: 'two',  stance: 'haft',  pitch: 0.8,  hitPitch: 0.82, trail: 'wide', light: ['swing', 'overhead', 'swing'], heavy: 'overhead', run: 'swing', roll: 'swing' },
+  daggers:    { hand: 'dual', stance: 'dual',  pitch: 1.35, hitPitch: 1.2,  trail: 'thin', light: ['slash', 'slash', 'stab', 'cross'], heavy: 'fang', run: 'cross', roll: 'slash', skills: [['stab', 'stab', 'stab', 'cross'], ['cross', null]] },
+  greatsword: { hand: 'two',  stance: 'heft',  pitch: 0.72, hitPitch: 0.76, trail: 'wide', light: ['heave', 'heave', 'slam'], heavy: 'heave', run: 'heave', roll: 'heave', skills: [['heave', 'heave'], ['heave', 'slam']] },
+  mace:       { hand: 'one',  stance: 'smash', pitch: 0.85, hitPitch: 0.84, trail: 'wide', light: ['smash', 'backhand', 'pound'], heavy: 'pound', run: 'leap', roll: 'backhand', skills: [['pound', 'pound'], ['pound', 'pound']] },
+  spear:      { hand: 'two',  stance: 'lance', pitch: 1.05, hitPitch: 1.03, trail: 'mid',  light: ['jab', 'jab', 'jab', 'sweep'], heavy: 'pierce', run: 'pierce', roll: 'jab', skills: [['jab', 'jab', 'pierce'], ['sweep', null]] },
+  chain:      { hand: 'one',  stance: 'whip',  pitch: 1.1,  hitPitch: 1.06, trail: 'mid',  light: ['lash', 'lash', 'whirl'], heavy: 'crack', run: 'lash', roll: 'lash', skills: [['cast', 'lash'], ['whirl', 'whirl', 'whirl']] },
+};
+for (const [id, L] of Object.entries(LOOK)) {
+  const W = WEAPONS[id];
+  for (const k of ['hand', 'stance', 'pitch', 'hitPitch', 'trail']) W[k] = L[k];
+  W.light.forEach((m, i) => { m.pose = L.light[i]; });
+  W.heavy.pose = L.heavy; W.run.pose = L.run; W.roll.pose = L.roll;
+  (L.skills || []).forEach((list, s) => list.forEach((pose, i) => { if (pose) W.skills[s].stages[i].pose = pose; }));
+}
+/** 무기의 움직임 서명: 손 | 약공격 자세(좌우 반전은 ') | 강공격 | 달리기 | 구르기. 무기마다 달라야 한다(tools/moveset.check.mjs). */
+export function weaponSignature(id) {
+  const W = WEAPONS[id], n = (m) => m.pose + (m.mirror ? "'" : '');
+  return [W.hand, W.light.map(n).join(','), n(W.heavy), n(W.run), n(W.roll)].join('|');
+}
 
 export const WEAPON_ORDER = ['pipe', 'sickle', 'harpoon', 'axe', 'daggers', 'greatsword', 'mace', 'spear', 'chain'];
 /** 무기를 얻는 곳(세계). 화면·도감에서 "어디서 얻는가"를 보여 줄 때 쓴다. 실제 지급은 data/pois.js 의 보상 칸이 한다. */

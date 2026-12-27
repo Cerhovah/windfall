@@ -75,6 +75,7 @@ export class Walker {
     this.stunT = 0;
     this.flaskT = 0; this.flaskHealLeft = 0;
     this.executeTarget = null;
+    this.plunge = null;          // 내리찍기(state 'air'): { phase:'fold'|'drop', t, y0, vy0, fall0, steer (m left), target }
     this.weaponSeg = { base: new THREE.Vector3(), tip: new THREE.Vector3(), prevTip: new THREE.Vector3(), active: false };
     this.time = 0;
 
@@ -120,6 +121,7 @@ export class Walker {
     if (s !== 'dodge') this.dodge = null;
     if (s !== 'execute') this.executeTarget = null;
     if (s !== 'guard') this.guarding = false;
+    if (s !== 'air') this.plunge = null;
     this.events.emit('player:state', { from: this.prevState, to: s });
   }
 
@@ -130,7 +132,7 @@ export class Walker {
     this.vel.set(0, 0, 0);
     this.speed = 0;
     if (yaw !== undefined) this.yaw = yaw;
-    this.attack = null; this.dodge = null; this.weaponSeg.active = false; this.buffer = null; this.jumpBufT = 0; this.coyoteT = 0;
+    this.attack = null; this.dodge = null; this.weaponSeg.active = false; this.buffer = null; this.jumpBufT = 0; this.coyoteT = 0; this.plunge = null;
     this.setState(this.lockReason ? 'locked' : (this.state === 'dead' ? 'dead' : 'idle'));
     this.safe.copy(this.pos);
   }
@@ -148,7 +150,7 @@ export class Walker {
   /** Bring back from death at a position with full vitals (regression system calls this). */
   revive(x, y, z, yaw) {
     this.lockReason = null;
-    this.state = 'idle';
+    this.state = 'idle'; this.plunge = null;
     this.hp = this.hpMax; this.stamina = this.staminaMax;
     this.exhaustT = 0; this.iframe = 1.0; this.lockTarget = null;
     this.teleport(x, y, z, yaw);
@@ -161,7 +163,7 @@ export class Walker {
     this.parryT = 0; this.parryT0 = 0; this.parryGapT = 0; this.parrySpam = false; this.lastParryPress = -9; this._parryPaid = 0;
     this.lastJustT = -9; this.skillCd = 0; this.skillCdMax = 0; this.hurtGuard = 0;
     this.buffer = null; this.combo = 0; this.comboT = 0; this.dodgeChain = 0; this.dodgeChainT = 0; this.lastDodgeEnd = -9;
-    this.attack = null; this.dodge = null; this.weaponSeg.active = false; this.executeTarget = null; this.guarding = false;
+    this.attack = null; this.dodge = null; this.weaponSeg.active = false; this.executeTarget = null; this.guarding = false; this.plunge = null;
   }
 
   heal(n) { this.hp = Math.min(this.hpMax, this.hp + n); this.events.emit('player:heal', { n }); }
@@ -253,7 +255,9 @@ export class Walker {
     }
     if (inp.jumpPressed) this.jumpBufT = TUNING.walk.jumpBuffer;
     if (this.buffer) {
-      if (this.exhaustT > 0 && this.buffer.t === C.inputBuffer && this.buffer.type !== 'guard') this._noStamina(this.buffer.type);
+      // (Space in the air opens the wings, which needs no stamina: no refusal cue for it)
+      const wings = this.buffer.type === 'dodge' && this.state === 'air' && this.abilities.cloak && this.airTime > 0.15;
+      if (this.exhaustT > 0 && this.buffer.t === C.inputBuffer && this.buffer.type !== 'guard' && !wings) this._noStamina(this.buffer.type);
       this.buffer.t -= dt; if (this.buffer.t <= 0) this.buffer = null;
     }
 
@@ -521,12 +525,20 @@ export class Walker {
   _air(dt) {
     const W = TUNING.walk, inp = this.input;
     this.airTime += dt;
+    if (this.plunge) { this._plungeStep(dt); return; }
+    if ((inp.attackLPressed || inp.attackHPressed) && this._startPlunge()) return;
     this.vel.y -= W.gravity * dt;
     const dir = this._moveDir(_d);
     this.vel.x += dir.x * 4 * dt; this.vel.z += dir.z * 4 * dt;
     const hs = Math.hypot(this.vel.x, this.vel.z); if (hs > 1) this.yaw += clamp(angDiff(this.yaw, Math.atan2(this.vel.x, this.vel.z)), -6 * dt, 6 * dt);
     if (inp.jumpPressed && this.coyoteT > 0 && this.exhaustT <= 0) { this._jump(); return; }
-    if (inp.jumpPressed && this.airTime > 0.15 && this.abilities.cloak) { this.jumpBufT = 0; this.startGlide(); return; }
+    // 활공: 점프 키든 구르기 키(Space)든 공중에서 누르면 날개를 편다. 땅에서는 구르기 그대로이고, 담아 둔 구르기는 지운다.
+    // 계약의 내려찍기 중에는 구르기 키가 날개를 펴지 않는다(착지하며 구르려던 입력이 내려찍기를 끊지 않게).
+    const space = inp.dodgePressed && !this.game?.sys?.contracts?.plunging;
+    if ((inp.jumpPressed || space) && this.airTime > 0.15 && this.abilities.cloak) {
+      this.jumpBufT = 0; if (this.buffer?.type === 'dodge') this.buffer = null;
+      this.startGlide(); return;
+    }
     const prevY = this.pos.y;
     this.pos.addScaledVector(this.vel, dt);
     const g = physics.groundAt(this.pos.x, this.pos.z, Math.max(prevY, this.pos.y) + 0.3, 0.6);
@@ -567,8 +579,130 @@ export class Walker {
     this.setState('idle');
   }
 
+  // ---------------------------------------------------------------- 내리찍기(자유 탐험 전용)
+  /** Height of the feet above whatever is below (ground, platform or the sea surface). */
+  heightAboveGround() {
+    const g = physics.groundAt(this.pos.x, this.pos.z, this.pos.y + 0.3, 0.6);
+    return this.pos.y - (!physics.interior && !g.platform && g.y < 0 ? 0 : g.y);
+  }
+
+  /**
+   * Attack pressed in the air or while gliding. Open world only, not in interiors, at least plunge.minH above the ground.
+   * Leaves the press alone (it stays in the input buffer, as before) and returns false when it does not apply.
+   */
+  _startPlunge() {
+    const P = TUNING.combat.plunge, g = this.game;
+    if (this.plunge || g?.state?.mode !== 'open' || physics.interior) return false;
+    const gliding = this.state === 'glide';
+    if (gliding && this._forcedFall) return false;                 // scripted fall
+    const K = g.sys?.contracts;                                    // 꼬리바람 계약의 내려찍기가 있으면 그쪽이 먼저다
+    if (K?.plunging || (gliding && K?.signed?.('kkoribaram'))) return false;
+    if (!(this.heightAboveGround() >= P.minH)) return false;
+    if (!this.useStamina(P.stamina * (this.derived?.attackStaminaMul ?? 1))) { this._noStamina('plunge'); return false; }
+    this.buffer = null; this.jumpBufT = 0; this.coyoteT = 0; this.comboT = 0;
+    const vy0 = Math.max(0, -this.vel.y);
+    if (gliding) { this.airTime = 0.2; this.setState('air'); }
+    // fall0: the speed the fall rules look at on landing. A glide is not a fall: its landing never hurts, however steep the dive,
+    // so folding the wings into a plunge does not turn a dive onto a camp into a death either.
+    this.plunge = { phase: 'fold', t: 0, y0: this.pos.y, vy0, fall0: gliding ? 0 : vy0, steer: P.steer, target: null };
+    this.noise = Math.max(this.noise, 12);
+    this.events.emit('player:plungestart', { weapon: this.weaponId, y0: this.pos.y });
+    return true;
+  }
+
+  _plungeStep(dt) {
+    const P = TUNING.combat.plunge, W = TUNING.walk, pl = this.plunge;
+    pl.t += dt;
+    if (pl.phase === 'fold') {
+      // wings fold: the forward speed is shed, a slow fall hangs for a moment (a fast one is not slowed)
+      const k = Math.exp(-12 * dt);
+      this.vel.x *= k; this.vel.z *= k;
+      this.vel.y = pl.vy0 > W.fallDmgV ? -pl.vy0 : this.vel.y * k;
+      if (pl.t >= P.fold - 1e-6) {
+        pl.phase = 'drop'; pl.t = 0;
+        this.vel.x = 0; this.vel.z = 0;
+        pl.target = this._plungeTarget();
+        this.events.emit('player:plungedrop', { weapon: this.weaponId });
+      }
+    }
+    if (pl.phase === 'drop') {
+      this.vel.y = -Math.max(P.speed, pl.vy0);
+      // steering: the stick, else toward the enemy below. P.steer metres in all.
+      const dir = this._moveDir(_d), tg = pl.target;
+      let want = P.steerSpeed * dt;
+      if (dir.lengthSq() < 0.01 && tg && tg.pos && tg.alive !== false) {
+        dir.set(tg.pos.x - this.pos.x, 0, tg.pos.z - this.pos.z);
+        const d = Math.max(0, dir.length() - (tg.radius ?? 0.5) - 0.3);
+        want = Math.min(want, d);
+        if (dir.lengthSq() > 1e-6) { dir.normalize(); this.yaw += clamp(angDiff(this.yaw, Math.atan2(dir.x, dir.z)), -W.turnRate * dt, W.turnRate * dt); }
+      } else want *= Math.min(1, dir.length());
+      if (dir.lengthSq() > 1e-6) dir.normalize();
+      const s = Math.min(want, pl.steer);
+      pl.steer -= s;
+      this.vel.x = dir.x * s / dt; this.vel.z = dir.z * s / dt;
+    }
+    const prevY = this.pos.y;
+    this.pos.addScaledVector(this.vel, dt);
+    const g = physics.groundAt(this.pos.x, this.pos.z, Math.max(prevY, this.pos.y) + 0.3, 0.6);
+    const water = !physics.interior && !g.platform && g.y < -0.6;
+    const gy = water ? 0 : g.y;
+    if (this.pos.y > gy) return;
+    this.pos.y = gy;
+    this.vel.set(0, 0, 0);
+    if (water) { this.setState('swim'); this.events.emit('player:splash', { speed: P.speed }); return; }
+    this._plungeLand(pl);
+  }
+
+  /** Nearest enemy the plunge can still reach with its steering (lock target first). */
+  _plungeTarget() {
+    const P = TUNING.combat.plunge, max = P.steer + P.radius;
+    const reach = (e) => Math.hypot(e.pos.x - this.pos.x, e.pos.z - this.pos.z) - (e.radius ?? 0.5);
+    const t = this.lockTarget;
+    if (t?.pos && t.alive !== false && reach(t) <= max) return t;
+    let list = null, best = null, bestD = max;
+    try { list = this.game?.sys?.enemies?.hittables?.(); } catch (_) { list = null; }
+    for (const e of list || []) {
+      if (!e?.pos || e.alive === false || e.hidden || e.invuln || e.friendly || e.pos.y > this.pos.y + 0.5) continue;
+      const d = reach(e);
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    return best;
+  }
+
+  /**
+   * The plunge reaches the ground: the area hit, then the recovery. It is not a way around fall damage: a fall that was
+   * already fast enough to hurt when the plunge began (fall0 > fallDmgV) lands as hard as it would have without the plunge.
+   */
+  _plungeLand(pl) {
+    const P = TUNING.combat.plunge, W = TUNING.walk;
+    const h = Math.max(0, pl.y0 - this.pos.y);
+    const impact = pl.fall0 > W.fallDmgV ? Math.sqrt(pl.fall0 * pl.fall0 + 2 * W.gravity * h) : 0;
+    this.plunge = null;
+    if (impact >= W.fallDeathV) { this._land(impact); return; }
+    const move = {
+      windup: 0, active: 0, recovery: P.recovery, cancel: 99, arc: 360, reach: P.radius, lunge: 0, overhead: true, pose: 'plunge', stamina: P.stamina,
+      mul: Math.min(P.mulMax, P.mul + P.mulPerM * h), poise: Math.min(P.poiseMax, P.poise + P.poisePerM * h),
+    };
+    const a = {
+      weaponId: this.weapon.id, kind: 'plunge', step: 0, move, phase: 'recovery', t: 0, charge: 0, hitIds: new Set(), mirror: false,
+      counter: false, counterMul: 1, counterPoise: 1, counterKind: null, stage: 0, stages: null, skill: null, armor: 1, dr: 0, finisher: false,
+      target: null, lunge: 0, paid: 0, height: h,
+    };
+    this.combo = 0;
+    this.attack = a;
+    this.setState('attack');
+    this._updateWeaponSeg(a, 0, 0);
+    this.noise = Math.max(this.noise, 26);
+    const hits = this.game?.sys?.combat?.plungeHit?.(this, a, P.radius) | 0;
+    this.events.emit('player:plunge', { height: h, hits });
+    if (this.state === 'dead' || this.state === 'locked') return;  // the hit ended the fight (scripted) or the player
+    if (impact > 0) this._land(impact);                            // hard landing: fall damage and the stagger of any other fall, parried or not
+    else this.events.emit('player:land', { type: 'normal', impact: P.speed, air: this.airTime, plunge: true });
+  }
+
   _glide(dt) {
     const w = this.wing, inp = this.input;
+    if ((inp.attackLPressed || inp.attackHPressed) && this._startPlunge()) { this._plungeStep(dt); return; }
     w.input.move.x = inp.move.x; w.input.move.y = inp.move.y;
     w.input.jumpPressed = inp.jumpPressed; w.input.jumpHeld = inp.jumpHeld; w.input.crouch = inp.sprint;
     w.input.flap = inp.flap; w.input.grappleHeld = false;
