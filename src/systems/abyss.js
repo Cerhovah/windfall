@@ -1431,7 +1431,7 @@ export const abyssSystem = {
   _buildNoiseHud() {
     if (!HAS_DOM) return;
     injectStyle('ws-abyss-css', `
-      .ws-noise{position:fixed;left:50%;top:calc(90px + 60px * var(--tb, 1));transform:translateX(-50%);width:220px;font:12px "D2Coding","Consolas",monospace;color:#cfe3ff;opacity:0;transition:opacity .4s;pointer-events:none;z-index:1;text-align:center;letter-spacing:1px}
+      .ws-noise{position:fixed;left:50%;top:calc(34px + 116px * var(--tb, 1));transform:translateX(-50%);width:220px;font:12px "D2Coding","Consolas",monospace;color:#cfe3ff;opacity:0;transition:opacity .4s;pointer-events:none;z-index:1;text-align:center;letter-spacing:1px}
       .ws-noise.on{opacity:.9}
       .ws-noise .bar{height:4px;margin-top:4px;background:rgba(207,227,255,.15);border:1px solid rgba(143,166,200,.6)}
       .ws-noise .fill{height:100%;width:0;background:#cfe3ff;transition:width .1s}

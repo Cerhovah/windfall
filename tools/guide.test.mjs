@@ -574,7 +574,7 @@ section('글과 게시판');
   const fs = await import('node:fs'), src = (f) => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
   ok(/id="load-text">[^<]{4,}</.test(src('index.html')) && !/막차|터널/.test(src('index.html')), 'the first loading line has no train in it: the open world has none');
   ok(/소금물 병/.test(hintLines(game).join()) && !/회복 병/.test(hintLines(game).join()), 'one name for the flask');
-  const top = /\.ws-noise\{[^}]*top:calc\((\d+)px \+ (\d+)px \* var\(--tb, 1\)\)/.exec(src('src/systems/abyss.js')); ok(top && +top[1] + +top[2] >= 145, 'the noise gauge stands below the floor title (92–142 px)');
+  const top = /\.ws-noise\{[^}]*top:calc\((\d+)px \+ (\d+)px \* var\(--tb, 1\)\)/.exec(src('src/systems/abyss.js')); ok(top && +top[1] + +top[2] >= 145 && +top[1] + 1.4 * +top[2] >= 190, 'the noise gauge stands below the floor title and its second line (92–143 px, 116–188 px at the largest text size)');
   // a board never holds the same hunt twice, whatever is taken, finished and rested over
   const { bountiesSystem } = await import('../src/systems/bounties.js'), { BOARDS } = await import('../src/data/bounties.js');
   const Q = Object.create(bountiesSystem); Q.game = { state: { mode: 'open', ripen: 6, bounties: {} }, sys: { pois: { state: () => ({ c: true, d: true }), armed: () => false } }, events: new EventBus() };
