@@ -71,7 +71,7 @@ const nearest = (L, p) => L.reduce((a, q) => { const d = Math.hypot(q.x - p.x, q
 // ================================================================ 걷는 그래프
 // 2 m 격자. 콜라이더 곁이 아닌 칸은 땅 하나(번호 = 칸), 콜라이더 곁의 칸은 설 수 있는 높이마다 하나(번호 = N² + 순서).
 const ST = 2, HALF = 1100, N = (2 * HALF) / ST + 1, NN = N * N;
-const cos = (deg) => Math.cos(deg * Math.PI / 180), COS55 = cos(TUNING.walk.blockSlopeDeg), COS45 = cos(45);
+const cos = (deg) => Math.cos(deg * Math.PI / 180), COS55 = cos(TUNING.walk.blockSlopeDeg), COS45 = cos(45), CLIFF = Math.tan((TUNING.walk.blockSlopeDeg + 6) * Math.PI / 180);
 const UP = TUNING.walk.stepUp + 0.05, HOP = 0.75, BODY = 0.4, TALL = 1.7, WATER = -0.6, SWIM = -1.1, LETHAL = 14;
 const X = (i) => -HALF + i * ST, ci = (v) => Math.round((v + HALF) / ST), cell = (x, z) => ci(z) * N + ci(x);
 const H = new Float32Array(NN), NY = new Float32Array(NN).fill(1);
@@ -121,6 +121,7 @@ function step(a, d, wing = false) {
     if (!inside(kb)) return -1;
     if (H[ka] < WATER || H[kb] < WATER || H[kb] <= H[ka] + 0.02) return kb;
     if (NY[kb] < COS55) return -1;
+    if (H[kb] - H[ka] > CLIFF * ST * (d < 4 ? 1 : Math.SQRT2)) return -1; // 양 끝이 턱 위아래의 평평한 자리면 끝의 기울기만 봐서는 벼랑을 놓친다(6°는 비스듬히 오를 여유)
     if (NY[ka] < COS45 || NY[kb] < COS45) { const mx = X(ka % N) + DIR[d][0], mz = X((ka / N) | 0) + DIR[d][1]; if (height(mx, mz) > H[ka] + 0.02 && normal(mx, mz, 1.5).y < COS55) return -1; }
     return kb;
   }
