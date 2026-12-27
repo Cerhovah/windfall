@@ -277,8 +277,7 @@ export class Walker {
       const hit = physics.resolve(this.pos, 0.4, 1.7, this.state === 'air' ? 0.2 : TUNING.walk.stepUp);
       if (hit) { const vn = this.vel.x * hit.nx + this.vel.z * hit.nz; if (vn < 0) { this.vel.x -= vn * hit.nx; this.vel.z -= vn * hit.nz; } }
     }
-    const R = Math.hypot(this.pos.x, this.pos.z);
-    if (R > 1180 && !physics.interior) { const k = 1180 / R; this.pos.x *= k; this.pos.z *= k; }
+    if (!physics.interior) physics.keepInside(this.pos);
 
     // safe point
     this.safeTimer += dt;

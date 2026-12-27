@@ -6,6 +6,14 @@ import { height, normal, surfaceAt } from './heightfield.js';
 const CELL = 32;
 const key = (i, j) => (i + 1000) * 4096 + (j + 1000);
 
+/** The invisible edge of the world: how far (m) from the island's centre a body may go in the direction of (x, z). */
+export const EDGE_R = 1180, EDGE_CORNER = 1300; // toward the sides / toward the corners of the 2048 m map square
+const EDGE_IN = 1010; // the corner reach stays inside that square, so there is always a drawn seabed below
+export function edgeRadius(x, z) {
+  const m = Math.max(Math.abs(x), Math.abs(z)), R = Math.hypot(x, z);
+  return m > 1e-6 ? Math.min(EDGE_CORNER, Math.max(EDGE_R, (EDGE_IN * R) / m)) : EDGE_R;
+}
+
 export class PhysicsWorld {
   constructor() {
     this.static = new Map(); // cell -> colliders
@@ -262,6 +270,15 @@ export class PhysicsWorld {
   }
 
   update(dt) { this.time += dt; }
+
+  // ---------- world edge ----------
+  /** Keep a position inside the world edge (바늘바위 with beacon 2 stands 1280 m out, in the south-east corner). Mutates pos. */
+  keepInside(pos) {
+    const R = Math.hypot(pos.x, pos.z);
+    if (R <= EDGE_R) return;
+    const lim = edgeRadius(pos.x, pos.z);
+    if (R > lim) { const k = lim / R; pos.x *= k; pos.z *= k; }
+  }
 }
 
 export const physics = new PhysicsWorld();

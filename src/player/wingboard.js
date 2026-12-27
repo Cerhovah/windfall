@@ -120,8 +120,7 @@ export class Wingboard {
       }
     }
     // world bounds
-    const R = Math.hypot(this.pos.x, this.pos.z);
-    if (R > 1180) { const k = 1180 / R; this.pos.x *= k; this.pos.z *= k; }
+    physics.keepInside(this.pos);
     if (this.pos.y > 900) { this.pos.y = 900; if (this.vel.y > 0) this.vel.y = 0; }
     // cold cloud layer: before the 5th bell the sky above ~440 m pushes you down (the whale column is the way up)
     if (!this.noColdCeiling && !this.abilities.iceBlade && this.pos.y > 440 && this.updraft < 15 && this.state !== 'locked') {
