@@ -159,10 +159,11 @@ export function ensureStyle() {
 .wf-perkcell .nm{display:block;font-size:14px;color:#e9e4d8;margin:2px 0 6px}
 .wf-perkcell .b{font-size:12px;color:#cfe3ff;line-height:1.45}
 .wf-stat{display:inline-flex;gap:6px;align-items:center;border:1px solid #2c394d;padding:4px 8px}
-.wf-sys.wf-level{font-family:var(--font,inherit);color:#e2dacb;background:rgba(16,13,11,.96);border-color:#6b5a42;width:min(640px,94vw)}
+.wf-sys.wf-level{font-family:var(--font,inherit);color:#e2dacb;background:rgba(16,13,11,.96);border-color:#6b5a42;width:min(640px,94vw);max-height:94vh}
 .wf-sys.wf-level h3{color:#efe6d6;font-size:20px;letter-spacing:.2em;margin-bottom:8px}
 .wf-sys.wf-level .wf-line{color:#e2dacb}
-.wf-sys.wf-level .wf-dim{color:#a39a8a}
+.wf-sys.wf-level .wf-dim{color:#a39a8a;font-size:13px}
+.wf-sys.wf-level .wf-foot{position:sticky;bottom:-18px;margin:8px -22px -18px;padding:8px 22px 12px;background:#100d0b;border-top:1px solid #3a3128}
 .wf-sys.wf-level .wf-warn{color:#d0806a}
 .wf-sys.wf-level .wf-rule{background:#3a3128}
 .wf-sys.wf-level .wf-lv{font-size:17px;color:#efe6d6}
@@ -171,7 +172,7 @@ export function ensureStyle() {
 .wf-sys.wf-level .wf-stat{border-color:#3a3128}
 .wf-stats{display:grid;grid-template-columns:1fr;gap:6px;margin:8px 0 2px}
 .wf-sys.wf-level .wf-cell{color:#e2dacb;background:rgba(30,24,20,.75);border-color:#4a3f33}
-.wf-statcell{min-height:0;padding:9px 12px;font-size:14px;display:flex;flex-direction:column;gap:3px}
+.wf-statcell{min-height:0;padding:5px 12px;font-size:14px;display:flex;flex-direction:column;gap:1px}
 .wf-statcell:hover:not(:disabled){background:rgba(224,178,90,.14);border-color:#e0b25a}
 .wf-statcell:disabled{opacity:.5;cursor:default}
 .wf-statcell .nm{display:flex;justify-content:space-between;font-size:15px;color:#efe6d6}
@@ -1009,8 +1010,8 @@ export const statsSystem = {
       root.appendChild(grid);
       if (this.perkChoices().length) { root.appendChild(h('div.wf-rule')); this._perkBlock(root, render); }
       else root.appendChild(h('div.wf-line.wf-dim', { style: { marginTop: '8px' } }, `다음 특기: 레벨 ${this.nextPerkLevel()}`));
-      root.appendChild(h('div.wf-rule'));
-      root.appendChild(h('div.wf-row', {},
+      // 닫기 줄은 창 아래에 붙어 있어 낮은 화면이나 특기를 고를 때도 보인다
+      root.appendChild(h('div.wf-row.wf-foot', {},
         h('span.wf-dim', {}, `최대 체력 ${this.derived.hpMax} · 최대 기력 ${this.derived.staminaMax}`),
         h('span.wf-sp'),
         h('button.wf-btn.main', { onclick: () => close() }, '닫기')));
