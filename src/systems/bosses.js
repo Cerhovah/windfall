@@ -1662,7 +1662,7 @@ class NeulbomBoss extends BossBase {
     this.summoned.length = 0;
   }
   // ---- 등에 올라탄 사람(자유 탐험만: data/bosses.js open.back)
-  _backReset() { this.ride = { t: 0, dmg: 0 }; this.shutT = 0; this._offBack = false; }
+  _backReset() { this.ride = { t: 0, dmg: 0 }; this.shutT = 0; this._offBack = false; if (this.lid) this.lid.visible = false; }
   /** 등에서 벤 것은 열린 숨구멍과 꺾기만 제 값이다. 닫힌 숨구멍과 두꺼운 등가죽은 hide배. 땅에서 벤 것은 부위 값 그대로다. */
   applyHit(hit = {}, part = null) {
     const B = this.openTune?.back;

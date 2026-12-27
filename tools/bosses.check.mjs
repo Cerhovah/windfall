@@ -640,7 +640,7 @@ section('open world: the back of the whale');
     const Q = rider(), { b } = Q, h = () => { const h0 = b.hp; b.blow.applyHit({ dmg: 10, poiseDmg: 0, kind: 'light', bossReduced: true, swing: new Set() }); return h0 - b.hp; };
     Q.go(0.1); ok(b.lid.visible === false, 'whale: no lid on the open blowhole');
     b.shutT = 2; ok(h() === 5, 'whale: shut'); Q.go(0.1); ok(b.lid.visible === true, 'whale: a lid shows that the blowhole is shut'); Q.go(2.1); ok(h() === 15 && b.lid.visible === false, 'whale: open again after the time, the lid is gone');
-    b.shutT = 9; b.ride.t = 4; b.resetStats(); ok(b.shutT === 0 && b.ride.t === 0 && b.ride.dmg === 0, 'whale: a new try starts fresh');
+    b.shutT = 9; b.ride.t = 4; b.lid.visible = true; b.resetStats(); ok(b.shutT === 0 && b.ride.t === 0 && b.ride.dmg === 0 && !b.lid.visible, 'whale: a new try starts fresh');
     release(Q.S);
   }
   { // story mode: the old back, no throw, no hide, no soft landing
