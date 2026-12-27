@@ -37,6 +37,8 @@ const siteFloorY = (S) => S.floorY ?? interiorY(S.interior);
 const ch = (g) => g.state.chapter || 1;
 /** 자유 탐험: 이 거리 안으로 들어오면 쉼터가 켜진다(발견). 높이 차는 DISCOVER_DY 안. */
 export const DISCOVER_R = 28, DISCOVER_DY = 14;
+/** 쉼터의 E 안내: 닿는 거리(m)와 기본 우선순위. talk: 곁의 사람보다 앞세울 때의 여유(game._interactables가 이미 뜬 안내를 0.5 m만큼 붙잡아 둔다), look: 쉼터를 보고 있다고 치는 각(라디안) */
+export const REST_PROMPT = { reach: 3.2, base: 0.2, talk: 0.55, look: 0.6 };
 /** 화덕 id → 상점의 마을 키(items.shopList). 자유 탐험에서는 이끼사원과 빙막 화덕에서도 상점이 열린다. */
 export const SHOP_VILLAGE_OPEN = { yeommak: 'yeommak', smithy: 'soeul', moss: 'iki', icecamp: 'bingmak', lighthouse: 'yeommak' };
 /** 자유 탐험에서 무기를 강화할 수 있는 화덕(빈울은 우체국 옆 작업대, screens._registerShops). */
@@ -221,13 +223,16 @@ export const restSitesSystem = {
     this.embers = new Motes(game.scene, embers);
     this.embers.mat.uniforms.uSize.value = 0.18;
 
+    this._its = [];
     for (const S of SITES) {
-      game.addInteractable({
-        pos: S.pos, radius: 3.0, priority: 0.2,
+      const it = {
+        pos: S.pos, radius: REST_PROMPT.reach - REST_PROMPT.base, priority: REST_PROMPT.base,
         label: () => this._label(S),
         enabled: () => this._here(S) && !this.menu && !this.resting && game.mode === 'play',
         onInteract: () => this._interact(S),
-      });
+      };
+      game.addInteractable(it);
+      this._its.push([S, it]);
     }
     this._css();
     game.events.on('flag', () => { this._dirty = true; });
@@ -892,6 +897,34 @@ export const restSitesSystem = {
     hasolWhisper(g, line, 5);
   },
 
+  /**
+   * 쉼터 곁에는 늘 사람이 서 있어 E가 '말 걸기'에 먼저 잡히곤 했다(자유 탐험). 쉼터와 사람이 함께 손 닿는 곳에 있고
+   * 쉼터가 더 가깝거나 쉼터를 보고 있으면 쉼터의 점수를 그 사람보다 조금 앞에 둔다. 사람에게 다가가 그쪽을 보면 전처럼 말을 건다.
+   * 닿는 거리(reach)는 그대로다. 사람보다 더 가까이 있는 다른 것(상자·계산대)은 앞지르지 않는다.
+   */
+  _promptTick(game) {
+    const p = game.player?.pos, on = isOpen(game) && game.mode === 'play';
+    for (const [S, it] of this._its || []) {
+      let pr = REST_PROMPT.base;
+      if (on && p && Math.abs(S.x - p.x) < 4 && Math.abs(S.z - p.z) < 4 && it.enabled()) pr = Math.max(pr, this._overTalk(game, S, p));
+      it.priority = pr; it.radius = REST_PROMPT.reach - pr;
+    }
+  },
+  _overTalk(game, S, p) {
+    const d = S.pos.distanceTo(p);
+    if (d >= REST_PROMPT.reach) return 0;
+    const flat = (q) => Math.hypot(q.x - p.x, q.z - p.z), yaw = game.rig?.viewYaw?.() ?? game.player.yaw ?? 0;
+    const off = (q) => { const a = Math.atan2(q.x - p.x, q.z - p.z) - yaw; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))); };
+    let need = 0;
+    for (const o of game.interactables || []) {
+      if (!o.onInteract || (o.enabled && !o.enabled())) continue;
+      const q = typeof o.pos === 'function' ? o.pos() : o.pos, s = q.distanceTo(p) - (o.priority || 0);
+      if (s >= o.radius || !/^말 걸기/.test(String(typeof o.label === 'function' ? o.label() : o.label))) continue;
+      if (flat(S) < flat(q) || (off(S) < REST_PROMPT.look && off(S) < off(q))) need = Math.max(need, d - s + REST_PROMPT.talk);
+    }
+    return need;
+  },
+
   // ------------------------------------------------------------------ frame
   _refreshVisuals() {
     for (const S of SITES) {
@@ -922,6 +955,7 @@ export const restSitesSystem = {
 
   update(dt, game) {
     this.timeline.update(dt);
+    this._promptTick(game);
     if (isOpen(game) && game.mode === 'play') { this._discT = (this._discT || 0) - dt; if (this._discT <= 0) { this._discT = 0.5; this._discoverNear(); } }
     if (this._dirty || (game.frame % 90) === 0) { this._dirty = false; this._refreshVisuals(); }
     this.glow.update(dt, game);

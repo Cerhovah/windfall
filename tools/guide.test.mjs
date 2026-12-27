@@ -4,7 +4,8 @@
 // Covers: next-goal table at levels 1/3/5/8/12 · level-up guidance that does not walk the player back · places set aside after two deaths · nothing too hard at level 1 from anywhere · a whole playthrough of goals ·
 // hysteresis on a 200 m walk · B1 walked by the marker alone from 25 starts · floor rules told once, after the way cue ·
 // tips: throttle, expiry, once per save, blocked moments, key names · first-night grace · level-ready cue · '?' markers ·
-// story mode and the settings turn everything off · abyss.prewarm restores what it touched.
+// story mode and the settings turn everything off · abyss.prewarm restores what it touched ·
+// E beside a rest site with a villager next to it, E beside a corpse.
 // Run: node --import ./tools/_nocss.mjs tools/guide.test.mjs
 import './_seed.mjs';
 import * as THREE from 'three';
@@ -61,7 +62,7 @@ const { Game } = await import('../src/game.js');
 const { progressSystem: PR, GOAL, REST, SETBACK, GRACE, hintLines, MAIN_BOSSES } = await import('../src/systems/progress.js');
 const { tipsSystem: TP, TIPS, TIP_RULES, keyOf, rawKey } = await import('../src/systems/tips.js');
 const { statsSystem } = await import('../src/systems/stats.js');
-const { restSitesSystem } = await import('../src/systems/restSites.js');
+const { restSitesSystem, REST_PROMPT } = await import('../src/systems/restSites.js');
 const { bossesSystem: B } = await import('../src/systems/bosses.js');
 const { abyssSystem: A, B1_RINGS } = await import('../src/systems/abyss.js');
 const { poisSystem } = await import('../src/systems/pois.js');
@@ -771,6 +772,52 @@ section("전체 지도의 '?'");
   game.sys.pois._discover(P); ok(one('camp06').icon !== '?' && one('camp06').name === P.name && one('camp06').id === 'camp06', 'once discovered it is an ordinary icon');
   const story = newState('', 'story'); game.loadState(story); game.mode = 'play'; map.reveal(P.x, P.z, 40);
   ok(map.pois().length === 0, 'story: no places on the map');
+}
+
+// ================================================================ 13. E beside a rest site, E beside a corpse
+section('E: 쉼터와 사람, 시체');
+{
+  fresh(1); const FIRST = restSitesSystem.site('first'), UP = FIRST.y;
+  let view = 0; const rig0 = game.rig.viewYaw, prompt0 = game.ui.prompt; game.rig.viewYaw = () => view; let shown = ''; game.ui.prompt = (h) => { shown = h || ''; };
+  // the keeper by the first lamp (home (-276, 340), wandering up to 2 m: here on the lamp's side), with the reach and the priority every villager has (systems/npcs.js)
+  const K = new THREE.Vector3(-277.4, UP, 341.4); let talks = 0;
+  const npc = game.addInteractable({ pos: () => K, radius: 3.8, priority: 0.3, label: '말 걸기 · 쉼터지기', onInteract: () => talks++ });
+  const lamp = restSitesSystem._its.find(([S]) => S === FIRST)[1];
+  const pick = (x, z, yaw, from) => { p.pos.set(x, UP, z); p.state = 'ground'; view = yaw; game.currentInteractable = from; restSitesSystem.update(1 / 60, game); game._interactables(); return game.currentInteractable; };
+  /** every spot where both are in reach, seen from 12 directions, the talk prompt already up (walked past the keeper): how often E is the wrong one */
+  const sweep = () => { const R = { both: 0, talkWins: 0, restWrong: 0, talkReach: 0 };
+    for (let x = -284; x <= -272; x += 0.4) for (let z = 336; z <= 349; z += 0.4) {
+      const dS = Math.hypot(x - FIRST.x, z - FIRST.z), dK = Math.hypot(x - K.x, z - K.z);
+      if (Math.hypot(dS, 0.9) >= REST_PROMPT.reach || dK >= 4.1) continue;
+      for (let k = 0; k < 12; k++) { const yaw = k * Math.PI / 6, off = (q) => { const a = Math.atan2(q.x - x, q.z - z) - yaw; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))); };
+        const want = dS < dK || (off(FIRST) < REST_PROMPT.look && off(FIRST) < off(K)); R.both++;
+        const got = pick(x, z, yaw, npc); if (want && got === npc) R.talkWins++;
+        if (!want && dK < dS - 0.6) { R.talkReach++; if (pick(x, z, yaw, lamp) !== npc) R.restWrong++; } }
+    } return R; };
+  const tick0 = restSitesSystem._promptTick; restSitesSystem._promptTick = () => {}; const old = sweep(); restSitesSystem._promptTick = tick0; const now = sweep();
+  console.log(`  쉼터와 사람이 함께 닿는 자리·방향 ${now.both}: 쉼터여야 하는데 말 걸기가 잡힌 것 ${old.talkWins} → ${now.talkWins}`);
+  ok(now.both > 100 && old.talkWins > 0 && now.talkWins === 0, 'nearer to the lamp or looking at it: E rests, also right after the talk prompt was up');
+  ok(now.talkReach > 0 && now.restWrong === 0, `nearer to the keeper and not looking at the lamp: E talks (${now.talkReach} spots)`);
+  // the prompt names the other one, and the keeper is one step away
+  pick(FIRST.x + 1, FIRST.z - 1.2, 0, npc); ok(/쉼터 · 첫 흰 등/.test(shown) && /가까이 다가서면: 말 걸기/.test(shown), 'the prompt: ' + shown.replace(/<[^>]+>/g, ' '));
+  ok(pick(K.x + 0.8, K.z - 0.6, 0, lamp) === npc, 'beside the keeper: talk');
+  // how far the lamp reaches has not changed, and nothing else moves in front of a nearer chest
+  ok(pick(FIRST.x, FIRST.z + 3.0, 0, null) === lamp && pick(FIRST.x, FIRST.z + 3.2, 0, null) !== lamp, 'the reach of the lamp is what it was');
+  K.set(FIRST.x + 2.2, UP, FIRST.z); const chest = game.addInteractable({ pos: new THREE.Vector3(FIRST.x + 1.5, UP, FIRST.z - 0.5), radius: 2.6, priority: 1.2, label: '상자를 연다', onInteract() {} });
+  ok(pick(FIRST.x + 1.0, FIRST.z - 0.6, 0, null) === chest, 'a chest at the feet still comes first');
+  game.interactables.splice(game.interactables.indexOf(chest), 1); K.set(-277.4, UP, 341.4);
+  { const story = newState('', 'story'); game.loadState(story); game.mode = 'play'; p.pos.set(FIRST.x + 1.4, UP, FIRST.z - 1.8); restSitesSystem.update(1 / 60, game); ok(lamp.priority === 0.2 && lamp.radius === 3, 'story: the numbers of the lamp are untouched'); }
+  game.interactables.splice(game.interactables.indexOf(npc), 1); game.rig.viewYaw = rig0; game.ui.prompt = prompt0;
+
+  // corpses: the real enemy system in a bare game
+  const { enemiesSystem: E } = await import('../src/systems/enemies.js');
+  const its = [], items = { emberPot: 0, oil: 100 }, g2 = { events: new EventBus(), physics, scene: new THREE.Scene(), mode: 'play', time: 0, state: { mode: 'open', chapter: 1, ripen: 1, ledger: {}, items, flags: {}, progress: { regions: [0], bosses: {} } }, sky: { hours: 12, day: 1 }, sys: {}, ui: null, input: { pressed: () => false }, flag: () => null, addInteractable: (it) => (its.push(it), it), hitstop() {}, rig: { shake() {}, viewYaw: () => 0 }, fx: { emit() {} }, player: { pos: new THREE.Vector3(), lantern: false } };
+  E.init(g2); const burn = its.find((it) => it.low); E._burnTarget = { pos: new THREE.Vector3() };
+  ok(burn && !burn.enabled(), 'open, no ember and no lit lantern: no prompt over a corpse');
+  items.emberPot = 1; ok(burn.enabled() && /불씨 단지/.test(burn.label()), 'with an ember pot: ' + burn.label());
+  items.emberPot = 0; g2.player.lantern = true; ok(burn.enabled() && /등불 기름/.test(burn.label()), 'with the lantern lit: ' + burn.label());
+  items.oil = 3; ok(!burn.enabled(), 'not with an empty lantern');
+  g2.state.mode = 'story'; g2.player.lantern = false; ok(burn.enabled() && /불씨가 필요하다/.test(burn.label()), 'story: unchanged, the need is part of the prompt — ' + burn.label());
 }
 
 console.error = origErr;
