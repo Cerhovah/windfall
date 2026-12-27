@@ -3,6 +3,7 @@
 //   node tools/pois.gen.mjs           손으로 정한 장소 목록(tools/pois.seeds.mjs 의 SEEDS)을 실제 지형에 맞춰 자리를 잡고
 //                                     src/data/pois.js 의 <poi-table> 사이에 써 넣는다. 측정값도 함께 찍는다.
 //   node tools/pois.gen.mjs --check   쓰지 않고 측정만 한다.
+//   node tools/pois.gen.mjs --verify  쓰지 않고, 지금 src/data/pois.js 가 목록에서 다시 만든 것과 같은지 본다(다르면 실패).
 //   node tools/pois.gen.mjs --where <종류> <지역> [glide]   그 종류를 놓을 수 있는 칸을 찍는다(목록을 짤 때 참고).
 //   node tools/pois.gen.mjs --suggest [수]                   빈 땅을 가장 많이 덮는 자리를 차례로 제안한다.
 // 길을 바꾸면 --roads 를 먼저, 그다음 인자 없이 한 번 더 돌린다(장소 자리는 길이 깔린 지형을 본다).
@@ -13,14 +14,17 @@ import * as HF from '../src/world/heightfield.js';
 import * as LM from '../src/data/landmarks.js';
 import { VILLAGE_DEFS } from '../src/data/villages.js';
 import { CACHES } from '../src/data/loot.js';
-import { SEEDS, ROAD_PLAN } from './pois.seeds.mjs';
+import { ENEMIES, affixAllowed } from '../src/data/enemies.js';
+import { NATIVE_KINDS, POI_RULES } from '../src/data/pois.js';
+import { SEEDS, ROAD_PLAN, VENT_SEEDS } from './pois.seeds.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MODE_ROADS = process.argv.includes('--roads');
+const VERIFY = process.argv.includes('--verify');
 const CHECK = process.argv.includes('--check');
 const HALF = 1024;
 
-function replaceBlock(file, tag, body) {
+function replaceBlock(file, tag, body, write = true) {
   const p = path.join(ROOT, file);
   const src = fs.readFileSync(p, 'utf8');
   const eol = src.includes('\r\n') ? '\r\n' : '\n';
@@ -29,7 +33,7 @@ function replaceBlock(file, tag, body) {
   const lineEnd = src.indexOf('\n', a) + 1;
   const indent = src.slice(src.lastIndexOf('\n', b) + 1, b);
   const out = src.slice(0, lineEnd) + body.map((l) => indent + l + eol).join('') + indent + src.slice(b);
-  if (out !== src) fs.writeFileSync(p, out);
+  if (out !== src && write) fs.writeFileSync(p, out);
   return out !== src;
 }
 
@@ -352,6 +356,16 @@ for (const S of SEEDS) {
   if (S.type === 'ruin' && !(R.weapon || R.armor || R.charm)) fail(`${S.name}: 유적에는 무기·방어구·부적 가운데 하나가 있어야 한다`);
   placed.push(P);
   P._moved = Math.hypot(x - sx, z - sz);
+  // 접사: 그 종류에 달 수 없는 것(방패 든 적의 보호막 따위)과 지운 접사를 표에 적지 못하게 한다
+  for (const [kind, af] of [P.elite, P.boss && [P.boss.kind, P.boss.affixes]].filter(Boolean)) {
+    if (!ENEMIES[kind] || new Set(af).size !== af.length || !af.every((a, i) => affixAllowed(ENEMIES[kind], a, af.filter((_, j) => j !== i)))) fail(`${S.name}: ${kind}에 ${af.join('+')} 접사를 함께 달 수 없다`);
+  }
+  // 토박이: 야영지의 절반 이상은 그 지역에서 사는 종류(정예까지 세어도, 졸개만 세어도)
+  if (P.type === 'camp') {
+    const own = (k) => (NATIVE_KINDS[region].includes(k) ? 1 : 0);
+    const all = P.foes.reduce((a, f) => a + f[1], 0), nat = P.foes.reduce((a, f) => a + own(f[0]) * f[1], 0);
+    if (nat * 2 < all || (nat + own(P.elite[0])) * 2 < all + 1) fail(`${S.name}: 지역 ${region} 토박이가 ${nat} / ${all}명뿐이다(절반 이상이어야 한다)`);
+  }
 }
 
 // ---------------------------------------------------------------- 이정표·길 표지석
@@ -361,13 +375,15 @@ for (const S of HF.owRoads()) {
   const p = S.path, ends = PLAN[S.id]?.ends || ['', ''];
   let len = 0;
   for (let i = 0; i < p.length - 1; i++) len += Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]);
-  const post = (a, b, to) => {
+  // 이정표가 가리키는 곳: 마을 이름이면 마을 한가운데, 아니면 길의 다른 쪽 끝
+  const goal = (to, end) => { const v = Object.values(VILLAGE_DEFS).find((d) => d.name === to); return v ? [v.center[0], v.center[1]] : [Math.round(end[0]), Math.round(end[1])]; };
+  const post = (a, b, to, end) => {
     const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1, side = S.r0 + 2.5;
-    const x = a[0] + dx / l * 4 - dz / l * side, z = a[1] + dz / l * 4 + dx / l * side;
-    signposts.push({ x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, yaw: Math.round(Math.atan2(dx, dz) * 100) / 100, road: S.name, to, dist: Math.round(len / 10) * 10 });
+    const x = a[0] + dx / l * 4 - dz / l * side, z = a[1] + dz / l * 4 + dx / l * side, [tx, tz] = goal(to, end);
+    signposts.push({ x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, yaw: Math.round(Math.atan2(dx, dz) * 100) / 100, road: S.name, to, dist: Math.round(len / 10) * 10, tx, tz });
   };
-  post(p[0], p[Math.min(4, p.length - 1)], ends[1]);
-  post(p[p.length - 1], p[Math.max(0, p.length - 5)], ends[0]);
+  post(p[0], p[Math.min(4, p.length - 1)], ends[1], p[p.length - 1]);
+  post(p[p.length - 1], p[Math.max(0, p.length - 5)], ends[0], p[0]);
   let acc = 20, side = 1;
   for (let i = 0; i < p.length - 1; i++) {
     const dx = p[i + 1][0] - p[i][0], dz = p[i + 1][1] - p[i][1], l = Math.hypot(dx, dz);
@@ -377,6 +393,42 @@ for (const S of HF.owRoads()) {
       waystones.push([Math.round((p[i][0] - dz / l * side * (S.r0 - 0.4)) * 10) / 10, Math.round((p[i][1] + dx / l * side * (S.r0 - 0.4)) * 10) / 10]);
     }
   }
+}
+
+// ---------------------------------------------------------------- 솟는 바람
+const vents = [];
+for (const S of VENT_SEEDS) {
+  const [x, z] = S.at, y = HF.height(x, z), id = `vent${String(vents.length + 1).padStart(2, '0')}`, r = S.r, bad = [];
+  if (regionOf(x, z) !== S.region) bad.push(`지역 ${regionOf(x, z)}`);
+  if (y < 1.5) bad.push('물가');
+  if (y + S.h >= POI_RULES.ventTop) bad.push(`꼭대기 ${(y + S.h).toFixed(0)} m`);
+  if (r < 10 || r > 14) bad.push('반지름');
+  for (const a of Object.values(LM.ARENAS)) if (Math.hypot(a.x - x, a.z - z) < a.r + r + 12) bad.push('아레나');
+  for (const v of Object.values(VILLAGE_DEFS)) if (Math.hypot(v.center[0] - x, v.center[1] - z) < v.radius + r) bad.push(v.name);
+  for (const s of LM.REST_SITES) if (Math.hypot(s.x - x, s.z - z) < 25 + r) bad.push(s.name);
+  for (const p of placed) if (Math.hypot(p.x - x, p.z - z) < 34) bad.push(p.name);
+  if (HF.roadDist(x, z) < r + 4) bad.push('길');
+  // 기둥 안(반지름 안쪽)에 바닥보다 9 m 넘게 솟은 땅이 없어야 돌며 떠오를 수 있다
+  let hi = -Infinity;
+  for (let a = 0; a < 16; a++) for (const q of [0.5, 1]) hi = Math.max(hi, HF.height(x + Math.sin(a / 16 * Math.PI * 2) * r * q, z + Math.cos(a / 16 * Math.PI * 2) * r * q));
+  if (hi > y + 9) bad.push(`안쪽에 ${(hi - y).toFixed(0)} m 솟은 땅`);
+  if (bad.length) fail(`솟는 바람 [${x}, ${z}]: ${bad.join(', ')}`);
+  vents.push({ id, x, z, y: Math.round(y * 10) / 10, h: S.h, r, s: S.s, region: S.region });
+}
+for (let r = 0; r < 6; r++) if (vents.filter((v) => v.region === r).length !== 2) fail(`지역 ${r}: 솟는 바람이 둘이 아니다`);
+// 고리 시험: 고리는 땅에서 8 m 위, 찬 공기(440 m) 아래. 바람 꼭대기에서 차례로 내려가며 이어진다.
+for (const P of placed) {
+  const T = P.trial;
+  if (T?.goal !== 'rings') continue;
+  const V = vents.find((v) => v.id === T.vent);
+  if (!V) { fail(`${P.name}: 바람 ${T.vent}이 없다`); continue; }
+  T.rings.forEach(([x, y, z], i) => {
+    const h = HF.height(x, z), a = i ? T.rings[i - 1] : null, d = a ? Math.hypot(x - a[0], z - a[2]) : Math.hypot(x - V.x, z - V.z);
+    const from = i > 1 ? a[1] : V.y + V.h - 12; // 둘째 고리까지는 바람 꼭대기에서 내려온다
+    if (y < h + 8 || y > 430) fail(`${P.name}: 고리 ${i + 1} 높이 ${y} (땅 ${h.toFixed(0)})`);
+    if (i && y > from - d / 10) fail(`${P.name}: 고리 ${i + 1}까지 ${d.toFixed(0)} m, 내려갈 높이 ${(from - y).toFixed(0)} m 로는 닿지 못한다`);
+    if (Math.hypot(x - P.x, z - P.z) > T.leaveR - 40) fail(`${P.name}: 고리 ${i + 1}이 제단에서 너무 멀다`);
+  });
 }
 
 // ---------------------------------------------------------------- 측정
@@ -400,7 +452,7 @@ console.log('걸어서 닿지 못하는 쉼터: ' + (unreachRest.join(', ') || '
 let minGap = Infinity;
 for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) minGap = Math.min(minGap, Math.hypot(placed[i].x - placed[j].x, placed[i].z - placed[j].z));
 console.log(`장소 사이 최소 거리 ${minGap.toFixed(0)} m, 목록 좌표에서 옮긴 거리 평균 ${(placed.reduce((s, p) => s + p._moved, 0) / placed.length).toFixed(0)} m / 최대 ${Math.max(...placed.map((p) => p._moved)).toFixed(0)} m`);
-console.log(`이정표 ${signposts.length}개, 길 표지석 ${waystones.length}개`);
+console.log(`이정표 ${signposts.length}개, 길 표지석 ${waystones.length}개, 솟는 바람 ${vents.length}개(꼭대기 ${vents.map((v) => (v.y + v.h).toFixed(0)).join(' ')} m)`);
 if (after.pct > 25) fail(`빈 땅 비율 ${after.pct.toFixed(1)}% > 25%`);
 for (let r = 0; r < 6; r++) if (placed.filter((p) => p.region === r && p.type === 'boss').length !== 1) fail(`지역 ${r}: 숨은 우두머리가 하나가 아니다`);
 
@@ -412,8 +464,10 @@ if (!CHECK && !fails) {
     'export const POIS = [', ...rows.map((r) => '  ' + r), '];',
     'export const SIGNPOSTS = [', ...signposts.map((s) => '  ' + q(s) + ','), '];',
     `export const WAYSTONES = ${JSON.stringify(waystones).replace(/,/g, ', ')};`,
-  ]);
-  console.log(changed ? '\nsrc/data/pois.js 갱신' : '\nsrc/data/pois.js 변화 없음');
+    'export const VENTS = [', ...vents.map((v) => '  ' + q(v) + ','), '];',
+  ], !VERIFY);
+  if (VERIFY && changed) fail('src/data/pois.js 가 목록과 다르다. node tools/pois.gen.mjs 를 다시 돌린다');
+  console.log(changed ? (VERIFY ? '' : '\nsrc/data/pois.js 갱신') : '\nsrc/data/pois.js 변화 없음');
 }
 console.log(fails ? `\n실패 ${fails}건` : '\n통과');
 process.exit(fails ? 1 : 0);
