@@ -471,7 +471,8 @@ export const enemiesSystem = {
       this._burnIt = game.addInteractable({
         pos: () => this._burnPos, radius: 2.0, priority: -0.2, low: true, // 상자·제단·게시판·쉼터·사람이 손 닿는 곳에 있으면 그쪽이 먼저다
         label: () => this._burnLabel(),
-        enabled: () => this.burnPrompt && !!this._burnTarget && !game.player?.lockReason,
+        // 자유 탐험: 태울 불(불씨 단지, 또는 켜 둔 등불의 기름)이 있을 때만 뜬다. 처음 하는 사람에게 할 수 없는 일을 적마다 권하지 않는다
+        enabled: () => this.burnPrompt && !!this._burnTarget && !game.player?.lockReason && (!isOpen(game) || !!this._canBurn()),
         onInteract: () => this._interactBurn(),
       });
     }

@@ -456,6 +456,15 @@ await t('map: a discovered vista travels on click, tooltips carry the reward tex
   const hudM = new Map([['poi0', { x: 40, z: 60, label: 'v1 · 전망' }], ['far', { x: 900, z: 900, label: '목표' }], ['bounty', { x: 40, z: 60, label: '의뢰 · v1' }], ['xpdrop', { x: 41, z: 60, label: '떨어뜨린 경험치 9' }]]);
   went = null; o = await open('open', hudM); let q = o.b.all().filter((e) => e.has('tw-map-q')); assert.equal(q.length, 4); assert.equal(o.read(q[0]), o.read(o.ics[0]));
   assert.equal(o.read(q[2]), '의뢰 · ' + o.read(o.ics[0])); assert.ok(o.read(q[3]).startsWith('떨어뜨린 경험치 9'), '제 뜻이 있는 표식은 그대로');
+  { // '다음' 표식이 아직 '?'인 곳에 놓였다: 이름은 숨긴 채 권장 레벨을 알려 준다. 이름 있는 곳에 놓인 다른 표식의 말은 그대로다
+    const pois0 = M.pois, U = { id: '?x1', type: 'unknown', name: '?', x: 300, z: -80, level: 7, found: true, cleared: false, label: '모르는 장소', icon: '?', color: '#fff' };
+    M.pois = () => [...pois0(), U]; M.set = 0; const w = SC._mapState; const g = openGame('open'); g.sys.pois = pois; g.sys.hud = { ...g.sys.hud, markers: new Map([['next', { x: 300, z: -80, label: '다음 · 전망 지점' }], ['own', { x: 303, z: -80, label: '표식' }]]) }; SC._map = M; const b2 = body(); SC._renderMap(b2);
+    const tip2 = b2.all().find((e) => e.has('tw-map-tip')), m2 = b2.all().filter((e) => e.has('tw-map-q')), read2 = (e) => { for (const f of e._on.mouseenter || []) f(); return tip2.textContent; };
+    assert.ok(/^다음 · 전망 지점 · 권장 레벨 7 · \d+ m · 누르면 표식을 찍는다$/.test(read2(m2[0])), read2(m2[0])); assert.ok(!read2(m2[0]).includes('?') && !read2(m2[1]).includes('권장 레벨'), read2(m2[1])); m2[0].click(); assert.equal(M.set, 1, '누르면 전처럼 표식만 찍는다');
+    // 안개 속이라 지도에 '?'조차 없는 곳(새 게임의 첫 목표가 그렇다)도 같다. 아이콘은 늘어나지 않는다
+    M.pois = () => [...pois0(), { ...U, id: 'x1', type: 'vista', name: '숨은 이름', found: false }]; const b3 = body(); SC._renderMap(b3); const tip3 = b3.all().find((e) => e.has('tw-map-tip')), m3 = b3.all().filter((e) => e.has('tw-map-q'))[0]; for (const f of m3._on.mouseenter || []) f();
+    assert.ok(/^다음 · 전망 지점 · 권장 레벨 7 · \d+ m · 누르면 표식을 찍는다$/.test(tip3.textContent), tip3.textContent); assert.equal(b3.all().filter((e) => e.has('poi')).length, pois0().filter((P) => P.found).length);
+    M.pois = pois0; M.set = 0; SC._mapState = w; }
   M.set = 0; q[0].click(); await null; await null; assert.ok(went === 'v1' && M.set === 0); assert.ok(o.read(q[1]).includes('누르면 표식을 찍는다')); q[1].click(); assert.equal(M.set, 1);
   went = null; o.g.sys.enemies = { aggroCount: 1 }; o.ics[0].click(); await null; await null; assert.equal(went, null, '싸우는 중에는 가지 않는다');
   RS.fastTravelTo = ft; delete SC.confirm; delete SC._closeAll;

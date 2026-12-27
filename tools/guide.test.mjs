@@ -1,10 +1,11 @@
 // Guidance check (docs/OPEN_WORLD.md): what the open world tells the player to do next, and how it teaches.
 // Real modules over a headless shell (same shape as tools/openworld.test.mjs): Game.newGame / loadState, the Walker, physics,
 // the systems that feed the goal (progress, tips, stats, restSites, abyss, bosses, pois) and the compass list of worldMap.
-// Covers: next-goal table at levels 1/3/5/8/12 · nothing too hard at level 1 from anywhere · a whole playthrough of goals ·
+// Covers: next-goal table at levels 1/3/5/8/12 · level-up guidance that does not walk the player back · places set aside after two deaths · nothing too hard at level 1 from anywhere · a whole playthrough of goals ·
 // hysteresis on a 200 m walk · B1 walked by the marker alone from 25 starts · floor rules told once, after the way cue ·
 // tips: throttle, expiry, once per save, blocked moments, key names · first-night grace · level-ready cue · '?' markers ·
-// story mode and the settings turn everything off · abyss.prewarm restores what it touched.
+// story mode and the settings turn everything off · abyss.prewarm restores what it touched ·
+// E beside a rest site with a villager next to it, E beside a corpse.
 // Run: node --import ./tools/_nocss.mjs tools/guide.test.mjs
 import './_seed.mjs';
 import * as THREE from 'three';
@@ -58,10 +59,10 @@ const { DEFAULT_BINDINGS } = await import('../src/core/input.js').then((m) => ({
 const { Walker } = await import('../src/player/walker.js');
 const { TUNING } = await import('../src/player/tuning.js');
 const { Game } = await import('../src/game.js');
-const { progressSystem: PR, GOAL, GRACE, hintLines, MAIN_BOSSES } = await import('../src/systems/progress.js');
+const { progressSystem: PR, GOAL, REST, SETBACK, GRACE, hintLines, MAIN_BOSSES } = await import('../src/systems/progress.js');
 const { tipsSystem: TP, TIPS, TIP_RULES, keyOf, rawKey } = await import('../src/systems/tips.js');
 const { statsSystem } = await import('../src/systems/stats.js');
-const { restSitesSystem } = await import('../src/systems/restSites.js');
+const { restSitesSystem, REST_PROMPT } = await import('../src/systems/restSites.js');
 const { bossesSystem: B } = await import('../src/systems/bosses.js');
 const { abyssSystem: A, B1_RINGS } = await import('../src/systems/abyss.js');
 const { poisSystem } = await import('../src/systems/pois.js');
@@ -142,7 +143,7 @@ await tick(3);
   console.log('  ' + show(G));
   ok(G && G.kind === 'poi' && ['chest01', 'vista01'].includes(G.id), 'fresh start: chest01 or vista01 — ' + show(G));
   ok(['kind', 'text', 'x', 'z', 'id'].every((k) => G[k] !== undefined) && Number.isFinite(G.x) && Number.isFinite(G.z), 'shape {kind, text, x, z, id}');
-  ok(hud.quest[0] === '목표' && /^<div class="[^"]*">다음: [^<]+<\/div>/.test(hud.quest[1]), 'first tracker line within 3 s: ' + hud.quest[1].slice(0, 90));
+  ok(hud.quest[0] === '목표' && /^<div class="[^"]*">다음: [^<]+( · <span>[^<]+<\/span>)+<\/div>/.test(hud.quest[1]) && hud.quest[1].split('</div>')[0].replace(/<[^>]+>/g, '') === '다음: ' + G.text, 'first tracker line within 3 s: ' + hud.quest[1].slice(0, 90));
   ok(/보스 0\/4/.test(hud.quest[1]) && /봉화 0\/5/.test(hud.quest[1]) && /최종 던전: 보스 3체 필요/.test(hud.quest[1]), 'the main objectives stay below it');
   const M = hud.markers.next;
   ok(M && M.icon === '◇' && M.x === G.x && M.z === G.z && /^다음/.test(M.label), 'one compass marker ◇ on the goal: ' + JSON.stringify(M));
@@ -269,7 +270,7 @@ section('목표만 따라간 한 판');
     else if (G.kind === 'boss') { st().progress.bosses[G.id] = 1; st().essence += OPEN_BOSS_XP[G.id]; }
     else if (G.kind === 'beacon') { st().flags[G.id] = true; st().essence += BEACON_OPEN_REWARD.xp; }
     else if (G.kind === 'region') st().progress.regions.includes(+G.id.slice(7)) || st().progress.regions.push(+G.id.slice(7));
-    else if (G.kind === 'rest') while (st().essence >= PR.xpNeed()) { st().essence -= PR.xpNeed(); st().ripen++; }
+    else if (G.kind === 'rest') { if (!st().rest.visited.includes(G.id)) st().rest.visited.push(G.id); while (st().essence >= PR.xpNeed()) { st().essence -= PR.xpNeed(); st().ripen++; } }
   }
   const short = chain.map(([L, G]) => `${L}:${G.kind === 'poi' ? G.id : G.kind === 'rest' ? '쉼' : G.kind + ' ' + G.id}`);
   console.log(`  ${chain.length}단계. 처음 30: ${short.slice(0, 30).join(' → ')}`);
@@ -279,6 +280,136 @@ section('목표만 따라간 한 판');
   ok(chain.filter(([, G]) => G.kind === 'boss').every(([L, G]) => L - BOSSES[G.id].open.level <= 3 && L >= BOSSES[G.id].open.level - 1), 'and near their recommended level');
   ok(hard.length <= chain.length * 0.1, `goals above the level + 1: ${hard.length}/${chain.length} ${hard.slice(0, 4).join(', ')}`);
   ok(!chain.slice(0, 12).some(([L, G]) => ['vista10', 'vista11', 'chest15'].includes(G.id) || G.kind === 'boss'), 'first twelve steps hold no boss and no far cliff');
+}
+
+// ================================================================ 3b. level-up guidance does not walk the player back
+section('레벨 업 안내: 되돌아가게 하지 않는다');
+{
+  const FIRST = restSitesSystem.site('first'), BINUL = restSitesSystem.site('binul');
+  const dTo = (S) => Math.hypot(S.x - p.pos.x, S.z - p.pos.z);
+  // where a player was sent back 234 m although the village hearth stood 104 m ahead
+  fresh(2); done('chest01', 'vista01'); st().essence = levelNeed(2);
+  let G = goalAt(-456, 517);
+  ok(dTo(FIRST) > 200 && G.kind === 'rest' && G.id === 'binul' && G.x === BINUL.x && /마을 쉼터에서 레벨을 올린다 \(빈울\)/.test(G.text), `(-456, 517), 빈울 ${dTo(BINUL).toFixed(0)} m ahead, the lit lamp ${dTo(FIRST).toFixed(0)} m behind: the village rest site, and it says so — ` + show(G));
+  // walking there: it lights up on the way and stays the goal until the level is taken
+  { const ids = []; for (let i = 0; i <= 20; i++) { p.pos.set(-456 + (BINUL.x + 456) * i / 20, 5, 517 + (BINUL.z - 517) * i / 20); if (dTo(BINUL) < 28 && !st().rest.visited.includes('binul')) st().rest.visited.push('binul'); wait(1); ids.push(PR.nextGoal().id); }
+    ok(ids.every((id) => id === 'binul') && /^쉼터에서 레벨을 올린다/.test(PR.nextGoal().text), 'the same goal all the way, plain words once it is lit — ' + show(PR.nextGoal()));
+    st().essence = 0; st().ripen = 3; wait(0.1); ok(PR.nextGoal().kind !== 'rest', 'level taken: on to something else — ' + show(PR.nextGoal())); }
+  // one level ready, the lit lamp 215 m behind, a ruin ahead: go on. Two: the same. Three: go and rest, by the map
+  const many = (n) => { let x = 0; for (let i = 0; i < n; i++) x += levelNeed((st().ripen || 1) + i); return x; };
+  fresh(1); done('chest01'); st().essence = levelNeed(1);
+  G = goalAt(-131, 473); const D = dTo(FIRST).toFixed(0);
+  ok(dTo(FIRST) > REST.near && G.kind === 'poi', `one level ready ${D} m from the lamp: the present goal stays — ` + show(G));
+  st().essence = many(2); G = goalAt(); ok(G.kind === 'poi', 'two, with a place close by: that first — ' + show(G));
+  st().essence = many(3); G = PR.nextGoal();
+  ok(G.kind === 'rest' && G.id === 'first' && /지도\(M\)에서 누르면 바로 간다$/.test(G.text), 'the third level ready: rest, and the map takes the player there — ' + show(G));
+  // a new site far ahead: it is the goal, and the line says that the lit one is a click away on the map; not once it is close
+  { const pp = [p.pos.x, p.pos.z]; done('chest01', 'chest03', 'ruin01'); G = goalAt(-164, 760); const far = dTo(BINUL), t1 = G; G = goalAt(-420, 560); ok(far > REST.fresh && t1.id === 'binul' && /^마을 쉼터에서 레벨을 올린다 \(빈울\) · 켜진 쉼터\(첫 흰 등\)는 지도\(M\)에서 바로 간다$/.test(t1.text) && G.id === 'binul' && !/지도/.test(G.text), `빈울 ${far.toFixed(0)} m ahead with three levels ready: ` + show(t1) + ' · close: ' + show(G)); delete st().pois.chest03; delete st().pois.ruin01; p.pos.set(pp[0], 5, pp[1]); G = goalAt(); }
+  { const B0 = game.input.bindings.map; game.input.bindings.map = ['KeyN']; G = goalAt(); ok(/지도\(N\)/.test(G.text), 'the key follows rebinding'); game.input.bindings.map = []; G = goalAt(); ok(/· 지도에서 누르면/.test(G.text), 'no key bound: no empty brackets'); game.input.bindings.map = B0; }
+  // two levels ready and nothing to do around here: rest, unless the lamp lies on the way (then once it is near)
+  { fresh(1); done(...POIS.filter((P) => P.level <= 2).map((P) => P.id)); st().rest.visited.push('binul'); st().essence = many(2);
+    const A = BEACONS.find((q) => q.n === 1), ux = (FIRST.x - A.x) / Math.hypot(FIRST.x - A.x, FIRST.z - A.z), uz = (FIRST.z - A.z) / Math.hypot(FIRST.x - A.x, FIRST.z - A.z);
+    G = goalAt(A.x + ux * 40, A.z + uz * 40); const d1 = dTo(FIRST); ok(d1 > REST.near && G.kind === 'rest', `nothing near but a beacon, the lamp ${d1.toFixed(0)} m behind: rest — ` + show(G));
+    G = goalAt(FIRST.x + ux * 230, FIRST.z + uz * 230); const k1 = G.kind; G = goalAt(FIRST.x + ux * 140, FIRST.z + uz * 140); ok(k1 === 'beacon' && G.kind === 'rest' && G.id === 'first', `the lamp on the way to it: ${k1} at 230 m, ${G.kind} at 140 m`);
+    st().essence = many(3); PR._goal = null; G = goalAt(FIRST.x + ux * 230, FIRST.z + uz * 230); const k3 = G.kind; G = goalAt(FIRST.x + ux * 140, FIRST.z + uz * 140); ok(k3 === 'beacon' && G.kind === 'rest', `three levels ready change nothing about that: ${k3} at 230 m, ${G.kind} at 140 m`); }
+  // on the way to a village (it has a rest site too) the lamp 145 m behind does not turn the player round; three levels ready do
+  { fresh(1); done('chest01', 'ruin01'); st().essence = many(2); G = goalAt(-175, 444); const d1 = dTo(FIRST), t1 = show(G), k1 = G.kind; st().essence = many(3); G = PR.nextGoal();
+    ok(d1 < REST.near && k1 === 'village' && G.kind === 'rest' && G.id === 'first', `(-175, 444), two levels ready ${d1.toFixed(0)} m from the lamp: ${t1} · three: ` + show(G)); }
+  // the way the map does it really is open from the field
+  ok(typeof restSitesSystem.fastTravel === 'function' && restSitesSystem.isUnlocked('first') && restSitesSystem.isVisited('first') && !restSitesSystem.isUnlocked('gate'), 'a lit site can be travelled to, an unlit one cannot');
+  // near the lamp one level is enough, and there is nothing to say about the map
+  fresh(1); st().essence = levelNeed(1); G = goalAt(START.x + 60, START.z);
+  ok(G.kind === 'rest' && G.id === 'first' && !/지도/.test(G.text), 'one level ready near the lamp: rest — ' + show(G));
+  // ... but not in the middle of something: a place closer than the lamp and within 80 m comes first
+  { const C1 = PID.chest01, k = 60 / Math.hypot(FIRST.x - C1.x, FIRST.z - C1.z); G = goalAt(C1.x + (FIRST.x - C1.x) * k, C1.z + (FIRST.z - C1.z) * k);
+    ok(dTo(FIRST) < REST.near && G.id === 'chest01', `60 m from the chest, the lamp ${dTo(FIRST).toFixed(0)} m behind: the chest first — ` + show(G)); }
+  // nothing else to do: rest, however far
+  fresh(1); done(...POIS.map((P) => P.id)); for (let b = 1; b <= 5; b++) st().flags['beacon.' + b] = true; for (const id of MAIN_BOSSES) st().progress.bosses[id] = 1; st().progress.regions = [0, 1, 2, 3, 4, 5]; st().rest.visited = ['first', 'binul', 'yeommak', 'smithy', 'moss', 'icecamp'];
+  st().essence = levelNeed(1); G = goalAt(-700, 300);
+  ok(G?.kind === 'rest', 'nothing else left: rest at any distance — ' + show(G));
+  // an unlit site of a region far above the player is never offered
+  fresh(1); done('chest01'); st().essence = many(3); { const E = restSitesSystem.site('endfire'); G = goalAt(E.x + 20, E.z + 30); ok(G.id !== 'endfire', 'the unlit hut in the level 16 region is not the place to level up — ' + show(G)); }
+  // turned their back on it: the goal lets go
+  fresh(1); st().essence = levelNeed(1); G = goalAt(START.x + 60, START.z); { const k0 = G.kind; p.pos.set(FIRST.x + REST.near + REST.keep + 25, 5, FIRST.z + 90); PR._goalT = 0; G = PR.nextGoal(); ok(k0 === 'rest' && G.kind !== 'rest', 'walked on instead: back to the other goals — ' + show(G)); }
+
+  // three levels ready and the lamp was the goal, but the player walks on into the village: its rest site takes over (once, 40 m nearer), unlit and lit
+  { fresh(1); done('chest01'); st().essence = many(3); G = goalAt(-330, 420); const k0 = G.id, seq = []; for (let i = 0; i <= 40; i++) { p.pos.set(-330 + (BINUL.x + 330) * i / 40, 5, 420 + (BINUL.z - 420) * i / 40); if (dTo(BINUL) < 28 && !st().rest.visited.includes('binul')) st().rest.visited.push('binul'); PR._goalT = 0; G = PR.nextGoal(); if (seq[seq.length - 1] !== G.id) seq.push(G.id); if (G.id === 'first') ok(dTo(FIRST) <= dTo(BINUL) + REST.swap + 12, `still the lamp ${dTo(FIRST).toFixed(0)} m behind with the village ${dTo(BINUL).toFixed(0)} m ahead`); }
+    ok(k0 === 'first' && seq.join() === 'first,binul' && st().rest.visited.includes('binul') && G.id === 'binul', 'walking away from the lamp into the village: ' + seq.join(' → '));
+    // both lit, walking back: the same the other way round
+    p.pos.set(FIRST.x - 60, 5, FIRST.z + 40); PR._goalT = 0; ok(PR.nextGoal().id === 'first', 'and back at the lamp: the lamp'); }
+  // what a rest is weighed against is the goal the player follows, not the one that would be picked from scratch: 228 m before the village the lamp behind does not call
+  { fresh(2); done('chest01'); p.pos.set(-400, 5, 400); const C0 = PR._goalCtx(game), v = PR._villageOf(C0.region); PR._goal = PR._goalVillage(v, PR._villageSite(C0, v)); st().essence = many(2); PR._goalT = 0; const kept = PR.nextGoal();
+    ok(kept.kind === 'village' && dTo(FIRST) < REST.near && goalAt(-400, 400).kind === 'rest', `on the way to 빈울 with two levels ready, the lamp ${dTo(FIRST).toFixed(0)} m behind: ` + show(kept) + ' (from scratch: ' + show(PR.nextGoal()) + ')'); }
+
+  // the last steps to a village: a place further away does not turn the player round
+  fresh(2); G = goalAt(BINUL.x + 70, BINUL.z - 40); { const near = POIS.filter((P) => P.level <= 3 && Math.hypot(P.x - p.pos.x, P.z - p.pos.z) <= GOAL.near); ok(near.length > 0 && G.kind === 'village' && G.id === 'binul', `빈울 ${dTo(BINUL).toFixed(0)} m ahead, ${near.length} places further off: the village — ` + show(G)); }
+  // levels come faster than the walk to the boss: three levels late he goes before the places around the player, two late he does not
+  fresh(BOSSES.scale.open.level + 3); G = goalAt(START.x, START.z); { const G2 = (fresh(BOSSES.scale.open.level + 2), goalAt(START.x, START.z)); ok(G.kind === 'boss' && G.id === 'scale' && G2.kind === 'poi', 'a boss three levels overdue: ' + show(G) + ' · two: ' + show(G2)); }
+
+  // a straight-line walker follows the goal of the moment, 13 m (2 s) at a time, for 15 minutes from a new game; something to fight every 90 m or so.
+  // The same walker with the old rule (any level ready: the nearest lit site, always) spends 35 % of the way on it, a walking bot in the real game 33 %.
+  const killXp = (k, r) => scaleStats(ENEMIES[k], r, 0, 1, 1, true).essence || 0, VS = { binul: 'binul', yeommak: 'yeommak', soeul: 'smithy', iki: 'moss', bingmak: 'icecamp' };
+  const walk = (seed) => {
+    fresh(1); place(START.x, START.z);
+    let q = seed * 7919 + 13, back = 0, all = 0, t = 0, trips = 0; const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 9; i++) rnd();
+    while (t < 900) {
+      PR._goalT = 0; st().playTime = t; const g = PR.nextGoal(); if (!g) break;
+      const rest = g.kind === 'rest', d = Math.hypot(g.x - p.pos.x, g.z - p.pos.z);
+      if (d > 13) {
+        p.pos.x += (g.x - p.pos.x) * 13 / d; p.pos.z += (g.z - p.pos.z) * 13 / d; all += 13; t += 2; if (rest && restSitesSystem.isUnlocked(g.id)) back += 13;
+        const r = regionAt(p.pos.x, p.pos.z); if (r >= 0 && !st().progress.regions.includes(r)) st().progress.regions.push(r);
+        if (rnd() < 13 / 90) { st().essence += killXp('chaff', Math.max(0, r)); t += 6; }
+        for (const S of [FIRST, BINUL, restSitesSystem.site('gate')]) if (!st().rest.visited.includes(S.id) && dTo(S) < 28) st().rest.visited.push(S.id);
+        continue;
+      }
+      p.pos.set(g.x, 5, g.z); t += 8;
+      if (rest || g.kind === 'village') { const id = rest ? g.id : VS[g.id]; if (!st().rest.visited.includes(id)) st().rest.visited.push(id); }
+      if (rest) { while (st().essence >= PR.xpNeed()) { st().essence -= PR.xpNeed(); st().ripen++; } trips++; }
+      else if (g.kind === 'poi') { const P = PID[g.id]; done(g.id); t += P.type === 'vista' ? 0 : 30; st().essence += poiPayout(P, PR.tier(), true).xp + (P.guard || P.foes || P.boss?.adds || []).reduce((a, [k, c]) => a + c * killXp(k, P.region), 0); }
+      else if (g.kind === 'boss') { st().progress.bosses[g.id] = 1; t += 90; st().essence += OPEN_BOSS_XP[g.id]; }
+      else if (g.kind === 'beacon') { st().flags[g.id] = true; st().essence += BEACON_OPEN_REWARD.xp; }
+    }
+    return { back: back / all * 100, lv: st().ripen, trips, poi: Object.values(st().pois).filter((s) => s.c).length };
+  };
+  const W = Array.from({ length: 12 }, (_, i) => walk(i + 1)), avg = (f) => W.reduce((a, r) => a + f(r), 0) / W.length;
+  console.log(`  새 게임 15분, 목표만 따라 걷기 ${W.length}번: 켜진 쉼터로 되돌아간 길 평균 ${avg((r) => r.back).toFixed(1)}% (가장 많이 ${Math.max(...W.map((r) => r.back)).toFixed(1)}%), 쉼 ${avg((r) => r.trips).toFixed(1)}번, 끝낸 장소 ${avg((r) => r.poi).toFixed(1)}곳, 레벨 ${avg((r) => r.lv).toFixed(1)}`);
+  ok(avg((r) => r.back) < 12 && W.every((r) => r.back < 20), `under 12 % of the way leads back to a lit rest site (${avg((r) => r.back).toFixed(1)} %)`);
+  ok(avg((r) => r.lv) >= 4.5 && W.every((r) => r.lv >= 4), `and the levels keep up: ${avg((r) => r.lv).toFixed(1)}`);
+}
+
+// ================================================================ 3c. two deaths at one place
+section('같은 자리에서 두 번 쓰러지면 잠시 미뤄 둔다');
+{
+  const die = (x, z) => { p.pos.set(x, 5, z); events.emit('player:death', { pos: p.pos.clone() }); };
+  const B1 = PID.boss01, setup = (L = 5) => { fresh(L); st().playTime = 1000; done(...POIS.filter((P) => P.id !== 'boss01' && Math.hypot(P.x - B1.x, P.z - B1.z) < 400).map((P) => P.id)); st().rest.visited.push('binul'); };
+  setup(); let G = goalAt(B1.x + 90, B1.z);
+  ok(G.id === 'boss01', 'the hidden boss at its level — ' + show(G));
+  die(B1.x + 12, B1.z + 5); G = goalAt(B1.x + 90, B1.z); ok(G.id === 'boss01', 'one death: try again');
+  die(B1.x - 20, B1.z); p.pos.set(B1.x + 90, 5, B1.z); G = PR.nextGoal();
+  ok(G && G.id !== 'boss01' && (G.kind !== 'poi' || PID[G.id].level <= 6), 'two deaths: another goal at once, one within reach — ' + show(G));
+  { let same = 0; for (let i = 0; i < 40; i++) { wait(1); if (PR.nextGoal().id === 'boss01') same++; } ok(same === 0, 'and it stays that way while the player stands there'); }
+  // until: a level, a weapon upgrade, or ten minutes
+  const two = () => { setup(); die(B1.x, B1.z); die(B1.x, B1.z); };
+  two(); ok(goalAt(B1.x + 90, B1.z).id !== 'boss01', 'set aside'); st().ripen++; ok(goalAt().id === 'boss01', 'a level later it is back');
+  two(); events.emit('weapon:upgrade', { idx: 0, id: 'pipe', lv: 1 }); ok(goalAt(B1.x + 90, B1.z).id === 'boss01', 'after a weapon upgrade too');
+  two(); st().playTime += SETBACK.sec - 5; ok(goalAt(B1.x + 90, B1.z).id !== 'boss01', 'not before ten minutes'); st().playTime += 10; ok(goalAt().id === 'boss01', 'and after ten minutes');
+  die(B1.x, B1.z); ok(goalAt(B1.x + 90, B1.z).id === 'boss01', 'an old count starts over');
+  // deaths elsewhere are not counted here, two different places are not one
+  setup(); die(B1.x, B1.z); die(START.x, START.z); ok(goalAt(B1.x + 90, B1.z).id === 'boss01', 'one death here, one far away: still a goal');
+  // nothing else is suitable: it may stay
+  fresh(1); done(...POIS.filter((P) => P.id !== 'chest01').map((P) => P.id)); for (let b = 1; b <= 5; b++) st().flags['beacon.' + b] = true; st().rest.visited.push('binul'); st().progress.regions = [0, 1, 2, 3, 4, 5];
+  die(PID.chest01.x, PID.chest01.z); die(PID.chest01.x, PID.chest01.z); G = goalAt(START.x, START.z); ok(G?.id === 'chest01', 'the only thing left at this level stays — ' + show(G));
+  // a main boss: by its arena
+  fresh(5); done(...POIS.filter((P) => P.level <= 6).map((P) => P.id)); st().rest.visited.push('binul'); G = goalAt(START.x, START.z); ok(G.id === 'scale', 'the boss of the region — ' + show(G));
+  const A0 = B.arenaOf('scale'); die(A0.x + 3, A0.z); PR.nextGoal(); die(A0.x, A0.z + 6); G = goalAt(START.x, START.z); ok(G && G.id !== 'scale', 'two deaths in its arena: something else — ' + show(G));
+  // killed in the arena while something else was the goal: the fight says whose place it is (instances are named 'boss.scale')
+  { const pk = JSON.stringify(st().pois); fresh(5); PR._goal = null; B.active = B.bosses.scale; ok(B.active.id === 'boss.scale', 'a real boss instance'); die(A0.x + 3, A0.z); die(A0.x, A0.z + 6); B.active = null; ok(st().progress.setbacks?.scale?.n === 2 && Object.keys(st().progress.setbacks).join() === 'scale', 'two deaths in a boss fight count for the boss — ' + JSON.stringify(st().progress.setbacks));
+    st().pois = JSON.parse(pk); st().rest.visited.push('binul'); G = goalAt(START.x, START.z); ok(G && G.id !== 'scale', 'and he waits — ' + show(G)); }
+  // saved with the game; a save without it, or with rubbish in it, loads
+  const sv = JSON.parse(JSON.stringify(st())); game.loadState(JSON.parse(JSON.stringify(sv))); game.mode = 'play'; ok(goalAt(START.x, START.z).id !== 'scale', 'kept in the save');
+  for (const bad of [undefined, null, 7, [], { boss01: null, scale: 3 }]) { const o = JSON.parse(JSON.stringify(sv)); if (bad === undefined) delete o.progress.setbacks; else o.progress.setbacks = bad; game.loadState(o); game.mode = 'play'; ok(goalAt(START.x, START.z)?.id === 'scale' && typeof st().progress.setbacks === 'object', 'a save with setbacks ' + JSON.stringify(bad) + ' loads'); }
+  // story: nothing is written
+  const story = newState('', 'story'); game.loadState(story); game.mode = 'play'; die(B1.x, B1.z); die(B1.x, B1.z); ok(!st().progress?.setbacks, 'story: no record');
 }
 
 // ================================================================ 4. hysteresis
@@ -659,6 +790,52 @@ section("전체 지도의 '?'");
   game.sys.pois._discover(P); ok(one('camp06').icon !== '?' && one('camp06').name === P.name && one('camp06').id === 'camp06', 'once discovered it is an ordinary icon');
   const story = newState('', 'story'); game.loadState(story); game.mode = 'play'; map.reveal(P.x, P.z, 40);
   ok(map.pois().length === 0, 'story: no places on the map');
+}
+
+// ================================================================ 13. E beside a rest site, E beside a corpse
+section('E: 쉼터와 사람, 시체');
+{
+  fresh(1); const FIRST = restSitesSystem.site('first'), UP = FIRST.y;
+  let view = 0; const rig0 = game.rig.viewYaw, prompt0 = game.ui.prompt; game.rig.viewYaw = () => view; let shown = ''; game.ui.prompt = (h) => { shown = h || ''; };
+  // the keeper by the first lamp (home (-276, 340), wandering up to 2 m: here on the lamp's side), with the reach and the priority every villager has (systems/npcs.js)
+  const K = new THREE.Vector3(-277.4, UP, 341.4); let talks = 0;
+  const npc = game.addInteractable({ pos: () => K, radius: 3.8, priority: 0.3, label: '말 걸기 · 쉼터지기', onInteract: () => talks++ });
+  const lamp = restSitesSystem._its.find(([S]) => S === FIRST)[1];
+  const pick = (x, z, yaw, from) => { p.pos.set(x, UP, z); p.state = 'ground'; view = yaw; game.currentInteractable = from; restSitesSystem.update(1 / 60, game); game._interactables(); return game.currentInteractable; };
+  /** every spot where both are in reach, seen from 12 directions, the talk prompt already up (walked past the keeper): how often E is the wrong one */
+  const sweep = () => { const R = { both: 0, talkWins: 0, restWrong: 0, talkReach: 0 };
+    for (let x = -284; x <= -272; x += 0.4) for (let z = 336; z <= 349; z += 0.4) {
+      const dS = Math.hypot(x - FIRST.x, z - FIRST.z), dK = Math.hypot(x - K.x, z - K.z);
+      if (Math.hypot(dS, 0.9) >= REST_PROMPT.reach || dK >= 4.1) continue;
+      for (let k = 0; k < 12; k++) { const yaw = k * Math.PI / 6, off = (q) => { const a = Math.atan2(q.x - x, q.z - z) - yaw; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))); };
+        const want = dS < dK || (off(FIRST) < REST_PROMPT.look && off(FIRST) < off(K)); R.both++;
+        const got = pick(x, z, yaw, npc); if (want && got === npc) R.talkWins++;
+        if (!want && dK < dS - 0.6) { R.talkReach++; if (pick(x, z, yaw, lamp) !== npc) R.restWrong++; } }
+    } return R; };
+  const tick0 = restSitesSystem._promptTick; restSitesSystem._promptTick = () => {}; const old = sweep(); restSitesSystem._promptTick = tick0; const now = sweep();
+  console.log(`  쉼터와 사람이 함께 닿는 자리·방향 ${now.both}: 쉼터여야 하는데 말 걸기가 잡힌 것 ${old.talkWins} → ${now.talkWins}`);
+  ok(now.both > 100 && old.talkWins > 0 && now.talkWins === 0, 'nearer to the lamp or looking at it: E rests, also right after the talk prompt was up');
+  ok(now.talkReach > 0 && now.restWrong === 0, `nearer to the keeper and not looking at the lamp: E talks (${now.talkReach} spots)`);
+  // the prompt names the other one, and the keeper is one step away
+  pick(FIRST.x + 1, FIRST.z - 1.2, 0, npc); ok(/쉼터 · 첫 흰 등/.test(shown) && /가까이 다가서면: 말 걸기/.test(shown), 'the prompt: ' + shown.replace(/<[^>]+>/g, ' '));
+  ok(pick(K.x + 0.8, K.z - 0.6, 0, lamp) === npc, 'beside the keeper: talk');
+  // how far the lamp reaches has not changed, and nothing else moves in front of a nearer chest
+  ok(pick(FIRST.x, FIRST.z + 3.0, 0, null) === lamp && pick(FIRST.x, FIRST.z + 3.2, 0, null) !== lamp, 'the reach of the lamp is what it was');
+  K.set(FIRST.x + 2.2, UP, FIRST.z); const chest = game.addInteractable({ pos: new THREE.Vector3(FIRST.x + 1.5, UP, FIRST.z - 0.5), radius: 2.6, priority: 1.2, label: '상자를 연다', onInteract() {} });
+  ok(pick(FIRST.x + 1.0, FIRST.z - 0.6, 0, null) === chest, 'a chest at the feet still comes first');
+  game.interactables.splice(game.interactables.indexOf(chest), 1); K.set(-277.4, UP, 341.4);
+  { const story = newState('', 'story'); game.loadState(story); game.mode = 'play'; p.pos.set(FIRST.x + 1.4, UP, FIRST.z - 1.8); restSitesSystem.update(1 / 60, game); ok(lamp.priority === 0.2 && lamp.radius === 3, 'story: the numbers of the lamp are untouched'); }
+  game.interactables.splice(game.interactables.indexOf(npc), 1); game.rig.viewYaw = rig0; game.ui.prompt = prompt0;
+
+  // corpses: the real enemy system in a bare game
+  const { enemiesSystem: E } = await import('../src/systems/enemies.js');
+  const its = [], items = { emberPot: 0, oil: 100 }, g2 = { events: new EventBus(), physics, scene: new THREE.Scene(), mode: 'play', time: 0, state: { mode: 'open', chapter: 1, ripen: 1, ledger: {}, items, flags: {}, progress: { regions: [0], bosses: {} } }, sky: { hours: 12, day: 1 }, sys: {}, ui: null, input: { pressed: () => false }, flag: () => null, addInteractable: (it) => (its.push(it), it), hitstop() {}, rig: { shake() {}, viewYaw: () => 0 }, fx: { emit() {} }, player: { pos: new THREE.Vector3(), lantern: false } };
+  E.init(g2); const burn = its.find((it) => it.low); E._burnTarget = { pos: new THREE.Vector3() };
+  ok(burn && !burn.enabled(), 'open, no ember and no lit lantern: no prompt over a corpse');
+  items.emberPot = 1; ok(burn.enabled() && /불씨 단지/.test(burn.label()), 'with an ember pot: ' + burn.label());
+  items.emberPot = 0; g2.player.lantern = true; ok(burn.enabled() && /등불 기름/.test(burn.label()), 'with the lantern lit: ' + burn.label());
+  items.oil = 3; ok(!burn.enabled(), 'not with an empty lantern');
+  g2.state.mode = 'story'; g2.player.lantern = false; ok(burn.enabled() && /불씨가 필요하다/.test(burn.label()), 'story: unchanged, the need is part of the prompt — ' + burn.label());
 }
 
 console.error = origErr;

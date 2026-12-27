@@ -1077,8 +1077,10 @@ export const screensSystem = {
     try { spots = (typeof game.sys.restSites?.fastTravelTo === 'function' && game.sys.restSites.travelSpots?.()) || []; } catch (_) { spots = []; }
     const spotOf = new Map(spots.map((p) => [p.id, p]));
     const under = []; // 자유 탐험: 표식이 위에 겹쳐 놓이는 장소와 쉼터 {x, z, name, tip, go}
+    const veiled = []; // 자유 탐험: 아직 이름을 모르는 장소('?'로 보이거나, 안개 속이라 지도에 없는 곳) {x, z, level}
     const rewardOf = (id) => { if (!isOpen(game)) return ''; try { return game.sys.pois?.rewardInfo?.(id)?.text || ''; } catch (_) { return ''; } };
     for (const P of M.pois()) {
+      if (isOpen(game) && (!P.found || P.type === 'unknown') && Number.isFinite(P.level)) veiled.push(P);
       if (!P.found) continue;
       const spot = spotOf.get(P.id);
       const tipText = () => { const rw = rewardOf(P.id); return `${P.name} · ${P.label} · 권장 레벨 ${P.level ?? '?'}${P.cleared ? ' · 끝냈다' : ''}${P.glide && !P.cleared ? ' · 활공으로 닿는다' : ''}${rw ? ` · ${rw}` : ''}${spot ? ' · 누르면 빠른 이동' : ''} · ${dist(P.x, P.z)} m`; };
@@ -1111,11 +1113,13 @@ export const screensSystem = {
     }
     // 추적 중인 목표(나침반에 올라 있는 표식)
     // 이 표식은 장소 아이콘 위에 겹쳐 놓인다(가까운 탐험 장소 셋이 늘 그렇다). 그곳의 이름이 붙은 표식이면 말풍선과 누르기를 밑의 아이콘에 맡기고('의뢰 · ' 같은 앞말은 남긴다), 아니면 그 자리에 표식을 찍는다.
+    // 아직 이름을 모르는 곳('?'이거나 안개 속)은 이름으로 견줄 수 없으므로 자리만 보고, 표식의 말에 권장 레벨을 덧붙인다(이름은 여전히 숨긴다).
     for (const [, m] of game.sys.hud?.markers || []) {
       if (!Number.isFinite(m.x)) continue;
       const label = m.label || '', U = under.find((u) => Math.hypot(u.x - m.x, u.z - m.z) < 2 && (label.startsWith(u.name) || label.endsWith(u.name)));
+      const hid = U ? null : veiled.find((u) => Math.hypot(u.x - m.x, u.z - m.z) < 2);
       const lead = U && !label.startsWith(U.name) ? label.slice(0, -U.name.length) : '';
-      put(h('div.tw-map-q', m.color ? { style: { color: m.color } } : {}, m.icon || '◆'), m.x, m.z, U ? () => lead + U.tip() : () => `${label || '목표'} · ${dist(m.x, m.z)} m · 누르면 표식을 찍는다`,
+      put(h('div.tw-map-q', m.color ? { style: { color: m.color } } : {}, m.icon || '◆'), m.x, m.z, U ? () => lead + U.tip() : () => `${label || '목표'}${hid ? ` · 권장 레벨 ${hid.level}` : ''} · ${dist(m.x, m.z)} m · 누르면 표식을 찍는다`,
         U ? U.go : () => { M.setWaypoint(m.x, m.z); sfx(game, 'ui'); refreshWp(); });
     }
     // 직접 찍는 표식, 나
