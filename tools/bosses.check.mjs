@@ -574,14 +574,14 @@ section('open world: the back of the whale');
     ok(R.t - t0 >= K.again - 0.1 && R.acts.length > n, `whale back: straight back up, the next warning after ${(R.t - t0).toFixed(1)} s`);
     release(Q.S);
   }
-  { // from anywhere on the back, with next to no health: the throw may hurt, the fall never kills (at the very edge the turning body may slip away underfoot first)
+  { // from anywhere on the back, with next to no health: the throw may hurt, the fall never kills (at the very edge and on the thin tail the turning body may slip away underfoot first)
     const Q = rider(), { b, w, R } = Q, bad = []; let n = 0;
     for (const along of [-17, -10, -4, 0, 4, 8.5, 12, 18]) for (const k of [-0.95, -0.4, 0, 0.6, 0.95]) {
       const c = b.colliders.find((q) => Math.abs(along - q._z) <= q.hz) || b.colliders[0], side = k * c.hx;
       Q.up(along, side); w.hp = 32; R.hurt.length = 0; b.ride.t = K.stay; b.ride.dmg = 0; n++;
       Q.go(4.5); // warning, throw, landing
       const d = Math.hypot(w.pos.x - b.A.x, w.pos.z - b.A.z);
-      if (R.hurt.length > 1 || (Math.abs(k) < 0.9 && !R.hurt.length) || !w.alive || !w.grounded || inside(Q) || b.onBack(0) || d > b.A.r) bad.push(`${along}/${side.toFixed(1)}: ${R.hurt.map((h) => h.join(' '))} ${w.state} y ${(w.pos.y - b.pos.y).toFixed(1)}`);
+      if (R.hurt.length > 1 || (Math.abs(k) < 0.9 && along > -15 && !R.hurt.length) || !w.alive || !w.grounded || inside(Q) || b.onBack(0) || d > b.A.r) bad.push(`${along}/${side.toFixed(1)}: ${R.hurt.map((h) => h.join(' '))} ${w.state} y ${(w.pos.y - b.pos.y).toFixed(1)}`);
       if (b.act) b.cancelAct();
     }
     ok(!bad.length, `whale back: ${n} places, every rider lands alive beside the body: ${bad.slice(0, 5).join(' | ')}`);
@@ -606,13 +606,13 @@ section('open world: the back of the whale');
     w.teleport(...Q.at(5, 0).flatMap((v, i) => (i ? [b.pos.y + 6.2, v] : [v])), b.yaw); Q.go(0.05); w.setState('glide'); w.pos.y = b.pos.y + K.softH + 1; b._softFall(); ok(!b._offBack, 'whale back: flying high above the back ends the soft landing');
     w.setState('idle'); release(Q.S);
   }
-  { // leaving in time costs nothing, a jump on the spot does not help
+  { // leaving in time costs nothing (from the middle of the back, half a second after the warning, just running), a jump on the spot does not help
     const Q = rider(), { b, w, R } = Q;
     for (const [label, side, hurt] of [['off the left side', -1, 0], ['off the right side', 1, 0], ['a jump on the spot', 0, 1]]) {
-      Q.up(5.6, side * 2); R.hurt.length = 0; b.ride.t = K.stay;
+      Q.up(5.6, side * 0.2); R.hurt.length = 0; b.ride.t = K.stay;
       Q.go(4.5, () => {
         w.input.move.y = 0; if (b.act?.id !== 'shake' || b.act.phase !== 'windup') return false;
-        if (side && b.onBack()) { w.input.camYaw = Math.atan2(Math.cos(b.yaw) * side, -Math.sin(b.yaw) * side); w.input.move.y = 1; if (b.act.t > 0.4 && (w.state === 'move' || w.state === 'idle')) w.input.sprint = true; }
+        if (side && b.onBack() && b.act.t > 0.5) { w.input.camYaw = Math.atan2(Math.cos(b.yaw) * side, -Math.sin(b.yaw) * side); w.input.move.y = 1; w.input.sprint = true; }
         if (!side && b.act.t > b.act.windup - 0.25 && w.grounded) w.input.jumpPressed = true;
         return false;
       });

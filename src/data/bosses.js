@@ -85,7 +85,7 @@ export const BOSSES = {
       // 등에 올라탄 사람을 털어 낸다. 등에 머문 시간이 stay초, 또는 등에서 준 피해가 최대 체력의 share에 닿으면 몸을 떨기 시작하고(windup) 물을 뿜으며 떨어뜨린다.
       // 그 뒤 shut초 동안 숨구멍이 닫혀 약점이 아니다. 닫힌 숨구멍과 등가죽은 등에서 베면 피해가 hide배다. 내려와 있으면 참는 시간이 돌아온다(1초에 rest초). 곧바로 다시 올라도 again초는 견딘다.
       back: {
-        stay: 5, share: 0.06, again: 3.5, rest: 0.5, shut: 24, hide: 0.5, windup: 1.3, active: 0.35, recovery: 1.2, dmg: 34, poiseDmg: 0,
+        stay: 5, share: 0.06, again: 3.5, rest: 0.5, shut: 24, hide: 0.5, windup: 1.7, active: 0.35, recovery: 1.2, dmg: 34, poiseDmg: 0,
         tell: 'red', unparryable: true, heavy: true, over: 2.4, column: 3, columnUp: 10, up: 10, fall: 12, softH: 14, warn: '고래가 등을 턴다. 뛰어내려라', shutText: '숨구멍이 닫혀 있다',
       },
     },
