@@ -269,7 +269,14 @@ export class Cine {
     this.flashV = 0; this.blackV = 0; this.blackT = 0; this.blackSpeed = 2;
     this.sub = null; this.debris = null;
     this._dom();
+    this.prewarm();
   }
+
+  /**
+   * The falling debris has a shader of its own (instanced, with colours, not patched) and starts in full view, in the middle of the prologue: it hangs
+   * hidden in the scene from the beginning, so that the warm-up at the title (game.js) draws it once. Changes nothing else; a second call does nothing.
+   */
+  prewarm() { this._debris(); }
 
   // ---------------------------------------------------------------- DOM
   _dom() {
@@ -507,7 +514,8 @@ export class Cine {
     this.sub.winMat.map = this.sub.skyTex || (this.sub.skyTex = windowTexture('sky'));
     this.sub.winMat.needsUpdate = true;
   }
-  debrisStart(anchor) {
+  /** The debris mesh, made once and hidden: { mesh, items, anchor, on }. */
+  _debris() {
     if (!this.debris) {
       const geo = new THREE.BoxGeometry(1, 1, 1);
       const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ flatShading: true }), 12);
@@ -524,12 +532,17 @@ export class Cine {
         return { s: V(k[0], k[1], k[2]), off: V(Math.cos(a) * (14 + (i % 4) * 7), (i % 5) * 6 - 12, Math.sin(a) * (14 + (i % 3) * 8)), rot: V(i, i * 0.7, i * 1.3), spin: V(0.4 + (i % 3) * 0.3, 0.2 + (i % 2) * 0.5, 0.3), drift: V((i % 3) - 1, (i % 2 ? 0.6 : -0.4), ((i + 1) % 3) - 1) };
       });
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.name = 'cine.debris'; mesh.visible = false;
       this.scene.add(mesh);
-      this.debris = { mesh, items, anchor: anchor || V() };
+      this.debris = { mesh, items, anchor: V(), on: false };
     }
-    this.debris.anchor = anchor || this.debris.anchor;
-    this.debris.mesh.visible = true;
-    this.debris.on = true;
+    return this.debris;
+  }
+  debrisStart(anchor) {
+    const D = this._debris();
+    D.anchor = anchor || D.anchor;
+    D.mesh.visible = true;
+    D.on = true;
   }
   debrisStop() { if (this.debris) { this.debris.on = false; this.debris.mesh.visible = false; } }
   _updateDebris(dt) {

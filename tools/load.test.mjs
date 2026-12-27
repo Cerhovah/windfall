@@ -2,6 +2,7 @@
 //   slices        : run to the end, every hidden object drawn once under each fog it is seen in, always in the 16×9 corner
 //   between slices: scene, fog, viewport, shadow switch and state are what they were, also when a render or a system throws
 //   the title     : a slice comes before the title's own picture in the same frame; none while it measures itself; size follows the pace
+//   story debris  : hidden in the scene from the start, so the prologue's fall links no shader
 //   shadow shaders: every sort of caster gets its own, in whatever order the slices and the game draw them
 //   linking aside : with KHR_parallel_shader_compile everything is asked for first and nothing drawn before it is linked
 //   early start   : cover at once, the game stands still, the rest is done, a word only after a second, then the cover lifts
@@ -135,6 +136,20 @@ section('the shadow shaders do not hang on the order things are drawn in');
   for (const a of kinds) for (const b of kinds) { const s = new THREE.Scene(); for (const o of [a, b]) { const c = o.clone(); c.visible = true; s.add(c); } shadows(s, W.r.shade); pairs++; }
   ok(pairs === 81 && known === 9 && W.r.shade.have.size === known, `any two casters one after the other in play: no new shader (${known} at the title, ${W.r.shade.have.size - known} later)`);
   const X = world(); let seen = 0; X.g.warm._shoot = ((f) => function (o, ...a) { if (this.phase === 'shade') seen++; return f.call(this, o, ...a); })(X.g.warm._shoot); X.run(); ok(X.g.warm.done && seen === 0, 'casters of one kind only: nothing extra to draw');
+}
+
+section('the falling debris of the story is made at the start, not in the middle of the fall');
+{
+  const make = doc.createElement; doc.createElement = () => Object.assign(new El(), { getContext: () => null }); // the glow picture of the props
+  const { Cine } = await import('../src/systems/cutscenes.js'); Cine.prototype._dom = () => {};
+  const W = world(), n = W.scene.children.length, C = new Cine({ scene: W.scene }, {}); doc.createElement = make;
+  const D = C.debris, m = D?.mesh, on = JSON.stringify(D?.on);
+  ok(W.scene.children.length === n + 1 && m?.isInstancedMesh && m.visible === false && !D.on, 'it hangs in the scene, hidden and at rest');
+  C.prewarm?.(); if (D) C._updateDebris(1); ok(C.debris === D && W.scene.children.length === n + 1 && !m?.visible && JSON.stringify(D?.on) === on, 'asked for again: nothing more');
+  const before = W.snap(); W.run(); ok(W.g.warm.done && W.snap() === before && W.small('linear', 'cine.debris').length === 1 && W.small('exp2', 'cine.debris').length === 1, 'the warm-up draws it once under each fog, then it is hidden again');
+  const mine = () => W.programs.filter((p) => p.k.startsWith(C.debris?.mesh.material.id + ':')).length, known = mine(), at = new THREE.Vector3(1, 2, 3); C.debrisStart(at); W.g._queuePrograms();
+  ok(C.debris.mesh.visible && C.debris.on && C.debris.anchor === at && known === 2 && mine() === known, `the fall starts without a new shader (${mine() - known})`);
+  C._updateDebris(0.1); ok(C.debris === (D || C.debris) && new THREE.Matrix4().fromArray(C.debris.mesh.instanceMatrix.array).determinant() !== 0, 'and the pieces move'); C.debrisStop(); ok(!C.debris.mesh.visible && !C.debris.on, 'over: hidden again');
 }
 
 section('undo always runs');
