@@ -7,6 +7,34 @@ import { angLerp } from './wingboard.js';
 import { physics } from '../world/physicsWorld.js';
 import { occlude } from '../world/restore.js';
 
+// Giant mushroom caps (world/nature.js): the collider is a plain drum narrower than the cap that is drawn, so a camera that only knows the drum
+// ends up inside the rim. Upper outline of the drawn cap: [radius, height] as shares of the cap (vegetation.js capProfile).
+const CAP_TOP = [[0, 1], [0.45, 0.95], [0.72, 0.78], [0.9, 0.52], [1, 0.25]];
+const CAP_PAD = 0.3, CAP_OVER = 0.8, NO_CAPS = [];
+/** The drawn cap of a collider that is one (a drum resting on a much thinner stem): { x, z, R, y0, k } or null. Worked out once per collider. */
+function capOf(c) {
+  if (c._cap !== undefined) return c._cap;
+  let cap = null;
+  if (c.type === 'cyl' && !c.moving && physics._near(c.x, c.z).some((o) => o !== c && o.type === 'cyl' && o.x === c.x && o.z === c.z && Math.abs(o.y1 - c.y0) < 1e-3 && o.r < c.r * 0.7)) {
+    const h = c.y1 - c.y0, king = h > 7; // 왕버섯과 보통 큰버섯은 충돌 원통을 줄인 비율이 다르다
+    cap = { x: c.x, z: c.z, y0: c.y0, R: c.r / (king ? 0.72 : 0.8), k: king ? h + 1.2 : h * 2.9 / 2.7 };
+  }
+  c._cap = cap;
+  return cap;
+}
+/** Height of the drawn surface of a cap at distance r from its axis. */
+function capTop(cap, r) {
+  const f = r / cap.R;
+  let i = 1; while (i < CAP_TOP.length - 1 && f > CAP_TOP[i][0]) i++;
+  const [f0, h0] = CAP_TOP[i - 1], [f1, h1] = CAP_TOP[i];
+  return cap.y0 + cap.k * (h0 + (h1 - h0) * clamp((f - f0) / (f1 - f0), 0, 1));
+}
+function inCap(cap, x, y, z, pad) {
+  if (y < cap.y0 - pad || y > cap.y0 + cap.k + pad) return false;
+  const r = Math.hypot(x - cap.x, z - cap.z);
+  return r <= cap.R + pad && y <= capTop(cap, Math.max(0, r - pad)) + pad;
+}
+
 export class CameraRig {
   constructor(camera) {
     this.camera = camera;
@@ -21,6 +49,7 @@ export class CameraRig {
     this.mode = 'follow'; // follow | cinematic | free
     this.cine = null;
     this.camYaw = 0;
+    this._caps = NO_CAPS;
   }
 
   /** Horizontal view yaw (forward = (sin, cos)); movement input is relative to this. */
@@ -265,6 +294,9 @@ export class CameraRig {
     const cam = this.camera, P = this.pos;
     // terrain only counts while the player is above it (tunnels and pits under the heightfield use colliders)
     this._outdoor = !physics.interior && target.y > height(target.x, target.z) + 0.4;
+    const caps = this._capsNear(target, player);
+    // head over the cap or sinking through its rim (the drum is narrower): the cap does not count as an obstacle, the view stays on top of it
+    for (const cap of caps) cap.in = target.y > cap.y0 && Math.hypot(target.x - cap.x, target.z - cap.z) < cap.R + CAP_PAD;
     const want = this._freeFrac(target, P.x, P.y, P.z, player, step, pad);
     let k = this._pullK ?? 1;
     k = want < k ? want : k + (want - k) * (1 - Math.exp(-4 * dt));
@@ -288,6 +320,10 @@ export class CameraRig {
     if (lift) { this._lx = x; this._ly = y; this._lz = z; }
     if (L > 0.01 && !lift && this._lx !== undefined) { x += (this._lx - x) * L; y += (this._ly - y) * L; z += (this._lz - z) * L; }
     if (this._outdoor) { const gy = Math.max(height(x, z), 0) + 0.35; if (y < gy) y = gy; }
+    for (const cap of caps) if (inCap(cap, x, y, z, cap.in ? CAP_OVER : CAP_PAD)) {
+      if (cap.in) y = Math.max(y, capTop(cap, Math.max(0, Math.hypot(x - cap.x, z - cap.z) - CAP_OVER)) + CAP_OVER);
+      else { x = target.x; y = target.y + 0.12; z = target.z; }
+    }
     cam.position.set(x, y, z);
     // the avatar would fill the frame (and its inside is black) when the camera sits in its head
     const d = Math.hypot(x - target.x, y - target.y, z - target.z);
@@ -296,9 +332,24 @@ export class CameraRig {
     this.camDist = d;
   }
 
+  /** Open world: drawn mushroom caps within reach of the camera of a player on foot or falling, except the one being stood (or jumped) on. */
+  _capsNear(target, player) {
+    this._caps = NO_CAPS;
+    if (!this._outdoor || !player.isWalker || player.state === 'glide' || player.game?.state?.mode !== 'open') return NO_CAPS;
+    const L = this._capList || (this._capList = []);
+    L.length = 0;
+    for (let i = -1; i <= 1; i += 2) for (let j = -1; j <= 1; j += 2) for (const c of physics._near(target.x + i * 10, target.z + j * 10)) {
+      if (c.type !== 'cyl' || c._cap === null || (c === player.platform && player.pos.y > c.y1 - 0.15)) continue; // platform keeps its last value in the air
+      const cap = capOf(c);
+      if (cap && !L.includes(cap) && Math.hypot(cap.x - target.x, cap.z - target.z) < cap.R + 9 && target.y > cap.y0 - 12 && target.y < cap.y0 + cap.k + 6) L.push(cap);
+    }
+    return (this._caps = L);
+  }
+
   _blocked(x, y, z, player) {
+    for (const cap of this._caps) if (!cap.in && inCap(cap, x, y, z, CAP_PAD)) return true;
     for (const c of physics._near(x, z)) {
-      if (c === player.platform || c.noCamera) continue;
+      if (c === player.platform || c.noCamera || (c._cap && this._caps.includes(c._cap))) continue;
       const top = c.type === 'cyl' ? c.y1 : c.y + c.hy, bot = c.type === 'cyl' ? c.y0 : c.y - c.hy;
       if (y < bot - 0.2 || y > top + 0.2) continue;
       if (physics._contains(c, x, z, 0.2)) return true;

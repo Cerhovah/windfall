@@ -16,6 +16,7 @@ import { CameraRig } from '../src/player/camera.js';
 import { combatSystem, feelTier } from '../src/systems/combat.js';
 import { weaponFxSystem as fx, TRAIL } from '../src/systems/weaponFx.js';
 import { physics } from '../src/world/physicsWorld.js';
+import { capProfile } from '../src/world/vegetation.js';
 
 let passes = 0, fails = 0;
 const ok = (c, msg) => { if (c) { passes++; if (process.env.VERBOSE) console.log('ok  ', msg); } else { fails++; console.error('FAIL', msg); } };
@@ -485,6 +486,38 @@ section('camera');
   const o = swing('open'), st = swing('story');
   ok(o.turned > 0.8 && o.worst < 0.15, `glide into plunge keeps the heading of the view (turned ${o.turned.toFixed(2)}, swings ${o.worst.toFixed(2)} rad; story mode as before ${st.worst.toFixed(2)})`);
   ok(near(b - a, 0.6, 0.05) && near(c, a, 0.02), `pulls back 0.6 m in a plunge, not with comfort on (${a.toFixed(2)} / ${b.toFixed(2)} / ${c.toFixed(2)} m)`);
+}
+
+// A giant mushroom as world/nature.js builds it: a stem, and a drum of 0.8 of the drawn cap's radius. The view must never sit inside the drawn cap.
+section('camera and mushroom caps');
+{
+  const S = 1.8, at = 40, UNDER = 9.7 * S, TOP = 12.6 * S, R = 5.4 * S, outline = [[0, TOP], ...capProfile(R, TOP, UNDER).map((v) => [v.x, v.y]), [0, UNDER + (TOP - UNDER) * 0.1]];
+  const stem = physics.addCollider({ type: 'cyl', x: at, z: at, r: 1.05 * S, y0: -1, y1: UNDER }), drum = physics.addCollider({ type: 'cyl', x: at, z: at, r: R * 0.8, y0: UNDER, y1: 12.4 * S });
+  const inside = (v) => { const r = Math.hypot(v.x - at, v.z - at); let q = false; for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) { const [xi, yi] = outline[i], [xj, yj] = outline[j]; if ((yi > v.y) !== (yj > v.y) && r < (xj - xi) * (v.y - yi) / (yj - yi) + xi) q = !q; } return q; };
+  /** Off the cap (or along the ground): frames with the view inside the cap, cuts of the view, and its path. */
+  const go = (way, mode, blind = false) => {
+    const m = mk('pipe', { mode }), w = m.w, rig = new CameraRig(new THREE.PerspectiveCamera(58, 1.6, 0.1, 500)), path = [], rel = new THREE.Vector3(), last = new THREE.Vector3();
+    rig.motionComfort = true; // no random shake on landing
+    if (blind) rig._capsNear = () => rig._caps;
+    const ground = way === 'ground', r0 = ground ? 3 : R * 0.8 - (way === 'edge' ? 0.3 : 2);
+    w.teleport(at + r0, undefined, at, Math.PI / 2); w.pos.y = ground ? 0 : 12.4 * S + 0.02;
+    rig.snap(w); let air = 0, bad = 0, cuts = 0, n = 0;
+    for (let i = 0; i < 260; i++) {
+      w.input.move.y = ground || !air ? 1 : 0; w.input.sprint = way === 'fall'; if (ground && i === 130) w.input.jumpPressed = true;
+      if (w.state === 'air') { if (++air === 4 && way === 'plunge') w.input.attackLPressed = true; }
+      w.input.camYaw = Math.PI / 2; m.step(1 / 60); w.hp = w.hpMax; rig.update(1 / 60, w, { x: 0, y: 0 });
+      const c = rig.camera.position; path.push(c.x, c.y, c.z); rel.copy(c).sub(w.pos);
+      if (air || ground) { n++; if (inside(c)) bad++; if (last.lengthSq() && rel.distanceTo(last) > 1.5) cuts++; } last.copy(rel);
+    }
+    return { bad, cuts, n, air, path: path.map((x) => x.toFixed(4)).join() };
+  };
+  for (const way of ['fall', 'edge', 'plunge']) {
+    const a = go(way, 'open'), b = go(way, 'open', true);
+    ok(a.air > 20 && a.bad === 0 && a.cuts <= 1, `${way}: the view is never inside the cap and is cut at most once (${a.bad} frames inside, ${a.cuts} cuts; without knowing the cap ${b.bad} frames)`);
+    if (way !== 'plunge') ok(go(way, 'story').path === go(way, 'story', true).path, `${way}: story mode keeps its camera`);
+  }
+  const wk = go('ground', 'open'); ok(wk.air > 0 && wk.path === go('ground', 'open', true).path, 'walking and jumping on the ground from the stem out past the rim: the camera is the same as without the rule');
+  physics.removeCollider(stem); physics.removeCollider(drum);
 }
 
 console.log(`\nmoveset: ${passes} passed, ${fails} failed`);
