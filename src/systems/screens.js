@@ -140,7 +140,7 @@ export const REST_FALLBACK = [
   { id: 'bingmak', name: '빙막', kind: 'hearth', x: -120, z: -640 },
   { id: 'endfire', name: '끝불 오두막', kind: 'hearth', x: 0, z: 200 },
 ];
-export const BEACONS = [[1, -760, 380], [2, 930, 880], [3, 800, -420], [4, -760, -460], [5, 120, -830]];
+export const BEACONS = [[1, -760, 380], [2, 930, 880], [3, 800, -420], [4, -747, -482], [5, 120, -830]];
 
 const ACTIONS = [
   ['forward', '앞으로'], ['back', '뒤로'], ['left', '왼쪽'], ['right', '오른쪽'], ['sprint', '달리기'], ['dodge', '구르기'], ['jump', '점프 / 펼치기'],

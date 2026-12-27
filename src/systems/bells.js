@@ -418,9 +418,9 @@ export function smooth01(k) { k = Math.max(0, Math.min(1, k)); return k * k * (3
 /** GDD 14.2 beacon coordinates. village/need = native companion trust check (15.3); speaker = companion voice. */
 export const BEACONS = [
   { n: 1, key: 'field', name: '들판 봉화탑', region: 0, x: -760, z: 380, village: 'yeommak', need: 3, speaker: 'jaehee', minChapter: 9 },
-  { n: 2, key: 'needle', name: '바늘바위 봉화탑', region: 1, x: 930, z: 880, village: 'yeommak', need: 3, speaker: 'jaehee', minChapter: 9 },
+  { n: 2, key: 'needle', name: '바늘바위 봉화탑', region: 1, x: 930, z: 880, rise: 1.2, spur: true, village: 'yeommak', need: 3, speaker: 'jaehee', minChapter: 9 },
   { n: 3, key: 'mesa', name: '메사 봉화탑', region: 2, x: 800, z: -420, village: 'soeul', need: 2, speaker: 'soemal', minChapter: 9 },
-  { n: 4, key: 'shrine', name: '수몰 성소 봉화탑', region: 3, x: -760, z: -460, village: 'iki', need: 2, speaker: 'iryeong', minChapter: 9 },
+  { n: 4, key: 'shrine', name: '수몰 성소 봉화탑', region: 3, x: -747, z: -482, village: 'iki', need: 2, speaker: 'iryeong', minChapter: 9 },
   { n: 5, key: 'ashsnow', name: '재눈 봉화탑', region: 4, x: 120, z: -830, village: 'yeommak', need: 3, speaker: 'jaehee', minChapter: 8 },
 ];
 export const BEACON_FULL = { sugar: -8, clock: -1, radius: 240 };
@@ -444,8 +444,8 @@ function buildTower(b, T) {
   {
     const [x, z] = W(0, 0);
     b.add(new THREE.BoxGeometry(9.4, hb * 0.55, 9.4), C.stone, x, bot + hb * 0.275, z, 0, th, 0);
-    b.add(new THREE.BoxGeometry(9, hb * 0.46, 9), C.stone2, x, bot + hb * 0.55 + hb * 0.23, z, 0, th, 0);
-    b.add(new THREE.BoxGeometry(9.2, 0.25, 9.2), C.dark, x, top - 0.1, z, 0, th, 0);
+    b.add(new THREE.BoxGeometry(9, hb * 0.45 - 0.1, 9), C.stone2, x, bot + hb * 0.775 - 0.05, z, 0, th, 0); // ends inside the floor slab, however tall the base is
+    b.add(new THREE.BoxGeometry(9.2, 0.25, 9.2), C.dark, x, top - 0.125, z, 0, th, 0); // its top is the floor the player stands on
   }
   // irregular facing stones
   for (let i = 0; i < 26; i++) {
@@ -493,14 +493,15 @@ function prepTower(B) {
     const h = height(x, z);
     gmax = Math.max(gmax, h); gmin = Math.min(gmin, h);
   }
-  const top = Math.max(gmax, 0.5) + 3.0;
+  // rise: tower height over its ground. 바늘바위 is a small crown: a tall tower's stairs would only meet the ground beyond its edge, so whoever lands beside it could not get up
+  const top = Math.max(gmax, 0.5) + (B.rise ?? 3.0);
   const steps = [];
   for (let i = 0; i < 18; i++) {
     const lz = 5.0 + i * 1.0;
     const stepTop = top - 0.4 * (i + 1);
     const [x, z] = W(0, lz);
     const gh = Math.max(height(x, z), 0);
-    if (stepTop <= gh + 0.05) break;
+    if (stepTop <= gh + 0.05) { if (B.spur) continue; break; } // spur: the flight goes on down past the edge of the crown
     steps.push({ lz, top: stepTop, bot: gh - 1.2 });
   }
   return { ...B, yaw, top, bottom: Math.min(gmin, 0) - 1.5, steps, W };
