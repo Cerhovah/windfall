@@ -62,6 +62,12 @@ export function placeBlocked(x, z, R = ROADSIDE) {
   for (const P of POIS) if (Math.hypot(x - P.x, z - P.z) < R.poiClear) return 'poi';
   return null;
 }
+/** 무리가 서기 시작하는 거리. 쉼터에 서 있는 동안에는 곁의 무리를 세우지 않는다(쉬는 자리의 그리기 횟수가 늘지 않는다). */
+export function wakeDist(x, z, R = ROADSIDE) {
+  let d = R.spawnR;
+  for (const [sx, sz] of REST_FALLBACK) d = Math.min(d, Math.hypot(x - sx, z - sz) - 5);
+  return Math.max(R.restClear - 5, d);
+}
 /** 서 있을 만한 땅인가(물가·가파른 곳 제외) */
 export const groundOk = (x, z, R = ROADSIDE) => height(x, z) >= 0.6 && normal(x, z, 2).y >= R.minSlopeY;
 
@@ -170,7 +176,7 @@ export const roadsideSystem = {
   init(game) {
     this.game = game;
     this._pts = null; this._live = new Map(); this._cleared = new Set(); this._owner = new Map(); this._t = 0;
-    this._props = new Map(); this._pickPos = new THREE.Vector3(0, -9999, 0);
+    this._wake = {}; this._props = new Map(); this._pickPos = new THREE.Vector3(0, -9999, 0);
     const ev = game.events;
     ev.on('enemy:dead', (p) => this._onDead(p?.enemy));
     // 쉬거나 쓰러지면 적 시스템이 모든 적을 거두고 다시 세운다: 우리 기록도 비운다(쓰러뜨린 무리가 돌아온다)
@@ -330,11 +336,11 @@ export const roadsideSystem = {
       if (d > R.despawnR && !G.ents.some((r) => r.e && r.e.inUse && r.e.id === r.id && r.e.aggro)) this._drop(G);
     }
     if (this._live.size >= R.maxLive || game.sys.bosses?.active || p.state === 'dead') return;
-    let best = null, bd = R.spawnR;
+    let best = null, bd = Infinity;
     for (const P of this._points()) {
       if (P.what !== 'pack' || this._live.has(P.id) || this._cleared.has(P.id)) continue;
       const d = Math.hypot(P.x - p.pos.x, P.z - p.pos.z);
-      if (d < bd && d > 30 && Math.abs(P.y - p.pos.y) < 60) { bd = d; best = P; }
+      if (d < bd && d < (this._wake[P.id] ?? (this._wake[P.id] = wakeDist(P.x, P.z))) && d > 30 && Math.abs(P.y - p.pos.y) < 60) { bd = d; best = P; }
     }
     if (best) this._spawn(best);
   },
