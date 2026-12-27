@@ -66,11 +66,13 @@ const { bossesSystem: B } = await import('../src/systems/bosses.js');
 const { abyssSystem: A, B1_RINGS } = await import('../src/systems/abyss.js');
 const { poisSystem } = await import('../src/systems/pois.js');
 const { WorldMap, UNK_NEAR, UNK_FAR, UNK_MAX, UNK_HARD } = await import('../src/systems/worldMap.js');
-const { POIS } = await import('../src/data/pois.js');
+const { POIS, poiPayout } = await import('../src/data/pois.js');
+const { ENEMIES, scaleStats } = await import('../src/data/enemies.js');
 const { BOSSES } = await import('../src/data/bosses.js');
 const { BEACONS } = await import('../src/data/landmarks.js');
 const { REGIONS } = await import('../src/data/regions.js');
-const { levelNeed } = await import('../src/data/memories.js');
+const { levelNeed, OPEN_BOSS_XP } = await import('../src/data/memories.js');
+const { BEACON_OPEN_REWARD } = await import('../src/systems/bells.js');
 
 // ---------------------------------------------------------------- headless shell around the real Game prototype
 const events = new EventBus();
@@ -247,6 +249,8 @@ section('목표만 따라간 한 판');
 {
   fresh(1); place(START.x, START.z);
   const chain = [], hard = [];
+  // XP as the game pays it: places × POI_RULES.xpMul with the tier bonus, their guards, bosses, beacons, and three field kills on the way to each goal
+  const killXp = (k, r) => scaleStats(ENEMIES[k], r, 0, 1, 1, true).essence || 0;
   let guard = 0, last = null, same = 0;
   while (guard++ < 400) {
     PR._goalT = 0;
@@ -259,10 +263,11 @@ section('목표만 따라간 한 판');
     if (lv > st().ripen + 1) hard.push(`Lv${st().ripen} → ${G.id} (${lv})`);
     if (G.kind !== 'boss' || G.id !== 'root') place(G.x, G.z);
     const r = regionAt(G.x, G.z); if (!st().progress.regions.includes(r)) st().progress.regions.push(r);
-    if (G.kind === 'poi') { done(G.id); st().essence += PID[G.id].reward?.xp || 60; }
+    if (G.kind !== 'rest') st().essence += 3 * killXp('chaff', r);
+    if (G.kind === 'poi') { const P = PID[G.id]; done(G.id); st().essence += poiPayout(P, PR.tier(), true).xp + (P.guard || P.foes || P.boss?.adds || []).reduce((a, [k, c]) => a + c * killXp(k, P.region), 0); }
     else if (G.kind === 'village') st().rest.visited.push({ binul: 'binul', yeommak: 'yeommak', soeul: 'smithy', iki: 'moss', bingmak: 'icecamp' }[G.id]);
-    else if (G.kind === 'boss') { st().progress.bosses[G.id] = 1; st().essence += 1500; }
-    else if (G.kind === 'beacon') { st().flags[G.id] = true; st().essence += 300; }
+    else if (G.kind === 'boss') { st().progress.bosses[G.id] = 1; st().essence += OPEN_BOSS_XP[G.id]; }
+    else if (G.kind === 'beacon') { st().flags[G.id] = true; st().essence += BEACON_OPEN_REWARD.xp; }
     else if (G.kind === 'region') st().progress.regions.includes(+G.id.slice(7)) || st().progress.regions.push(+G.id.slice(7));
     else if (G.kind === 'rest') while (st().essence >= PR.xpNeed()) { st().essence -= PR.xpNeed(); st().ripen++; }
   }
@@ -271,7 +276,7 @@ section('목표만 따라간 한 판');
   console.log(`  보스 순서: ${chain.filter(([, G]) => G.kind === 'boss').map(([L, G]) => `${G.id}(Lv${L})`).join(' → ')}`);
   ok(PR.nextGoal() === null && PR.bossesDown() === 4 && PR.beaconsLit() === 5 && POIS.every((P) => st().pois[P.id]?.c), 'following the goals finishes the island, then there is no goal');
   ok(chain.filter(([, G]) => G.kind === 'boss').map(([, G]) => G.id).join() === MAIN_BOSSES.join(), 'bosses come in the intended order');
-  ok(chain.filter(([, G]) => G.kind === 'boss').every(([L, G]) => L - BOSSES[G.id].open.level <= 4 && L >= BOSSES[G.id].open.level - 1), 'and near their recommended level');
+  ok(chain.filter(([, G]) => G.kind === 'boss').every(([L, G]) => L - BOSSES[G.id].open.level <= 3 && L >= BOSSES[G.id].open.level - 1), 'and near their recommended level');
   ok(hard.length <= chain.length * 0.1, `goals above the level + 1: ${hard.length}/${chain.length} ${hard.slice(0, 4).join(', ')}`);
   ok(!chain.slice(0, 12).some(([L, G]) => ['vista10', 'vista11', 'chest15'].includes(G.id) || G.kind === 'boss'), 'first twelve steps hold no boss and no far cliff');
 }
@@ -298,6 +303,27 @@ section('목표가 흔들리지 않는다');
   ok(quick === 0, 'no goal change within 2 s of another while walking 200 m (16 directions): ' + quick);
   ok(flips === 0, 'no goal comes back after being dropped: ' + flips);
   ok(most <= 2, 'at most two changes on a 200 m walk: ' + most);
+  // the same anywhere on the island, at any level and with anything already done: crossing into another region must not re-pick at once
+  {
+    let seed = 77; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    let soon = 0, n = 0; const ex = [];
+    for (let i = 0; i < 500; i++) {
+      fresh(1 + Math.floor(rnd() * 20));
+      let x, z, a2; do { x = -850 + rnd() * 1700; z = -850 + rnd() * 1700; a2 = rnd() * 6.283; } while (height(x, z) < 1 || height(x + Math.sin(a2) * 200, z + Math.cos(a2) * 200) < 1);
+      const k = rnd(); for (const P of POIS) if (rnd() < k) done(P.id);
+      for (const id of MAIN_BOSSES.slice(0, Math.floor(rnd() * 5))) st().progress.bosses[id] = 1;
+      for (let b = 1; b <= 5; b++) if (rnd() < k) st().flags['beacon.' + b] = true;
+      for (let r = 0; r < 6; r++) if (rnd() < k && !st().progress.regions.includes(r)) st().progress.regions.push(r);
+      for (const v of ['binul', 'yeommak', 'smithy', 'moss', 'icecamp']) if (rnd() < k) st().rest.visited.push(v);
+      let last = null, lt = -99;
+      for (let d = 0, t = 0; d <= 200; d += speed * 0.1, t += 0.1) {
+        const X = x + Math.sin(a2) * d, Z = z + Math.cos(a2) * d; p.pos.set(X, height(X, Z), Z); PR.update(0.1, game);
+        const id = PR.nextGoal()?.id ?? null;
+        if (id !== last) { if (t > 0) { n++; if (t - lt < 2 - 1e-6) { soon++; ex.push(`${last} → ${id} (${(t - lt).toFixed(1)} s)`); } } last = id; lt = t; }
+      }
+    }
+    ok(n > 50 && soon === 0, `500 random 200 m lines, ${n} changes, ${soon} within 2 s — ` + ex.slice(0, 3).join(', '));
+  }
   // half-way between two equal places the first choice stays
   fresh(1);
   const [a, b] = POIS.filter((P) => P.region === 0 && P.level <= 2 && !P.glide);
@@ -330,7 +356,7 @@ section('깊은목 B1: 표식만 보고 걷기');
   fresh(5);
   ok(B1_RINGS.length === 3 && B1_RINGS.map((R) => `${R.r}@${R.door ? 'PI' : 0}`).join() === '58@PI,34@0,16@PI', 'ring table: 58 at PI, 34 at 0, 16 at PI');
   const FL = A.FLOORS, y0 = A.floorBase(0), S0 = FL[0].shaft;
-  A.enterFloor(0); await tick(0.3);
+  A.enterFloor(0); await tick(0.6); // the compass list is refreshed every 0.5 s
   // the doorways of the table are really open in the built walls, and the walls really closed elsewhere
   for (const R of B1_RINGS) {
     const blockedAt = (a) => { const q = new THREE.Vector3(Math.sin(a) * R.r, y0, Math.cos(a) * R.r); return !!physics.resolve(q, 0.35, 1.7); };

@@ -170,7 +170,7 @@ export const progressSystem = {
     ];
   },
   // ------------------------------------------------------------------ 다음 할 일
-  /** 다음 할 일 하나 {kind, text, x, z, id, name} 또는 null. 순서와 거리는 GOAL 참고. 2초마다, 또는 기록이 바뀐 순간(레벨·장소·쉼터·보스·봉화·지역) 다시 고른다. */
+  /** 다음 할 일 하나 {kind, text, x, z, id, name} 또는 null. 순서와 거리는 GOAL 참고. 2초마다, 또는 일을 하나 끝낸 순간(레벨·장소·쉼터·보스·봉화) 다시 고른다. */
   nextGoal() {
     const g = this.game;
     if (!isOpen(g) || g.settings?.hudNextGoal === false || !g.player?.pos) return null;
@@ -191,12 +191,15 @@ export const progressSystem = {
     const c = this._bossPos('root', true);
     return c ? { kind: 'boss', text: '뿌리에 도전한다', x: c.x, z: c.z, id: 'root', name: '뿌리' } : null;
   },
-  /** 고른 것이 낡았는지 보는 값: 레벨 업 가능, 레벨, 보스, 봉화, 지역, 쉼터, 장소 기록 */
+  /**
+   * 고른 것이 낡았는지 보는 값: 레벨 업 가능, 레벨, 보스, 봉화, 쉼터, 끝낸 장소.
+   * 걷기만 해도 바뀌는 것(지역·장소의 발견)은 넣지 않는다: 지역 경계를 넘는 순간 2초를 기다리지 않고 목표가 바뀌게 된다.
+   */
   _goalState(g) {
-    const st = g.state, P = st.progress || {};
-    let d = 0, c = 0, o = 0;
-    for (const k in st.pois || {}) { const s = st.pois[k]; if (s?.d) d++; if (s?.c) c++; if (s?.o) o++; }
-    return `${this._canLevel() ? 1 : 0}|${st.ripen}|${this.bossesDown()}|${this.beaconsLit()}|${P.regions?.length | 0}|${st.rest?.visited?.length | 0}|${d}.${c}.${o}`;
+    const st = g.state;
+    let c = 0, o = 0;
+    for (const k in st.pois || {}) { const s = st.pois[k]; if (s?.c) c++; if (s?.o) o++; }
+    return `${this._canLevel() ? 1 : 0}|${st.ripen}|${this.bossesDown()}|${this.beaconsLit()}|${st.rest?.visited?.length | 0}|${c}.${o}`;
   },
   _canLevel() { try { return !!this.game.sys.stats?.canLevelUp?.(); } catch (_) { return false; } },
   /** 지상의 쉼터 [{id, name, x, z, open, d}] (가까운 순서) */
