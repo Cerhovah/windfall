@@ -25,8 +25,11 @@ if (process.argv.includes('--camps')) {
   };
   const HP = 168, seeds = Array.from({ length: 32 }, (_, i) => 11 + i * 13);
   const cost = (foes, elite) => { // 레벨 9: 체력 108 + 10 × 6, 0.8초마다 50, 닿는 공격의 35%를 맞는다
-    const rs = seeds.map((s) => run({ mode: 'open', level: 9, foes: [...foes.map(([k, n]) => [k, n, { region: 2 }]), [elite[0], 1, { region: 2, affixes: elite[1], levelMul: 1.25, leader: true, hpx: R0.campEliteHp }]], hpx: R0.campHp, hp: 20000, hit: 0.35, dmg: 28 * 1.78, flasks: 0, max: 240 }, s));
-    return { cost: rs.reduce((a, r) => a + r.taken, 0) / rs.length / HP, hits: rs.reduce((a, r) => a + r.hits, 0) / rs.length, open: rs.filter((r) => r.t > 239).length };
+    const all = [...foes.map(([k, n]) => [k, n, { region: 2 }]), [elite[0], 1, { region: 2, affixes: elite[1], levelMul: 1.25, leader: true, hpx: R0.campEliteHp }]];
+    const rs = seeds.map((s) => run({ mode: 'open', level: 9, foes: all, hpx: R0.campHp, hp: 20000, hit: 0.35, dmg: 28 * 1.78, flasks: 0, max: 240 }, s));
+    // 물병까지 갖춘 레벨 9: 체력 132, 광부 가죽(받는 피해 -32%), 쇠메 +2(0.8초마다 35), 병 4개. 닿는 공격의 25%를 맞는다. 몇 판에서 쓰러지는가
+    const real = seeds.map((s) => run({ mode: 'open', level: 9, foes: all, hpx: R0.campHp, hp: 132 / 0.68, hit: 0.25, dmg: 35, flasks: 4, max: 300 }, s));
+    return { dies: real.filter((r) => r.dead).length, cost: rs.reduce((a, r) => a + r.taken, 0) / rs.length / HP, hits: rs.reduce((a, r) => a + r.hits, 0) / rs.length, open: rs.filter((r) => r.t > 239).length };
   };
   const OLD = { camp06: [[['shell', 3], ['chaff', 2]], ['hunter', ['sturdy']]], camp07: [[['mole', 2], ['shell', 2]], ['shell', ['plate']]] }; // 79f175d 의 구성
   console.log(JSON.stringify(Object.fromEntries(Object.entries(OLD).map(([id, o]) => [id, { old: cost(...o), now: cost(T[id].foes, T[id].elite) }]))));
@@ -114,6 +117,8 @@ section('장소 표: 생성기와 같은가 · 접사 · 야영지 구성');
   }
   ok(POI_BY_ID.boss03.boss.affixes.join() === 'swift,sturdy' && POI_BY_ID.boss05.boss.affixes.join() === 'command,plate' && POI_BY_ID.boss06.boss.affixes.join() === 'plate,volatile', '숨은 우두머리 셋의 새 접사');
   // 토박이 절반 이상. 적에게서 얻는 경험치는 바꾸기 전 구성과 5% 안쪽(바꾸기 전 값을 그대로 적어 둔다).
+  // camp06만 25%: 한 대에 체력의 절반을 넘게 깎던 우두머리 사냥꾼을 무리의 하나로 내렸다(경험치 360 → 192).
+  const XP_TOL = { camp06: 0.25 };
   const OLD_XP = { camp01: 164, camp02: 125, camp03: 215, camp04: 515, camp05: 239, camp06: 525, camp07: 250, camp08: 212, camp09: 322, camp10: 326, camp11: 689, camp12: 831 };
   for (const P of POIS.filter((q) => q.type === 'camp')) {
     const own = (k) => D.NATIVE_KINDS[P.region].includes(k), all = P.foes.reduce((a, f) => a + f[1], 0), nat = P.foes.reduce((a, f) => a + (own(f[0]) ? f[1] : 0), 0);
@@ -121,7 +126,7 @@ section('장소 표: 생성기와 같은가 · 접사 · 야영지 구성');
     for (const k of D.NATIVE_KINDS[P.region]) ok(ENEMIES[k] && (!ENEMIES[k].regions || ENEMIES[k].regions.includes(P.region)), `토박이 표: ${k}는 지역 ${P.region}에 산다`);
     let xp = eliteEssence(scaleStats(ENEMIES[P.elite[0]], P.region, 0, 1.25, 1, true).essence, P.elite[1].length);
     for (const [k, n] of P.foes) xp += n * scaleStats(ENEMIES[k], P.region, 0, 1, 1, true).essence;
-    ok(Math.abs(xp / OLD_XP[P.id] - 1) <= 0.05, `${P.id}: 적 경험치 ${OLD_XP[P.id]} → ${xp}`);
+    ok(Math.abs(xp / OLD_XP[P.id] - 1) <= (XP_TOL[P.id] ?? 0.05), `${P.id}: 적 경험치 ${OLD_XP[P.id]} → ${xp}`);
   }
 }
 
@@ -132,9 +137,11 @@ section('야영지 비용: 고원의 두 야영지가 옛 구성보다 비싸지
   const pc = (v) => Math.round(v * 100) + '%';
   for (const [id, c] of Object.entries(C)) console.log(`  ${id}: 치우는 데 드는 체력(방어 없이) 옛 구성 ${pc(c.old.cost)} → ${pc(c.now.cost)}, 맞은 수 ${c.old.hits.toFixed(1)} → ${c.now.hits.toFixed(1)}`);
   ok(Object.values(C).every((c) => c.old.open === 0 && c.now.open === 0), '모든 싸움이 끝까지 간다');
-  // 껍데기 병사를 뺀 까닭: 토박이 셋에 병사와 쭉정이 하나씩이면 옛 구성의 88~95%, 병사 대신 쭉정이면 70~75%다(흔들림 ±5%). 0.85는 그 사이에 둔 선이다.
+  // 구성을 바꾸면 이 수가 ±5% 흔들린다. 지금 구성은 옛 구성의 76%쯤이다.
   ok(C.camp06.now.cost <= C.camp06.old.cost * 0.85, `서쪽 고원 야영지: 옛 구성의 ${pc(C.camp06.now.cost / C.camp06.old.cost)}`);
   ok(C.camp07.now.cost <= C.camp07.old.cost, `벼랑 위 야영지: 옛 구성의 ${pc(C.camp07.now.cost / C.camp07.old.cost)}`);
+  // 비용(평균)만으로는 두 대에 쓰러지는 싸움이 안 보인다: 작황표 사냥꾼이 우두머리일 때 camp06은 평균이 지금과 같은데도 서른두 판에 스물여덟 번 쓰러졌다.
+  for (const [id, c] of Object.entries(C)) ok(c.now.dies <= 4, `${id}: 물병 넷을 든 레벨 9가 서른두 판에 ${c.now.dies}번 쓰러진다(옛 구성 ${c.old.dies}번)`);
 }
 
 // ---------------------------------------------------------------- 빛기둥
