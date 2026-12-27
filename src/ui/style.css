@@ -356,7 +356,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-skill.weapon.ready .rg-bg { stroke: #d6d0c4; }
 .hud-skill.weapon .sk-nm { font-size: max(12px, calc(11px * var(--ts))); }
 /* 한 줄 신호(나침반 아래 가운데): 화살표가 그쪽을 가리킨다 */
-.hud-cue { position: absolute; top: calc(13px + 38px * var(--tb)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 14px; background: rgba(10, 10, 12, .7); border: 1px solid rgba(160, 150, 140, .3); font-size: max(12px, calc(14px * var(--ts))); letter-spacing: 1px; color: var(--bone); width: max-content; max-width: min(calc(520px * var(--ts)), calc(100vw - 580px)); white-space: normal; word-break: keep-all; text-align: center; opacity: 0; transition: opacity .3s; pointer-events: none; }
+.hud-cue { position: absolute; top: calc(13px + 38px * var(--tb)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 14px; background: rgba(10, 10, 12, .7); border: 1px solid rgba(160, 150, 140, .3); font-size: max(12px, calc(14px * var(--ts))); letter-spacing: 1px; color: var(--bone); width: max-content; max-width: min(calc(520px * var(--ts)), calc(100vw - 72px - 508px * var(--ts))); white-space: normal; word-break: keep-all; text-align: center; opacity: 0; transition: opacity .3s; pointer-events: none; }
 .hud-cue.on { opacity: 1; }
 .hud-cue.warn { border-color: rgba(200, 106, 98, .6); color: #f0c9c2; }
 .hud-cue .ar { display: inline-block; font-size: max(12px, calc(11px * var(--ts))); color: #c86a62; transition: transform .15s; }
