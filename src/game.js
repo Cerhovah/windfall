@@ -47,6 +47,8 @@ export class Game {
     this._autosaveT = 0;
     this._hideSaveAt = -Infinity;
     this.glLost = false; // the browser took the WebGL context away: the loop rests until it is given back
+    this.warm = null;    // the warm-up in slices (WarmUp below); made at the end of load()
+    this.covered = false; // play was started before the warm-up was done: the loop rests behind the cover until it is
     this.cutsceneDepth = 0;
   }
 
@@ -95,16 +97,41 @@ export class Game {
     }
     progress(0.92, '빛과 그림자를 맞추는 중…');
     await nextFrame();
-    this.prewarm();
-    progress(1, storySave ? '접수 준비 완료.' : '준비 완료.');
     this._bindGlobalKeys();
     this._bindHideSave();
+    this.warm = new WarmUp(this);
+    this.events.on('settings', (e) => { if (e?.key === 'shadows' && this.mode === 'title') this.warm.restart(); }); // other shaders from now on
     this.mode = 'title';
     this.events.emit('game:ready', {});
+    // the title's first picture is by far its slowest (every shader it shows is made there): drawn while the loading screen still covers it
+    await this._firstPicture();
+    progress(1, storySave ? '접수 준비 완료.' : '준비 완료.');
+    // everything the title does not show is prepared piece by piece while the title is up (tick → warm.titleFrame)
+  }
+
+  /** The first title frame, behind the loading screen. Where the driver links shaders side by side they are queued first and waited for without blocking. */
+  async _firstPicture() {
+    try {
+      this.sys.title?.updateCamera?.(0, this);
+      const r = this.renderer, cam = this.camera;
+      if (linksAside(r)) {
+        cam.updateMatrixWorld();
+        const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+        this.scene.updateMatrixWorld();
+        const seen = [];
+        this.scene.traverseVisible((o) => { if (isDrawn(o) && (!o.frustumCulled || f.intersectsObject(o))) seen.push(o); });
+        compileOnly(r, this.scene, cam, seen);
+        const t0 = performance.now();
+        while (!linked(r) && performance.now() - t0 < 6000) await nextFrame();
+      }
+      if (this.mode === 'title') this.tick(0);
+    } catch (e) { console.error('[first picture]', e); }
+    await nextFrame();
   }
 
   /**
-   * Draw everything once behind the loading screen, so that no shader is linked and no buffer uploaded on the frame an enemy,
+   * Everything at once, in one long frame: used when the graphics context comes back in the middle of a game (at the title WarmUp does the
+   * same in slices). Draws everything once, so that no shader is linked and no buffer uploaded on the frame an enemy,
    * a boss or a dungeon floor first appears (measured before: 0.3-0.6 s frames on software GL). Systems may add their own part:
    * sys.prewarm(game) builds what would be built late and may return a function that undoes what must not stay.
    * Two frames, because the fog type is part of three's program key: outdoor linear Fog, dungeon FogExp2. They go to the canvas
@@ -141,7 +168,7 @@ export class Game {
     } catch (e) { console.error('[prewarm]', e); return false; }
     finally {
       while (undo.length) { try { undo.pop()(); } catch (e) { console.error('[prewarm undo]', e); } }
-      this.prewarmMs = Math.round(performance.now() - t0); // dev: how long the loading screen waited for it
+      this.prewarmMs = Math.round(performance.now() - t0); // dev: how long the page stood still for it
     }
   }
 
@@ -171,7 +198,9 @@ export class Game {
     // three registered its own listener first (in the renderer constructor), so the renderer is usable again here
     this.canvas.addEventListener('webglcontextrestored', () => {
       this.glLost = false;
-      if (this.mode !== 'loading') this.prewarm();
+      // whatever was prepared is gone with the old context. At the title, and behind the cover, the slices start over; in a game all at once.
+      if (this.warm && (this.mode === 'title' || this.covered)) this.warm.restart();
+      else if (this.mode !== 'loading') this.prewarm();
       this.input.down.clear();
       this.input.endFrame(); // no frame ran meanwhile: what was pressed or moved at the black screen must not all happen at once now
       this.ui?.notice?.(null);
@@ -256,10 +285,38 @@ export class Game {
     this.events.emit('game:play', {});
     // Pooled effects (elite name tags and markers, drop pillars, weapon-skill sparks...) sit invisible in the scene until first used;
     // without this each first use links its shader program on that frame (a one-off 10-50 ms hitch in the middle of a fight).
-    // Both fogs again: a mode may swap materials after the loading screen (the open world's hearths), and those were not there to be prewarmed.
-    try { this._queuePrograms(); } catch (_) { /* no GL context (tests) */ }
-    this.requestLock();
+    // Both fogs again: a mode may swap materials after the title (the open world's hearths), and those were not there to be prewarmed.
+    // Started before the warm-up was through: the rest of it is done now, behind a cover, and this comes with it.
+    if (this.warm && !this.warm.done) this._finishing = this._finishWarm();
+    else { try { this._queuePrograms(); } catch (_) { /* no GL context (tests) */ } }
+    this.requestLock(); // at once also under the cover: the browser only grants it right after the click
   }
+
+  /**
+   * Play was started while the title was still warming up: cover the screen, do the rest in bigger slices, draw the first frame of the game
+   * behind the cover, then show it. The game stands still meanwhile (start() skips its tick). After a second the cover says what it waits for.
+   */
+  async _finishWarm() {
+    if (this.covered) return;
+    this.covered = true;
+    const lift = coverScreen();
+    try {
+      await nextFrame(); await nextFrame(); // the cover is on screen before the first slice holds the page
+      while (!this.warm.done) {
+        if (!this.glLost) this.warm.coverFrame();
+        lift.show(this.warm.progress);
+        await nextFrame();
+      }
+    } catch (e) { console.error('[warm-up]', e); }
+    this.input?.endFrame?.(); // what was pressed or moved behind the cover must not all happen at once now
+    this.covered = false;
+    await nextFrame(); await nextFrame(); // the first picture of the game is made behind the cover too
+    lift.off();
+    for (const fn of (this._afterCover || []).splice(0)) { try { fn(); } catch (e) { console.error('[after cover]', e); } }
+  }
+
+  /** Run fn when the player can see the game: now, or when the cover over a not yet finished warm-up lifts. */
+  whenShown(fn) { if (this.covered) (this._afterCover || (this._afterCover = [])).push(fn); else fn(); }
 
   resumePlay() {
     this.ui.showClickToPlay(false);
@@ -399,7 +456,7 @@ export class Game {
       requestAnimationFrame(loop);
       let dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      if (this.paused || this.glLost) return;
+      if (this.paused || this.glLost || this.covered) return;
       try { this.tick(dt); } catch (e) { console.error('[tick]', e); }
     };
     requestAnimationFrame(loop);
@@ -479,7 +536,11 @@ export class Game {
     if (playing) this.audio.setWind(Math.min(1, sp / 50) * (p.state === 'ground' ? 0.4 : 1));
     this.audio.update(dt, { intensity: Math.min(1, sp / 40) });
 
-    if (!this._skipRender) this.renderer.render(this.scene, this.camera);
+    if (!this._skipRender) {
+      // a slice of the warm-up, drawn over at once by the title's own picture below
+      if (this.mode === 'title' && this.warm && !this.warm.done) this.warm.titleFrame();
+      this.renderer.render(this.scene, this.camera);
+    }
     input.endFrame();
   }
 
@@ -487,6 +548,7 @@ export class Game {
   async simulateAsync(seconds, keys = [], dt = 1 / 60, onStep) {
     if (!this._mc) { this._mc = new MessageChannel(); this._mcq = []; this._mc.port1.onmessage = () => { const r = this._mcq.shift(); if (r) r(); }; }
     const yieldNow = () => new Promise((r) => { this._mcq.push(r); this._mc.port2.postMessage(0); });
+    if (this.covered) await this._finishing; // started before the warm-up was through: the game stands still until it is
     this.paused = true;
     for (const k of keys) this.input.down.add(k);
     const n = Math.round(seconds / dt);
@@ -633,12 +695,19 @@ function withOnly(scene, skip, fn) {
   try { fn(); } finally { scene.children = all; }
 }
 
-/**
- * Make every object under `root` draw on the next render; returns the function that puts everything back.
- * Lights are the exception: a hidden one stays off, because the number of lights is part of every program key.
- * `visible` may be an accessor (bells.js hideWhenEmpty): its descriptor is swapped out and restored, so the owner's value survives.
- */
-export function revealAll(root) {
+const isDrawn = (o) => (o.isMesh || o.isPoints || o.isLine || o.isSprite) && !!o.geometry && !!o.material;
+/** Can the driver link shaders beside the page (KHR_parallel_shader_compile)? */
+const linksAside = (r) => { try { return !!r?.compile && !!r.extensions?.has?.('KHR_parallel_shader_compile'); } catch (_) { return false; } };
+/** Are all programs asked for so far linked? Never waits. Without the extension there is nothing to ask: yes. */
+const linked = (r) => (r.info?.programs || []).every((p) => !p || !p.isReady || p.isReady());
+/** Queue the programs of these objects alone, as they are lit and fogged in `scene`. */
+const compileOnly = (r, scene, cam, objs) => r.compile({ traverseVisible() {}, traverse: (fn) => { for (const o of objs) fn(o); } }, cam, scene);
+
+/** The lights that are on, wherever they hang (their number is part of every program key). */
+function litLights(scene) { const out = []; scene.traverseVisible((o) => { if (o.isLight) out.push(o); }); return out; }
+
+/** Sets values and remembers the old ones; an accessor (bells.js hideWhenEmpty) is swapped out and restored, so the owner's value survives. */
+function setter() {
   const undo = [];
   const put = (o, k, v) => {
     const d = Object.getOwnPropertyDescriptor(o, k);
@@ -648,6 +717,206 @@ export function revealAll(root) {
       undo.push(() => Object.defineProperty(o, k, d));
     } else if (o[k] !== v) { const old = o[k]; o[k] = v; undo.push(() => { o[k] = old; }); }
   };
+  return { put, undo, back: () => { while (undo.length) { try { undo.pop()(); } catch (e) { console.error('[prewarm undo]', e); } } } };
+}
+
+/**
+ * The warm-up in slices. Everything that is hidden at the title (enemies, bosses, dungeon rooms, effects) is drawn once, a few objects per frame,
+ * into a 16×9 px corner of the canvas, right before the title draws its own full picture over it in the same frame: nothing of it is ever on
+ * screen. Each slice reveals, draws and puts back within one call; between two slices the scene is exactly what its owners left.
+ * Two halves as in prewarm(): the outdoor fog, then the dungeon fog. Order: look (list what there is) → queue (ask for the shaders, only where the
+ * driver links them beside the page) → draw → look again, until nothing new turns up.
+ * The size of a slice follows the machine: one more shader each time the title kept its pace, half as many after a frame that took much longer
+ * than usual.
+ */
+export class WarmUp {
+  constructor(game) {
+    this.g = game;
+    this.own = 0;       // ms a title frame takes by itself
+    this.slices = 0;    // dev
+    this._bad = new Set(); // systems whose prewarm failed: reported once, then left out
+    this.restart();
+  }
+
+  /** From the beginning: a new graphics context knows none of what was prepared. */
+  restart() {
+    this.done = false;
+    this.phase = 'look';
+    this.queue = []; this.jobs = [];
+    this.seen = new WeakMap(); // object → the material it was listed with (a mode may swap it)
+    this.keys = [new Set(), new Set()];
+    this.total = 0; this.at = 0; this.rest = 3; this.n = 2; this.worst = 0; this.sync = null; this.fails = 0; this.waited = 0;
+  }
+
+  /** 0..1, for the bar on the cover. */
+  get progress() { return this.done ? 1 : this.total ? 1 - (this.jobs.length + this.queue.length * 0.1) / this.total : 0; }
+
+  /** Once per title frame, before the title draws itself. */
+  titleFrame() {
+    const now = performance.now(), gap = this.at ? now - this.at : 0;
+    this.at = now;
+    if (this.rest > 0) { // how long does the title take alone? the quickest of the first frames
+      this.rest--;
+      if (gap > 0) this.own = this.own ? Math.min(this.own, gap) : gap;
+      return;
+    }
+    if (gap < this.own) this.own = (this.own + gap) / 2; // the first frames carry some leftovers of the loading
+    const own = Math.max(12, this.own);
+    if (this._through(gap, own * 1.4, own * 1.7)) this.step(4 + own * 0.25);
+  }
+
+  /** Once per frame behind the cover: nothing else is drawn, so the slices may be larger. */
+  coverFrame() {
+    const now = performance.now(), gap = this.at ? now - this.at : 0;
+    this.at = now; this.rest = 0;
+    if (this._through(gap, 1000, 2500, 16)) { this.n = Math.max(this.n, 24); this.step(100); }
+  }
+
+  /** Is the last slice through (the graphics side too)? Then settle how large the next one may be. */
+  _through(gap, good, bad, more = 0.5) {
+    this.worst = Math.max(this.worst, gap);
+    if (this.sync) {
+      const gl = this.g.renderer.getContext();
+      if (!gl.isContextLost() && gl.getSyncParameter(this.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+      gl.deleteSync(this.sync); this.sync = null;
+    }
+    if (this.worst > bad) this.n = Math.max(1, this.n / 2); else if (this.worst < good) this.n = Math.min(48, this.n + more);
+    this.worst = 0;
+    return true;
+  }
+
+  /**
+   * One slice of about `n` shaders; `ms` bounds the part that only costs page time. Returns true when everything is done.
+   * Never throws, always puts everything back.
+   */
+  step(ms = 8) {
+    const g = this.g, r = g.renderer, scene = g.scene;
+    if (this.done) return true;
+    if (!r?.render || !scene || !g.camera) return (this.done = true);
+    if (g.glLost) return false;
+    const { put, undo, back } = setter();
+    this.slices++;
+    try {
+      const lights = litLights(scene), fog = scene.fog; // before anything is revealed: a light that is off stays off
+      put(scene, 'fog', fog); undo.push(() => { scene.fog = fog; });
+      for (const s of g.systems) if (typeof s.prewarm === 'function' && !this._bad.has(s)) {
+        try { const b = s.prewarm(g); if (typeof b === 'function') undo.push(b); } catch (e) { this._bad.add(s); console.error('[prewarm]', s.name, e); }
+      }
+      if (this.phase === 'look') this._look();
+      const all = scene.children;
+      undo.push(() => { scene.children = all; });
+      const t0 = performance.now();
+      if (this.phase === 'queue') {
+        while (this.queue.length && performance.now() - t0 < ms) {
+          const half = this.queue[0].half, objs = [];
+          while (objs.length < 8 && this.queue.length && this.queue[0].half === half) { const j = this.queue.shift(); if (inScene(j.o, scene)) objs.push(j.o); }
+          scene.children = lights; scene.fog = FOGS[half](fog);
+          if (objs.length) compileOnly(r, scene, g.camera, objs);
+        }
+        if (!this.queue.length) { this.phase = 'draw'; this.waited = performance.now(); }
+      } else if (this.phase === 'draw') {
+        if (this.waited) { // the driver is still linking: ask again next frame, but not for ever
+          if (!linked(r) && performance.now() - this.waited < 10000) return false;
+          this.waited = 0;
+        }
+        this._draw(lights, fog, put, undo);
+        if (!this.jobs.length) this.phase = 'look';
+      }
+    } catch (e) {
+      console.error('[prewarm]', e);
+      if (++this.fails >= 5) { this.done = true; this.queue.length = this.jobs.length = 0; } // it only costs a hitch later
+    } finally { back(); }
+    return this.done;
+  }
+
+  /** List what has not been drawn yet. Nothing new: done. */
+  _look() {
+    const g = this.g, scene = g.scene, first = this.total === 0;
+    // the avatar finishes two materials on its first update (weapon light, wing-membrane normals): do that before the shaders are made, not after
+    try {
+      if (g.mode !== 'title') g.avatar?.update?.(0, g.player, 0);
+      const wing = g.avatar?.membrane?.geometry;
+      if (wing && !wing.attributes.normal) wing.computeVertexNormals();
+    } catch (e) { console.error('[prewarm avatar]', e); }
+    const halves = [[], []];
+    const walk = (o, out, inn) => {
+      if (o.name === 'terrain') return; // its hidden meshes are coarser or finer copies of what is on screen anyway
+      if (isDrawn(o) && this.seen.get(o) !== o.material) {
+        this.seen.set(o, o.material);
+        const k = warmKey(o);
+        // outdoors every object (its buffers go up with it); below ground only what adds a shader there, or is seen nowhere else
+        if (out) halves[0].push({ o, half: 0, k });
+        if (inn && (!out || !this.keys[1].has(k))) { halves[1].push({ o, half: 1, k }); this.keys[1].add(k); }
+      }
+      for (const c of o.children) walk(c, out, inn);
+    };
+    for (const c of scene.children) walk(c, !INDOOR_ONLY.test(c.name), !OUTDOOR_ONLY.test(c.name));
+    this.jobs = halves[0].concat(halves[1]);
+    this.keys[1].clear(); // from here on: what has been drawn
+    this.total += this.jobs.length;
+    if (!this.jobs.length) { this.done = true; return; }
+    if (linksAside(g.renderer)) { this.queue = this.jobs.slice(); this.phase = 'queue'; } else this.phase = 'draw';
+    if (first) this.rounds = 0;
+    if (++this.rounds > 4) { this.done = true; this.jobs.length = this.queue.length = 0; } // something keeps making new objects: leave those to the game
+  }
+
+  /** Draw the next few objects of one half: about `n` new shaders, or many objects that only bring their buffers. */
+  _draw(lights, fog, put, undo) {
+    const g = this.g, r = g.renderer, scene = g.scene, half = this.jobs[0].half, objs = [];
+    const shown = scene.children = lights.slice();
+    scene.fog = FOGS[half](fog);
+    let w = 0, casts = false;
+    while (this.jobs.length && this.jobs[0].half === half && (w === 0 || w < this.n)) {
+      const j = this.jobs.shift(), o = j.o;
+      if (!inScene(o, scene)) continue; // taken away since it was listed
+      const before = r.info?.programs?.length || 0;
+      if (r.compile) compileOnly(r, scene, g.camera, [o]); // the shaders are asked for here, and waited for in render() below
+      w += (r.info?.programs?.length || 0) - before + (this.keys[half].has(j.k) ? 0.05 : 0.3) + (o.geometry.attributes?.position?.count || 0) / 200000;
+      this.keys[half].add(j.k);
+      put(o, 'visible', true); put(o, 'frustumCulled', false);
+      if (o.isInstancedMesh && o.count === 0 && o.instanceMatrix?.count > 0) put(o, 'count', 1);
+      put(o, 'children', []);
+      casts = casts || o.castShadow;
+      objs.push(o);
+    }
+    if (!objs.length) return;
+    shown.push(...objs);
+    put(scene, 'matrixWorldAutoUpdate', false); // where things stand does not matter here, and their owners' matrices stay untouched
+    if (r.getViewport && r.setViewport) { const vp = r.getViewport(new THREE.Vector4()); undo.push(() => r.setViewport(vp)); r.setViewport(0, 0, 16, 9); }
+    if (r.shadowMap && !casts) put(r.shadowMap, 'autoUpdate', false); // the shadow pass does not read the fog: only for what casts one
+    r.render(scene, g.camera);
+    const gl = r.getContext?.();
+    if (gl?.fenceSync) this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  }
+}
+const FOGS = [(fog) => (fog?.isFog ? fog : outdoorFog()), (fog) => (fog?.isFogExp2 ? fog : dungeonFog())];
+const inScene = (o, scene) => { while (o.parent) o = o.parent; return o === scene; };
+/** Objects with the same key are drawn by the same programs. */
+const warmKey = (o) => [].concat(o.material).map((m) => m.id).join() + (o.isInstancedMesh ? 'i' : '') + (o.instanceColor ? 'c' : '') + Object.keys(o.geometry.attributes || {});
+
+/** Cover the page with the empty loading screen; after a second it says what it waits for. off() fades it out as after loading. */
+function coverScreen() {
+  const $ = (id) => document.getElementById(id), el = $('loading'), t0 = performance.now();
+  const parts = el ? [...el.children] : [], was = $('load-text')?.textContent;
+  if (el) { el.style.transition = 'none'; for (const c of parts) c.style.visibility = 'hidden'; el.classList.remove('done'); }
+  return {
+    show(k) {
+      if (!el || performance.now() - t0 < 1000) return;
+      if ($('load-text')) $('load-text').textContent = '화면을 준비하는 중… 곧 시작한다.';
+      if ($('load-fill')) $('load-fill').style.width = `${Math.round(k * 100)}%`;
+      for (const c of parts) c.style.visibility = '';
+    },
+    off() { if (!el) return; el.style.transition = ''; void el.offsetWidth; el.classList.add('done'); if (was != null && $('load-text')) setTimeout(() => { $('load-text').textContent = was; }, 900); },
+  };
+}
+
+/**
+ * Make every object under `root` draw on the next render; returns the function that puts everything back.
+ * Lights are the exception: a hidden one stays off, because the number of lights is part of every program key.
+ * `visible` may be an accessor (bells.js hideWhenEmpty): its descriptor is swapped out and restored, so the owner's value survives.
+ */
+export function revealAll(root) {
+  const { put, back } = setter();
   const walk = (o, shown) => {
     const on = shown && o.visible !== false;
     if (o.isLight) { if (!on) put(o, 'visible', false); } else {
@@ -659,7 +928,7 @@ export function revealAll(root) {
     for (const c of o.children) walk(c, on);
   };
   walk(root, true);
-  return () => { while (undo.length) undo.pop()(); };
+  return back;
 }
 
 function nextFrame() { return new Promise((r) => requestAnimationFrame(() => r())); }

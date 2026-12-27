@@ -139,7 +139,8 @@ export const titleSystem = {
     try { spare = inspectSlot(slot).from === 'bak'; } catch (_) { /* ignore */ }
     if (game.loadSlot(slot)) {
       this._leave(); game.startPlay();
-      if (spare) game.ui.toast('마지막 저장이 깨져 있어 바로 앞의 저장으로 이어 한다.', '', 6000);
+      // 미리 데우기가 덜 끝났으면 화면이 잠시 가려진다: 알림은 걷힌 뒤에
+      if (spare) game.whenShown(() => game.ui.toast('마지막 저장이 깨져 있어 바로 앞의 저장으로 이어 한다.', '', 6000));
     }
   },
   /** 읽을 수 없는 칸: 빈칸처럼 보이지 않게 하고, 남은 글자를 그대로 꺼낼 수 있게 한다. */
