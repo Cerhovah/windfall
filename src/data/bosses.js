@@ -23,6 +23,10 @@ export const BOSS_COMMON = {
   fogWallHeight: 14,
   triggerInset: 3,           // start when the player is this far inside the arena edge
   hudThrottle: 0.08,
+  // 자유 탐험 전용 (이야기 모드는 쓰지 않는다)
+  openPlunge: { mul: 2.0, hpFrac: 0.12, window: 0.5 }, // 내려찍기 상한: 부위 배율 앞 공격력 ×2, 부위 배율까지 곱한 뒤 최대 체력의 12%. window(초) 안의 여러 부위 타격은 한 번으로 친다
+  openBreakGrow: 1.2,        // 붕괴할 때마다 붕괴 한도 ×1.2 (그 싸움 동안)
+  openCoreQuiet: 3.0,        // 뿌리 2단계: 핵이 부서지면 이 시간 동안 새 뿌리 줄기가 솟지 않는다
 };
 
 export const BOSSES = {
@@ -31,7 +35,7 @@ export const BOSSES = {
     id: 'scale', name: "선별관 '저울'", short: '저울', epithet: '선별장', chapter: 2, quest: 'M03',
     arena: { x: -300, z: 330, r: 28 },
     // 자유 탐험: 첫 쉼터(-280, 345)와 선별장 문(-300, 300)이 안개 벽 안에 들지 않게 고원 서쪽으로 옮긴 작은 자리. mark = 도전 표식(자리 중심 기준).
-    open: { name: '저울', epithet: '낙과 들판', level: 5, hp: 1700, dmg: 0.6, hitCap: 30, fanOnce: true, arena: { x: -310, z: 326, r: 19 }, mark: [11, 7] },
+    open: { name: '저울', epithet: '낙과 들판', level: 5, hp: 1700, defense: 40, dmg: 0.6, hitCap: 30, fanOnce: true, arena: { x: -310, z: 326, r: 19 }, mark: [11, 7] },
     hp: 2400, poiseMax: 220, armor: 25, radius: 1.7, height: 4.4, essence: 600, rewardTrait: 'sorting_survivor', // 특성 '선별 생존자'
     walkSpeed: 1.9, turnRate: 1.6,
     phases: [{ id: 1, at: 1.0 }, { id: 2, at: 0.6 }],
@@ -76,7 +80,7 @@ export const BOSSES = {
   neulbom: {
     id: 'neulbom', name: "떠도는 시체 고래 '늘봄'", short: '늘봄', epithet: '소금 갯벌', chapter: 4, quest: 'M09',
     arena: { x: 430, z: 660, r: 45 },
-    open: { name: "시체 고래 '늘봄'", epithet: '소금무덤 해안', level: 9, hp: 2300, dmg: 0.9, arena: { x: 430, z: 660, r: 38 }, mark: [27.7, -13.9] },
+    open: { name: "시체 고래 '늘봄'", epithet: '소금무덤 해안', level: 9, hp: 2300, defense: 25, dmg: 0.9, arena: { x: 430, z: 660, r: 38 }, mark: [27.7, -13.9] },
     hp: 3400, poiseMax: 300, armor: 999, radius: 4.2, height: 7, essence: 0,
     length: 40, turnRate: 0.11, // rad/s, a beached body barely turns
     phases: [{ id: 1, at: 1.0 }, { id: 2, at: 0.5 }],
@@ -131,7 +135,7 @@ export const BOSSES = {
     id: 'minkyu', name: "작황 1위 '탁민규'", short: '탁민규', epithet: '쇠울음 광장', chapter: 6, quest: 'M12',
     arena: { x: 520, z: -220, r: 24 },
     // 자유 탐험: 대장간 화덕(530, -215)이 안개 벽 밖에 남도록 광장 남서쪽의 작은 결투 자리. 2단계 이름표·게이지는 평범한 말로.
-    open: { name: '탁민규', epithet: '쇠울음골', level: 13, hp: 2600, dmg: 1.0, arena: { x: 511, z: -229, r: 16 }, mark: [8.5, 6], progressLabel: '폭주' },
+    open: { name: '탁민규', epithet: '쇠울음골', level: 13, hp: 2600, defense: 25, dmg: 1.0, arena: { x: 511, z: -229, r: 16 }, mark: [8.5, 6], progressLabel: '폭주' },
     hp: 2400, poiseMax: 200, armor: 20, radius: 0.5, height: 1.8, essence: 1000,
     moveSpeed: 4.0, strafeSpeed: 2.6, turnRate: 7,
     phases: [{ id: 1, at: 1.0 }, { id: 2, at: 0.5 }],
@@ -178,8 +182,8 @@ export const BOSSES = {
     id: 'root', name: "마름의 심장 '뿌리'", short: '뿌리', epithet: '깊은목 B4', chapter: 10, quest: 'M22',
     // resolved at runtime from game.sys.abyss.arena(3) (B4 = abyss floor index 3); fallback mirrors abyss FLOORS[3] (GDD 14.4: y = -1000 - 260*3)
     arena: { x: 5, z: -293, r: 36, y: -1780, interior: true, floor: 3 },
-    // 자유 탐험: 단계별 체력 [창, 핵 합계(표시용), 잔향], 핵 하나의 체력, 3단계 글자 탄막(이야기 모드의 '태운 기억 수' 자리에 넣는 값)
-    open: { name: "깊은목의 '뿌리'", epithet: '깊은목 바닥', level: 17, phaseHp: [2800, 2200, 2400], coreHp: 550, dmg: 1.15, hitCap: 46, letters: 4, p2Hint: '핵 넷을 먼저 부숴야 한다 — 줄기는 그동안 다치지 않는다' },
+    // 자유 탐험: 단계별 체력 [창, 핵 합계(표시용), 잔향], 핵 하나의 체력, 무기가 닿는 판정 높이(줄기 판정은 끝이 둥근 긴 통이라 발치에서 1 m 넘게 물러난다: 바닥의 무기가 겉 판에 닿게 낮춘다), 3단계 글자 탄막(이야기 모드의 '태운 기억 수' 자리에 넣는 값)
+    open: { name: "깊은목의 '뿌리'", epithet: '깊은목 바닥', level: 17, phaseHp: [2800, 1640, 2400], coreHp: 410, defense: 0, hitHeight: 2.4, dmg: 1.15, hitCap: 46, letters: 4, p2Hint: '핵 넷을 먼저 부숴야 한다 — 줄기는 그동안 다치지 않는다' },
     hp: 2000, phaseHp: [2000, 2000, 1500], poiseMax: 260, armor: 999, radius: 3.6, height: 14, essence: 0,
     phases: [{ id: 1, name: '창' }, { id: 2, name: '무명' }, { id: 3, name: '잔향' }],
     cooldown: { min: 1.2, max: 2.0 },
