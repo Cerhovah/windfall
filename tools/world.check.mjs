@@ -441,5 +441,49 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   }
 }
 
+// ---- beacons: the ember colour after a reload equals the colour after lighting (systems/bells.js, world/restore.js)
+{
+  const { bellsSystem: BL } = await import('../src/systems/bells.js');
+  const { EventBus } = await import('../src/core/events.js');
+  const { newState } = await import('../src/core/save.js');
+  RM.build();
+  const g = { scene: new THREE.Scene(), events: new EventBus(), restore: RM, sys: {}, mode: 'play', state: null, camera: new THREE.PerspectiveCamera(60, 1.6, 0.3, 5000), renderer: { domElement: { height: 900 } }, settings: {}, time: 0,
+    sky: { hours: 12, day: 1 }, player: { pos: new THREE.Vector3() }, ui: { subtitle() {} }, physics: { addCollider: (c) => c }, addInteractable: (it) => it, flag(k) { return this.state.flags[k]; }, setFlag(k, v = true) { this.state.flags[k] = v; } };
+  BL.init(g);
+  // what the game does on a load: nature.js clears the last game's mask, then bells paints its own
+  const load = (st) => { g.state = st; RM.resetRun(true); BL.onLoad(); };
+  const ember = () => Uint8Array.from({ length: 256 * 256 }, (_, k) => RM.data[k * 4 + 1]);
+  const light = async (n) => {
+    let steps = [], jump = 0, prev = ember(), done = false, busy = 0;
+    BL.light(n).then(() => { done = true; });
+    for (let i = 0; i < 60 * 60 && !(done && !RM.waves.length); i++) {
+      BL.timeline.update(1 / 60); await null; await null; await null;
+      const t = performance.now(); RM.update(1 / 60); steps.push(performance.now() - t);
+      if (i % 6 === 0 || !RM.waves.length !== !busy) { const now = ember(); let d = 0; for (let k = 0; k < now.length; k++) if (Math.abs(now[k] - prev[k]) > 128) d++; jump = Math.max(jump, d); prev = now; }
+      busy = RM.waves.length;
+    }
+    return { sec: steps.length / 60, ms: steps.sort((a, b) => a - b).at(-3), jump };
+  };
+  for (const mode of ['open', 'story']) for (const n of mode === 'open' ? [1, 2, 3, 4, 5] : [1]) {
+    const st = newState('', mode); st.chapter = 12; for (const v of ['yeommak', 'soeul', 'iki']) if (st.trust) st.trust[v] = 5;
+    load(st);
+    ok(ember().every((v) => v === 0), `${mode} beacon ${n}: cold before`);
+    if (mode === 'story') { st.flags['beacon.open.' + n] = true; st.flags['beacon.' + n + '.companion'] = true; }
+    const W = await light(n), after = ember(), T = BL.tower(n);
+    ok(g.flag('beacon.' + n) && [...after].every((v, k) => v === (RM.regionMap[k] === T.region ? 255 : 0)), `${mode} beacon ${n}: once the wave is over its whole region is warm and nothing else`);
+    load(JSON.parse(JSON.stringify(st)));
+    const again = ember(); let differ = 0; for (let k = 0; k < again.length; k++) if (again[k] !== after[k]) differ++;
+    if (mode === 'open') {
+      ok(differ === 0, `open beacon ${n}: the same after a reload (${differ} of 65536 cells differ)`);
+      ok(W.jump < 600, `open beacon ${n}: the colour travels to the edge of the region, no large area changes within a tenth of a second (${W.jump} cells)`);
+      ok(W.ms < 5 && W.sec < 30, `open beacon ${n}: wave step ${W.ms.toFixed(2)} ms, ${W.sec.toFixed(0)} s`);
+    } else {
+      const tx = (k) => Math.hypot(-1024 + ((k % 256) + 0.5) * 8 - T.center.x, -1024 + (((k / 256) | 0) + 0.5) * 8 - T.center.z);
+      ok([...again].every((v, k) => (tx(k) <= 239 ? v === 255 : tx(k) >= 257 ? v === 0 : true)), 'story: after a reload the 240 m around the tower, as before');
+    }
+  }
+  RM.resetRun(true);
+}
+
 console.log(fails ? `FAILED ${fails}` : 'world check OK');
 process.exit(fails ? 1 : 0);
