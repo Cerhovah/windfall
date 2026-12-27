@@ -488,6 +488,48 @@ section('open world: plunge cap');
   }
 }
 
+section('open world: one swing, one blow');
+{
+  const hit = (dmg, poiseDmg, swing) => ({ dmg, poiseDmg, kind: 'light', source: 'player', bossReduced: true, swing });
+  const fresh = (b) => { b.hp = b.hpMax; b.poise = 0; b.broken = false; if ('parryCd' in b) { b.parryCd = 99; b.rollT = 0; } };
+  for (const id of ['scale', 'neulbom']) {
+    const W0 = world({ level: 9, weapon: 'chain', lv: 2, dex: 18 }), b = W0.enter(id), list = targetsOf(b), mul = (t) => t.dmgMul ?? 1;
+    const best = Math.max(...list.map(mul)), up = [...list].sort((p, q) => mul(p) - mul(q));
+    for (const [label, order] of [['weak parts first', up], ['strong parts first', [...up].reverse()]]) {
+      fresh(b); const s = new Set();
+      for (const t of order) t.applyHit(hit(20, 8, s));
+      ok(Math.abs(b.hpMax - b.hp - 20 * best) < 1e-6 && b.poise <= 8 + 1e-6, `${id}: ${list.length} parts in one swing (${label}) take ${(b.hpMax - b.hp).toFixed(1)}, best part ${(20 * best).toFixed(1)}, poise ${b.poise}`);
+      const h1 = b.hp; order[0].applyHit(hit(20, 8, new Set()));
+      ok(Math.abs(h1 - b.hp - 20 * mul(order[0])) < 1e-6, `${id}: the next swing lands in full (${label})`);
+    }
+    fresh(b); for (const t of list) t.applyHit(hit(20, 0, null)); // blows that are not a swing (skills of the voice, contracts) keep adding up
+    ok(b.hpMax - b.hp > 20 * best + 1, `${id}: blows without a swing still add up`);
+    release(W0.S);
+  }
+  { // the real weapon: a chain sweep in front of the scale touches several targets and costs one blow
+    const W0 = world({ level: 5, weapon: 'chain', lv: 4, dex: 18 }), { w } = W0, b = W0.enter('scale'), sw = new Map(), old = b.applyHit;
+    b.applyHit = function (h, part) { const h0 = this.hp, r = old.call(this, h, part), q = sw.get(h.swing) || { n: 0, lost: 0, best: 0 }; q.n++; q.lost += h0 - this.hp; q.best = Math.max(q.best, h.dmg * (part?.dmgMul ?? 1)); sw.set(h.swing, q); return r; };
+    W0.run(14, () => { w.hp = w.hpMax; w.stamina = 100; const d = Math.hypot(b.pos.x - w.pos.x, b.pos.z - w.pos.z); w.input.camYaw = Math.atan2(b.pos.x - w.pos.x, b.pos.z - w.pos.z); w.input.move.y = d > b.radius + 1.4 ? 1 : 0; if (d < b.radius + 1.9) w.input.attackLPressed = true; });
+    const all = [...sw.entries()], many = all.filter(([, q]) => q.n > 1);
+    ok(all.length >= 5 && many.length >= 2 && all.every(([k]) => k instanceof Set), `chain: ${all.length} swings on the scale, ${many.length} touch more than one part`);
+    ok(all.every(([, q]) => q.lost <= q.best + 1e-6), `chain: no swing takes more than its best part (${many.map(([, q]) => q.lost.toFixed(0) + '/' + q.best.toFixed(0)).join(' ')})`);
+    release(W0.S);
+  }
+  { // the cores of the root have their own health: one swing may hurt two of them
+    const W0 = world({ level: 17, weapon: 'chain', lv: 4, dex: 24 }), b = W0.enter('root');
+    b.applyHit({ dmg: b.hp + 1, poiseDmg: 0, kind: 'heavy', bossReduced: true }); W0.run(1.6);
+    const s = new Set(), two = b.cores.slice(0, 2), h0 = two.map((c) => c.hp); for (const c of two) c.applyHit(hit(20, 0, s));
+    ok(two.every((c, i) => c.hp < h0[i]), 'root: one swing hurts two cores');
+    release(W0.S);
+  }
+  { // story mode: every part counts, as before
+    const W0 = world({ mode: 'story', weapon: 'chain', lv: 4, dex: 18 }), b = W0.enter('scale'), list = targetsOf(b), s = new Set(), h0 = b.hp;
+    for (const t of list) t.applyHit(hit(20, 0, s));
+    ok(Math.abs(h0 - b.hp - 20 * list.reduce((q, t) => q + (t.dmgMul ?? 1), 0)) < 1e-6, `story scale: ${list.length} parts in one swing take ${(h0 - b.hp).toFixed(0)}`);
+    release(W0.S);
+  }
+}
+
 section('open world: repeated breaks, cores, label');
 for (const mode of ['open', 'story']) {
   const W0 = world({ mode }); W0.g.setFlag('boss.scale.open', true);

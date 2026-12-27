@@ -615,7 +615,7 @@ class BossBase {
     this.invulnT = 0; this.transT = 0; this.introT = 0; this.brokenT = 0; this.poiseIdle = 0;
     this.redT = 0; this.flashT = 0; this.violetT = 0; this.hitFlashT = 0; this.flinchT = 0; this.flinchCd = 0;
     this.dyingT = 0; this._parriedAt = -9;
-    this.breaks = 0; this._plunge = { t: -9, dmg: 0, poise: 0 };
+    this.breaks = 0; this._plunge = { t: -9, dmg: 0, poise: 0 }; this._swing = { id: null, dmg: 0, poise: 0 };
   }
   get stage() { return this.game.state?.sys?.stage || 1; }
   get player() { return this.game.player; }
@@ -877,6 +877,10 @@ class BossBase {
       const one = this._plungeOnce(dmg, hitPoise);
       if (!one) return { killed: false, broke: false, ignored: true, dmg: 0 };
       dmg = one.dmg; hitPoise = one.poise;
+    } else if (hit.swing && this.openTune) {
+      const one = this._swingOnce(hit.swing, dmg, hitPoise);
+      if (!one) return { killed: false, broke: false, ignored: true, dmg: 0 };
+      dmg = one.dmg; hitPoise = one.poise;
     }
     let broke = false;
     const executing = hit.kind === 'execute';
@@ -914,6 +918,18 @@ class BossBase {
     if (this.time < P.t || this.time - P.t > C.window) { P.t = this.time; P.dmg = 0; P.poise = 0; }
     const cap = Math.min(dmg, this.hpMax * C.hpFrac);
     const d = Math.max(0, cap - P.dmg), q = Math.max(0, poise - P.poise);
+    if (d <= 0 && q <= 0) return null;
+    P.dmg += d; P.poise += q;
+    return { dmg: d, poise: q };
+  }
+  /**
+   * 자유 탐험: 한 번 휘두른 무기가 몸과 접시, 몸통과 지느러미처럼 여러 부위에 닿아도 가장 센 부위 하나의 피해다.
+   * 나중에 닿은 부위가 더 세면 그 차이만 더한다. 더할 것이 없으면 null. swing: 한 번의 휘두름을 가리키는 표(combat이 넘긴다).
+   */
+  _swingOnce(swing, dmg, poise) {
+    const P = this._swing;
+    if (P.id !== swing) { P.id = swing; P.dmg = 0; P.poise = 0; }
+    const d = Math.max(0, dmg - P.dmg), q = Math.max(0, poise - P.poise);
     if (d <= 0 && q <= 0) return null;
     P.dmg += d; P.poise += q;
     return { dmg: d, poise: q };

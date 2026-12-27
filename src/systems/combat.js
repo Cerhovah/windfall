@@ -10,7 +10,8 @@
 //   plungeHit(p, a, radius)   area hit of a plunge attack (player/walker.js) around the landing point; returns the number of enemies hit
 //   weaponSkills(weaponId)    [{ id, name, desc, stamina, cd, active }] — the two skills of a weapon (rest-site picker; active = in use)
 // Hits sent to enemies.applyHit: { dmg (final: back x1.5, counter, boss x0.85 applied), poiseDmg (raw move value),
-//   kind 'light'|'heavy'|'run'|'roll'|'plunge'|'execute', dir, back, counter, source:'player', attacker, bossReduced }.
+//   kind 'light'|'heavy'|'run'|'roll'|'plunge'|'execute', dir, back, counter, source:'player', attacker, bossReduced,
+//   swing (the same object for every target of one swing: in the open world a boss takes one swing once, through its best part) }.
 // hitPlayer returns the player.receiveHit result object { result, dmg }; atk.kind 'bossHeavy' / atk.heavy = heavy boss hit.
 //   atk.proj / atk.projPos (projectile world pos): hit.dir and hit.facingSrc come from the projectile; hit.attacker stays the owner.
 //   A projectile parry does not call enemies.onParried; it gives the owner a small rate-limited poise chip instead.
@@ -438,7 +439,7 @@ export const combatSystem = {
     // bleed pop: 8 % of max HP (boss 4 %), capped at weapon AP x 2.5 so it scales with the build, not with the target's health
     if (pop) dmg += bleedPopDamage(e.hpMax || e.hp || 100, !!e.isBoss, this.weaponAP());
     // dmg is final (back x1.5, counter, boss x0.85 applied here); poiseDmg is the raw move value (receiver applies back x1.5).
-    const hit = { dmg, poiseDmg: r.poise, kind, skill, tier: feelTier(a), dir: _dir.clone(), back, counter: !!a.counter, source: 'player', attacker: p, weaponId: W.id, weaponKind: W.kind, bleedPop: pop, pos: at.clone(), bossReduced: !!e.isBoss };
+    const hit = { dmg, poiseDmg: r.poise, kind, skill, tier: feelTier(a), dir: _dir.clone(), back, counter: !!a.counter, source: 'player', attacker: p, weaponId: W.id, weaponKind: W.kind, bleedPop: pop, pos: at.clone(), bossReduced: !!e.isBoss, swing: a.hitIds || null };
     const res = this._apply(e, hit);
     if (res.ignored || res.parried) { // buried / intro / invulnerable / enemy parry: the receiver plays its own feedback; nothing landed
       this._comboRestore(comboPrev);
