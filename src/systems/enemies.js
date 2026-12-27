@@ -30,8 +30,8 @@ export const FLASH_LEAD = 0.40;
 const LUNGE_DIST = 2.5;
 /** 예상 접촉을 잴 때 믿는 플레이어 속도의 상한(전력 질주). 구르기는 잠깐이라 속도로 치지 않는다. */
 const CLOSE_MAX = 6.8;
-/** 닿을 길이 없는 상대(자유 탐험): 이만큼 나아가지 못하면(초) 물러나 r 거리에서 지켜본다. 플레이어가 moved(m)만큼 움직이거나 retry(초)가 지나면 다시 다가간다. */
-const NOWAY = { after: 4, r: [6, 8], moved: 2.5, retry: 14, again: 2 };
+/** 닿을 길이 없는 상대(자유 탐험): 이만큼 나아가지 못하면(초) 물러나 r 거리에서 지켜본다. 플레이어가 moved(m)만큼 움직이거나 retry(초)가 지나면 다시 다가간다. back: 가장 가까웠던 때보다 이만큼(m) 멀어졌으면 거기서부터 새로 잰다. */
+const NOWAY = { after: 4, r: [6, 8], moved: 2.5, retry: 14, again: 2, back: 3 };
 const MELEE_KINDS = new Set(['light', 'heavy', 'run', 'roll', 'plunge', 'counter', 'charge', 'melee']);
 
 const _m = new THREE.Matrix4(), _ml = new THREE.Matrix4(), _q = new THREE.Quaternion(), _eu = new THREE.Euler();
@@ -733,7 +733,7 @@ export const enemiesSystem = {
     if (s.elite && (s.alive ?? 1) <= 0) { s.alive = null; s.kind = null; s.dead = false; s.gen++; }
     const rng = mulberry(hashStr(s.id + ':' + s.gen));
     const open = isOpen(g), table = zoneTable(s, open);
-    if (open && s.kind && !this.kindRoom(s.kind)) { if (s.alive !== s.n || s.eliteDead) return; s.kind = null; } // 손대지 않은 무리만 종류를 다시 고른다
+    if (open && s.kind && !this.kindRoom(s.kind)) { if (s.alive !== s.n || s.eliteDead) return; s.kind = null; s.eliteGen = undefined; } // 손대지 않은 무리만 종류를 다시 고른다. 접사는 종류를 가리므로(affixAllowed) 다시 굴린다
     if (!s.kind) {
       let k = pickKind(table, night, rng);
       if (open && !this.kindRoom(k)) {
@@ -2479,6 +2479,7 @@ export const enemiesSystem = {
     const perch = !this.game.physics?.interior && p.pos.y - terrainHeight(p.pos.x, p.pos.z) > 1; // 바위·지붕처럼 지면이 아닌 곳에 서 있다
     const high = pd < e.strafeR + 1 && (dy > e.height + (perch ? 0.5 : lim) || dy < -0.9 - lim);
     if (!high && pd < e.wayBest - 0.5) { e.wayBest = pd; e.wayT = 0; return false; }
+    if (pd > e.wayBest + NOWAY.back) e.wayBest = pd; // 제자리로 돌아갔다가 다시 온 것, 멀리 밀려난 것: 예전에 붙었던 거리와 견주면 멀쩡히 걸어오는 중에도 '나아가지 못한다'가 된다
     if (high || e.state === 'chase') e.wayT += dt;
     else if ((e.state === 'engage' || e.wantIn) && !ST.segClear(this.game.physics, e.pos.x, e.pos.y + 0.7, e.pos.z, p.pos.x, p.pos.y + 0.7, p.pos.z)) e.wayT += dt;
     else e.wayT = Math.max(0, e.wayT - dt * 0.25);
@@ -2602,7 +2603,7 @@ export const enemiesSystem = {
       if (a.feint && e.atkT >= wu * TACTICS.feintAt) { this._cancelFeint(e, a); return out; }
       if (a.tells.redGrain) e.fx.red = Math.min(1, e.atkK * 1.6);
       if (a.tells.flash && !e.flashDone && e.atkT >= (e.flashAt ?? wu - FLASH_LEAD)) { e.flashDone = true; e.flashAt = e.atkT; e.fx.flash = 1; this._snd('tellFlash', e, 0.8); }
-      if (a.proj && !e.warned && e.atkT >= wu - 0.4) { e.warned = true; this._snd('windup', e, this._onScreen(e) ? 0.6 : 1); } // 쏘기 0.4초 전의 소리: 화면 밖에서도 알 수 있게
+      if (a.proj && !e.warned && e.atkT >= wu - 0.4) { e.warned = true; this._snd(a.proj.warn, e, this._onScreen(e) ? 0.6 : 1); } // 쏘기 0.4초 전의 소리: 화면 밖에서도 알 수 있게. 섬광 소리('접촉 0.40초 전')와는 다른 소리여야 한다
       if (e.atkT >= wu) {
         e.atkPhase = 'active'; e.atkT = 0; e.atkK = 0;
         if (a.proj) this._shoot(e, a, p);
@@ -2795,7 +2796,7 @@ export const enemiesSystem = {
   _startPull(e, a) {
     const p = this.game.player, d = hyp(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
     if (d <= a.pull.to + 0.2) return;
-    this.pull = { e, id: e.id, to: a.pull.to, t: a.pull.t, v: (d - a.pull.to) / a.pull.t, chain: !!a.proj };
+    this.pull = { e, id: e.id, to: a.pull.to, t: a.pull.t, v: (d - a.pull.to) / a.pull.t, far: d + 2, chain: !!a.proj };
     this.game.events?.emit('enemy:pull', { enemy: e, id: a.id, t: a.pull.t });
   },
   _pullUpdate(dt, p) {
@@ -2803,7 +2804,7 @@ export const enemiesSystem = {
     q.t -= dt;
     if (!e.inUse || !e.alive || e.id !== q.id || q.t < -0.05 || p.state === 'dead' || p.state === 'dodge' || p.state === 'air' || (p.lockReason && p.lockReason !== 'grab') || !this._playing) { this.pull = null; return; }
     const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d = hyp(dx, dz), s = Math.min(d - q.to, q.v * dt);
-    if (!(s > 0)) { this.pull = null; return; }
+    if (!(s > 0) || d > q.far) { this.pull = null; return; } // 다 왔거나, 그 사이 다른 곳으로 옮겨졌다(빠른 이동)
     const x = p.pos.x + dx / d * s, z = p.pos.z + dz / d * s;
     const y = ph?.groundAt ? ph.groundAt(x, z, p.pos.y + 0.6, 0.6).y : p.pos.y;
     if (y - p.pos.y > 0.6 || p.pos.y - y > 1.2 || !ST.segClear(ph, p.pos.x, p.pos.y + 0.9, p.pos.z, x, y + 0.9, z, PLAYER_R)) { this.pull = null; return; }

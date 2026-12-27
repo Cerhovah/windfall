@@ -265,12 +265,12 @@ for (const def of Object.values(ENEMIES)) {
 // ---------------------------------------------------------------- 원거리 공격 · 숨은 우두머리(자유 탐험 전용)
 /**
  * 원거리 공격. def.attacks에는 넣지 않는다: 이야기 모드의 공격 선택(pickAttack)이 달라지면 안 된다. enemies._tryShot만 읽는다.
- * proj: {speed(m/s), look, r(반지름), life(초), lead(플레이어 움직임을 얼마나 앞서 겨누는가), arc(중력 m/s², 있으면 포물선)}
+ * proj: {speed(m/s), look, warn(쏘기 0.4초 전의 소리 이름. 섬광 소리와 달라야 한다), r(반지름), life(초), lead(플레이어 움직임을 얼마나 앞서 겨누는가), arc(중력 m/s², 있으면 포물선)}
  * 규칙: 튕겨낼 수 있다 · 무리에 쏘는 이는 하나 · 공격권을 쓴다 · 플레이어가 몰린 동안에는 쏘지 않는다 · 쏘기 0.4초 전에 소리가 난다.
  */
 export const RANGED = {
-  hunter: fillAttack({ id: 'h_throw', windup: 0.7, active: 0.1, recovery: 0.6, dmg: 16, poiseDmg: 10, armor: 0, range: 16, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'throw', minRange: 6, reach: 16, cooldown: 5.5, proj: { speed: 14, look: 'iron', r: 0.2, life: 1.6, lead: 0.75 } }),
-  crab: fillAttack({ id: 'spit', windup: 0.8, active: 0.12, recovery: 0.7, dmg: 11, poiseDmg: 8, armor: 0, range: 11, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'spit', minRange: 5, reach: 11, cooldown: 6.5, proj: { speed: 9, look: 'brine', r: 0.26, life: 2, lead: 0.6, arc: 14 } }),
+  hunter: fillAttack({ id: 'h_throw', windup: 0.7, active: 0.1, recovery: 0.6, dmg: 16, poiseDmg: 10, armor: 0, range: 16, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'throw', minRange: 6, reach: 16, cooldown: 5.5, proj: { speed: 14, look: 'iron', warn: 'swap', r: 0.2, life: 1.6, lead: 0.75 } }),
+  crab: fillAttack({ id: 'spit', windup: 0.8, active: 0.12, recovery: 0.7, dmg: 11, poiseDmg: 8, armor: 0, range: 11, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'spit', minRange: 5, reach: 11, cooldown: 6.5, proj: { speed: 9, look: 'brine', warn: 'wetDrag', r: 0.26, life: 2, lead: 0.6, arc: 14 } }),
 };
 /** 되돌려 보낸 투사체: 원래 피해의 1.5배, 강인도 피해 34 */
 export const REFLECT = { dmgMul: 1.5, poiseDmg: 34 };
@@ -304,8 +304,8 @@ export const SIGNATURES = {
   boss03: {
     kind: 'hunter', main: 'sig_chain', // 느린 사슬: 맞으면 끌려간다
     attacks: [
-      { id: 'sig_chain', windup: 1.0, active: 0.6, recovery: 0.35, dmg: 14, poiseDmg: 14, armor: 14, range: 8, arc: 30, unparryable: false, tells: flash, tags: ['ranged', 'sig'], pose: 'throw', minRange: 2.6, reach: 8, weight: 3.4, cooldown: 8, next: 'h_light1', needHit: true, proj: { speed: 15, look: 'chain', r: 0.3, life: 0.58, lead: 0.5 }, pull: { to: 2.0, t: 0.45 } },
-      { id: 'sig_chain2', windup: 0.7, active: 0.6, recovery: 0.5, dmg: 14, poiseDmg: 14, armor: 14, range: 8, arc: 30, unparryable: false, tells: flash, tags: ['ranged', 'sig'], pose: 'throw', reach: 9, followOnly: true, next: 'h_light1', needHit: true, proj: { speed: 15, look: 'chain', r: 0.3, life: 0.58, lead: 0.5 }, pull: { to: 2.0, t: 0.45 } },
+      { id: 'sig_chain', windup: 1.0, active: 0.6, recovery: 0.35, dmg: 14, poiseDmg: 14, armor: 14, range: 8, arc: 30, unparryable: false, tells: flash, tags: ['ranged', 'sig'], pose: 'throw', minRange: 2.6, reach: 8, weight: 3.4, cooldown: 8, next: 'h_light1', needHit: true, proj: { speed: 15, look: 'chain', warn: 'swap', r: 0.3, life: 0.58, lead: 0.5 }, pull: { to: 2.0, t: 0.45 } },
+      { id: 'sig_chain2', windup: 0.7, active: 0.6, recovery: 0.5, dmg: 14, poiseDmg: 14, armor: 14, range: 8, arc: 30, unparryable: false, tells: flash, tags: ['ranged', 'sig'], pose: 'throw', reach: 9, followOnly: true, next: 'h_light1', needHit: true, proj: { speed: 15, look: 'chain', warn: 'swap', r: 0.3, life: 0.58, lead: 0.5 }, pull: { to: 2.0, t: 0.45 } },
     ],
     phase2: { sig_chain: { missNext: 'sig_chain2' } },
   },
@@ -367,19 +367,21 @@ export const UI_TEXT = {
 // 새 구역은 반드시 맨 뒤에 붙인다: 앞에 끼우면 20 m 이격 검사 때문에 뒤 구역의 지점이 밀린다.
 export const SPAWN_ZONES = [
   // 0 낙과 들판 — 착지점 주변은 첫 전투 연출이 직접 스폰한다
+  // open의 밤 가중치: 밤에는 쭉정이 무리가 하나씩 커지므로(groupSize) 가중치를 낮춰야 비율이 낮과 같이 65%에 머문다
   { id: 'f0a', region: 0, x: -370, z: 410, r: 55, n: 3, table: [['chaff', 3, 4], ['unripe', 1, 1.5]],
-    open: [['chaff', 2, 2.6], ['unripe', 1.5, 2.2]] },
+    open: [['chaff', 2, 2], ['unripe', 1.5, 2]] },
   { id: 'f0b', region: 0, x: -440, z: 530, r: 70, n: 4, table: [['chaff', 3, 4], ['shell', 1, 0.8], ['unripe', 1, 1.5]],
-    open: [['chaff', 1.1, 1.5], ['shell', 1.6, 1.6], ['unripe', 1.5, 1.8]] },
+    open: [['chaff', 1.1, 1.1], ['shell', 1.6, 2.6], ['unripe', 1.5, 1.2]] },
   { id: 'f0c', region: 0, x: -630, z: 420, r: 80, n: 4, table: [['chaff', 2, 3], ['shell', 2, 1.5]],
-    open: [['chaff', 1, 1.4], ['shell', 2, 1.8], ['unripe', 1, 1.4]] },
+    open: [['chaff', 1, 1], ['shell', 2, 3], ['unripe', 1, 0.8]] },
   { id: 'f0d', region: 0, x: -470, z: 770, r: 70, n: 3, table: [['unripe', 2, 2.5], ['chaff', 2, 3]],
-    open: [['unripe', 2.4, 2.8], ['chaff', 1.6, 2]] },
-  { id: 'f0e', region: 0, x: -745, z: 395, r: 45, n: 2, table: [['shell', 2, 1.5], ['chaff', 1, 2]] },
+    open: [['unripe', 2.4, 2.4], ['chaff', 1.6, 1.7]] },
+  { id: 'f0e', region: 0, x: -745, z: 395, r: 45, n: 2, table: [['shell', 2, 1.5], ['chaff', 1, 2]],
+    open: [['shell', 2, 2.4], ['chaff', 1, 1]] },
   { id: 'f0f', region: 0, x: -250, z: 530, r: 80, n: 3, table: [['chaff', 2, 3], ['unripe', 1, 1.5]],
-    open: [['chaff', 1.5, 2], ['unripe', 1.2, 1.7]] },
+    open: [['chaff', 1.5, 1.7], ['unripe', 1.2, 1.7]] },
   { id: 'f0g', region: 0, x: -520, z: 330, r: 70, n: 3, table: [['chaff', 2, 3], ['shell', 1, 0.8]],
-    open: [['chaff', 1.2, 1.6], ['shell', 1.4, 1.4], ['unripe', 1, 1.3]] },
+    open: [['chaff', 1.2, 1.1], ['shell', 1.4, 2.4], ['unripe', 1, 0.8]] },
   // 1 소금무덤 해안
   { id: 'c1a', region: 1, x: 500, z: 540, r: 70, n: 4, table: [['crab', 3, 2.5], ['unripe', 1, 1.5], ['chaff', 0.6, 1.2]] },
   { id: 'c1b', region: 1, x: 660, z: 330, r: 60, n: 3, table: [['crab', 2, 2], ['shell', 1, 0.8]] },

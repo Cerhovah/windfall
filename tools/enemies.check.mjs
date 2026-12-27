@@ -16,6 +16,7 @@ import { EventBus } from '../src/core/events.js';
 import { Walker } from '../src/player/walker.js';
 import { physics } from '../src/world/physicsWorld.js';
 import { bake, height, regionAt, normal } from '../src/world/heightfield.js';
+import { hasSfx } from '../src/audio/sfxbank.js';
 
 let fails = 0, passes = 0;
 const ok = (c, msg) => { if (c) passes++; else { fails++; console.log('  FAIL', msg); } };
@@ -1477,7 +1478,7 @@ section('자유 탐험 구역 표');
   for (let r = 0; r < 6; r++) {
     const a = mix(r, false, false), b = mix(r, true, false), an = mix(r, false, true), bn = mix(r, true, true);
     console.log(`  지역 ${r}: 쭉정이 ${(a.share * 100).toFixed(0)}% → ${(b.share * 100).toFixed(0)}% (밤 ${(an.share * 100).toFixed(0)}% → ${(bn.share * 100).toFixed(0)}%) · 지역 경험치 ${((b.xp / a.xp - 1) * 100).toFixed(1)}% (밤 ${((bn.xp / an.xp - 1) * 100).toFixed(1)}%)`);
-    ok(b.share <= (r === 0 ? 0.65 : 0.5) + 1e-9, `지역 ${r} 쭉정이 비율 ${(b.share * 100).toFixed(1)}%`);
+    for (const [when, q] of [['낮', b], ['밤', bn]]) ok(q.share <= (r === 0 ? 0.65 : 0.5) + 1e-9, `지역 ${r} ${when} 쭉정이 비율 ${(q.share * 100).toFixed(1)}%`);
     ok(Math.abs(b.xp / a.xp - 1) <= 0.15 && Math.abs(bn.xp / an.xp - 1) <= 0.15, `지역 ${r} 경험치 총량은 지금과 15% 안`);
   }
   for (const z of SPAWN_ZONES) {
@@ -1518,6 +1519,14 @@ section('자유 탐험 구역 표');
   ['chaff', 'unripe', 'shell', 'crab', 'mole'].forEach((k, i) => E.spawn(k, p.pos.x + 30 + i * 2, p.pos.z, { noBurrow: true }));
   E._realize(sA, false); ok(!sA.realized && !sA.kind, '종류 다섯이 차 있으면 새 종류 무리는 기다린다');
   E.despawn(E.ents.find((e) => e.kind === 'crab')); E._realize(sA, false); ok(sA.realized && (sA.kind === 'pilgrim' || sA.kind === 'backwalker'), '자리가 나면 나온다: ' + sA.kind);
+  // 종류를 다시 고르면 접사도 다시 굴린다: 앞 종류의 접사가 새 종류에 붙지 않는다(껍데기 병사에게 철갑·보호막은 겹치지 않는다)
+  {
+    const sB = E.sites.find((s) => s.zone === 'f0e'); E.onNewGame({}); p.teleport(sB.x + 60, undefined, sB.z);
+    sB.kind = 'hunter'; sB.n = sB.alive = 1; sB.eliteGen = sB.gen; sB.eliteAfx = ['plate', 'swift'];
+    ['chaff', 'unripe', 'shell', 'crab', 'mole'].forEach((k, i) => E.spawn(k, p.pos.x + 30 + i * 2, p.pos.z, { noBurrow: true }));
+    E._realize(sB, false);
+    ok(sB.realized && sB.kind !== 'hunter' && !(sB.eliteAfx || []).includes('plate') && sB.members.every((e) => e.affixes.every((id) => affixAllowed(e.def, id))), '다시 고른 종류에 앞 종류의 접사가 남지 않는다: ' + sB.kind + ' ' + (sB.eliteAfx || []).join());
+  }
   game.state.mode = mode0; game.sky.day = day0; game.sky.hours = hr0; E.onNewGame({}); E.despawnAll();
 }
 
@@ -1560,6 +1569,17 @@ section('닿을 수 없는 상대 (자유 탐험)');
   // 플레이어가 내려와 움직이면 곧바로 다시 다가간다
   physics.removeCollider(rock); p.pos.set(HX + 6, physics.groundAt(HX + 6, HZ, 9999).y, HZ); rs.e.awareT = 0; E.update(1 / 60, game);
   ok(rs.e.state === 'chase', '움직이면 다시 쫓는다: ' + rs.e.state);
+  // 싸우다가 제자리로 돌아갔던(또는 멀리 밀려난) 적이 다시 온다. 플레이어는 그 자리에 있다: 걸어오는 도중에 멈춰 서면 안 된다
+  for (const kind of ['chaff', 'crab', 'shell', 'pilgrim']) {
+    E.despawnAll(); E._endFight(); E.tokens.clear(); put(gy);
+    const e = E.spawn(kind, HX, HZ + 5, { aggro: true, noBurrow: true, affixes: false }); let held = 0, near = 99;
+    for (let t = 0; t < 30; t += 1 / 60) {
+      p.pos.set(HX, gy, HZ); p.hp = p.hpMax; p.iframe = 1; e.awareT = 0;
+      if (Math.abs(t - 8) < 1 / 120) { near = Math.min(...[near, e.wayBest]); E._toReturn(e); e.pos.set(HX, physics.groundAt(HX, HZ + 20, 9999).y, HZ + 20); e.home.copy(e.pos); E._aggro(e); }
+      E.update(1 / 60, game); if (e.state === 'hold') held++;
+    }
+    ok(near < 5 && held === 0 && Math.hypot(e.pos.x - HX, e.pos.z - HZ) < 6, `${kind}: 돌아갔다가 다시 온 적은 끝까지 걸어온다 (멈춘 ${(held / 60).toFixed(1)}초)`);
+  }
   // 벽 너머(ㄷ자로 막힌 곳): 밀지 않는다
   const walls = [];
   for (let i = -8; i <= 8; i++) walls.push(physics.addCollider({ type: 'cyl', x: HX + i * 1.2, z: HZ + 2.6, r: 0.8, y0: gy - 3, y1: gy + 5, walkable: false }));
@@ -1592,8 +1612,12 @@ const flatSite = (() => { // 둘레 20 m가 가장 평평한 곳
   E.spawning = false; game.sky.hours = 12; game.sys.director = undefined; game.state.mode = 'open'; game.time = 0;
   let now = 0, hitAt = -1, flashAt = -1, soundAt = -1, shotAt = -1, answer = 'hit', atks = [];
   game.sys.combat = { hitPlayer(e, atk) { atks.push(atk); if (hitAt < 0) hitAt = now; return { result: answer }; } };
-  events.on('enemy:sfx', (d) => { if (d.name === 'tellFlash' && flashAt < 0) flashAt = now; if (d.name === 'windup') soundAt = now; });
+  events.on('enemy:sfx', (d) => { if (d.name === 'tellFlash' && flashAt < 0) flashAt = now; if (shotAt < 0 && (d.name === 'swap' || d.name === 'wetDrag')) soundAt = now; });
   events.on('enemy:shot', () => { shotAt = now; });
+  // 쏘기 전의 소리는 섬광 소리('접촉 0.40초 전')와 달라야 한다. windup은 이름만 다르고 tellFlash와 같은 소리다(audio/sfxbank.js).
+  const PROJ = [...Object.values(RANGED), ...Object.values(SIGNATURES).flatMap((S) => S.attacks)];
+  for (const a of PROJ) if (a.proj) ok(hasSfx(a.proj.warn) && !['tellFlash', 'windup', 'tellDrum', 'unparryable'].includes(a.proj.warn), `${a.id}: 쏘기 전 소리 ${a.proj.warn}`);
+  for (const a of PROJ) if (a.howl) ok(hasSfx(a.howl), `${a.id}: ${a.howl}`);
   const reset = () => { E.despawnAll(); E._endFight(); E.tokens.clear(); p.pos.set(HX, gy(HX, HZ), HZ); p.vel.set(0, 0, 0); p.setState('idle'); p.hp = p.hpMax; p.iframe = 0; now = 0; hitAt = flashAt = soundAt = shotAt = -1; atks = []; answer = 'hit'; };
   // 한 번 쏘게 하고 끝까지 본다. sp: 플레이어가 다가가는(+)/물러나는(-) 속도, side: 옆걸음
   const shoot = (kind, d0, sp = 0, side = 0, sec = 4, tick) => {
@@ -1734,6 +1758,8 @@ section('숨은 우두머리의 고유 공격');
     game.sys.combat = { hitPlayer: () => ({ result: 'dodge' }) }; e = act('boss03', 'hunter', 'sig_chain', 7); run(e, 1.9); ok(!E.pull && !starts.h_light1, '피하면 끌려가지도 이어지지도 않는다'); game.sys.combat = res0; }
   // 끌려가다가 벽·낭떠러지에서 멈춘다
   { const e = act('boss03', 'hunter', 'sig_chain', 7); let w = null; run(e, 2, false, () => { if (E.pull && !w) w = physics.addCollider({ type: 'cyl', x: HX, z: HZ + 3, r: 1, y0: gy(HX, HZ) - 3, y1: gy(HX, HZ) + 6, walkable: false }); }); ok(w && p.pos.z < HZ + 1.8, '벽에 막히면 멈춘다'); if (w) physics.removeCollider(w); }
+  // 끌려가는 사이에 다른 곳으로 옮겨지면(빠른 이동) 그 자리에서 끌리지 않는다
+  { const e = act('boss03', 'hunter', 'sig_chain', 7); let at = null; run(e, 2, false, () => { if (E.pull && !at) { p.pos.set(HX, gy(HX, HZ - 60), HZ - 60); at = p.pos.z; } }); ok(at !== null && !E.pull && Math.abs(p.pos.z - at) < 0.1, '옮겨지면 사슬이 풀린다: ' + (at === null ? '-' : (p.pos.z - at).toFixed(2) + ' m')); }
   // 발구름: 고리 안은 맞고 밖은 맞지 않는다, 뛰면 피한다, 신호는 1.0초
   { let e = act('boss04', 'deer', 'sig_stomp', 4.8); run(e, 1.3); ok(hits.sig_stomp === 1 && minLead.sig_stomp >= 0.98, `발구름: 4.8 m는 맞는다, 신호 ${(minLead.sig_stomp || 0).toFixed(2)}초`);
     e = act('boss04', 'deer', 'sig_stomp', 5.2); run(e, 1.3); ok(!hits.sig_stomp, '5.2 m는 맞지 않는다');
