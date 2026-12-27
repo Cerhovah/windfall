@@ -211,7 +211,8 @@ export const ENEMIES = {
     attacks: hunterMoves(),
   },
   backwalker: {
-    id: 'backwalker', name: '거꾸로 걷는 것', grade: '중품', model: 'backwalker', regions: [], second: true,
+    // regions는 비워 둔다(이야기·길가 무리는 부르지 않는다). openRegions: 자유 탐험의 들판 구역 표에만 나오는 지역.
+    id: 'backwalker', name: '거꾸로 걷는 것', grade: '중품', model: 'backwalker', regions: [], openRegions: [3, 5], second: true,
     hp: 120, atk: 20, poiseMax: 50, armor: 10, speed: 2.4, walk: 1.2, essence: 50,
     sense: { sound: 1.4, soundOnly: true }, radius: 0.45, height: 1.95, group: [1, 1], leash: 40, turn: 3, backward: true, pool: 3,
     desc: '등을 앞으로 하고 다가와 몸을 비틀며 친다.',
@@ -246,18 +247,101 @@ export function resolveKind(kind) {
 }
 
 // index attacks by id and fill derived fields
+function fillAttack(a) {
+  a.tells = a.tells || {};
+  a.move = a.move || { dist: 0, t: 0.1 };
+  a.tags = a.tags || [];
+  a.reach = a.reach ?? (a.range + (a.move.dist || 0) * 0.7);
+  a.minRange = a.minRange ?? 0;
+  a.cooldown = a.cooldown ?? 0;
+  a.weight = a.weight ?? 1;
+  return a;
+}
 for (const def of Object.values(ENEMIES)) {
   def.attackById = {};
-  for (const a of def.attacks) {
-    a.tells = a.tells || {};
-    a.move = a.move || { dist: 0, t: 0.1 };
-    a.tags = a.tags || [];
-    a.reach = a.reach ?? (a.range + (a.move.dist || 0) * 0.7);
-    a.minRange = a.minRange ?? 0;
-    a.cooldown = a.cooldown ?? 0;
-    a.weight = a.weight ?? 1;
-    def.attackById[a.id] = a;
-  }
+  for (const a of def.attacks) def.attackById[fillAttack(a).id] = a;
+}
+
+// ---------------------------------------------------------------- 원거리 공격 · 숨은 우두머리(자유 탐험 전용)
+/**
+ * 원거리 공격. def.attacks에는 넣지 않는다: 이야기 모드의 공격 선택(pickAttack)이 달라지면 안 된다. enemies._tryShot만 읽는다.
+ * proj: {speed(m/s), look, warn(쏘기 0.4초 전의 소리 이름. 섬광 소리와 달라야 한다), r(반지름), life(초), lead(플레이어 움직임을 얼마나 앞서 겨누는가), arc(중력 m/s², 있으면 포물선)}
+ * 규칙: 튕겨낼 수 있다 · 무리에 쏘는 이는 하나 · 공격권을 쓴다 · 플레이어가 몰린 동안에는 쏘지 않는다 · 쏘기 0.4초 전에 소리가 난다.
+ */
+export const RANGED = {
+  hunter: fillAttack({ id: 'h_throw', windup: 0.7, active: 0.1, recovery: 0.6, dmg: 16, poiseDmg: 10, armor: 0, range: 16, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'throw', minRange: 6, reach: 16, cooldown: 5.5, proj: { speed: 14, look: 'iron', warn: 'swap', r: 0.2, life: 1.6, lead: 0.75 } }),
+  crab: fillAttack({ id: 'spit', windup: 0.8, active: 0.12, recovery: 0.7, dmg: 11, poiseDmg: 8, armor: 0, range: 11, arc: 30, unparryable: false, tells: flash, tags: ['ranged'], pose: 'spit', minRange: 5, reach: 11, cooldown: 6.5, proj: { speed: 9, look: 'brine', warn: 'wetDrag', r: 0.26, life: 2, lead: 0.6, arc: 14 } }),
+};
+/** 되돌려 보낸 투사체: 원래 피해의 1.5배, 강인도 피해 34 */
+export const REFLECT = { dmgMul: 1.5, poiseDmg: 34 };
+
+/**
+ * 숨은 우두머리의 고유 공격. enemies.spawn(kind, x, z, {signature: 탐험 장소 id})로 고른다. 모르는 id나 종류가 다르면 무시한다(지금까지와 같다).
+ * 개체마다 공격 목록을 따로 든다(e.attacks·e.attackById). 체력이 절반이 되면 한 번 포효하고 list2로 바뀐다:
+ * 고유 공격의 가중치 두 배, 재사용 간격 0.8배, 그리고 phase2의 이어지는 동작이 붙는다.
+ * live: 이동이 짧아도 접촉 시각을 매 프레임 다시 잰다. missNext: 빗나갔을 때 이어지는 공격.
+ */
+export const SIG_PHASE = { at: 0.5, roar: 1.0, cdMul: 0.8, weightMul: 2 };
+export const SIGNATURES = {
+  boss01: {
+    kind: 'shell', main: 'sig_adv1', // 밀고 들어오는 삼연격
+    attacks: [
+      { id: 'sig_adv1', windup: 0.7, active: 0.18, recovery: 0.2, dmg: 17, poiseDmg: 14, armor: 24, range: 2.2, arc: 140, unparryable: false, tells: flash, move: { dist: 1.7, t: 0.18 }, live: true, tags: ['weapon', 'sig'], pose: 'sweep', next: 'sig_adv2', reach: 4.6, weight: 3.4, cooldown: 7 },
+      { id: 'sig_adv2', windup: 0.5, active: 0.18, recovery: 0.25, dmg: 17, poiseDmg: 14, armor: 24, range: 2.2, arc: 140, unparryable: false, tells: flash, move: { dist: 1.7, t: 0.18 }, live: true, tags: ['weapon', 'sig'], pose: 'sweep', mirror: true, next: 'sig_adv3', reach: 5, followOnly: true },
+      { id: 'sig_adv3', windup: 0.8, active: 0.18, recovery: 1.1, dmg: 26, poiseDmg: 30, armor: 30, range: 2.3, arc: 60, unparryable: false, tells: flash, move: { dist: 2.0, t: 0.18 }, live: true, tags: ['weapon', 'sig'], pose: 'overhead', reach: 5, followOnly: true, knockdown: true },
+      { id: 'sig_adv4', windup: 0.6, active: 0.18, recovery: 1.0, dmg: 18, poiseDmg: 15, armor: 24, range: 2.5, arc: 300, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.18 }, tags: ['weapon', 'sig'], pose: 'sweep', reach: 5, followOnly: true },
+    ],
+    phase2: { sig_adv3: { recovery: 0.3, next: 'sig_adv4' } },
+  },
+  boss02: {
+    kind: 'crab', main: 'sig_rush', // 옆으로 8 m 돌진. 벽에 부딪히면 뒤집힌다
+    attacks: [
+      { id: 'sig_rush', windup: 0.9, active: 1.0, recovery: 0.9, dmg: 22, poiseDmg: 26, armor: 60, range: 1.4, arc: 160, unparryable: false, tells: flash, move: { dist: 8, t: 1.0 }, crash: true, tags: ['charge', 'sig'], pose: 'rush', minRange: 2.6, reach: 9, weight: 5, cooldown: 7, knockdown: true },
+      { id: 'sig_rush2', windup: 0.75, active: 1.0, recovery: 1.1, dmg: 22, poiseDmg: 26, armor: 60, range: 1.4, arc: 160, unparryable: false, tells: flash, move: { dist: 8, t: 1.0 }, crash: true, tags: ['charge', 'sig'], pose: 'rush', reach: 12, followOnly: true, knockdown: true },
+    ],
+    phase2: { sig_rush: { recovery: 0.35, next: 'sig_rush2' } },
+  },
+  boss03: {
+    kind: 'hunter', main: 'sig_chain', // 느린 사슬: 맞으면 끌려간다
+    attacks: [
+      { id: 'sig_chain', windup: 1.0, active: 0.6, recovery: 0.35, dmg: 14, poiseDmg: 14, armor: 14, range: 8, arc: 30, unparryable: false, tells: flash, tags: ['ranged', 'sig'], pose: 'throw', minRange: 2.6, reach: 8, weight: 3.4, cooldown: 8, next: 'h_light1', needHit: true, proj: { speed: 15, look: 'chain', warn: 'swap', r: 0.3, life: 0.58, lead: 0.5 }, pull: { to: 2.0, t: 0.45 } },
+      { id: 'sig_chain2', windup: 0.7, active: 0.6, recovery: 0.5, dmg: 14, poiseDmg: 14, armor: 14, range: 8, arc: 30, unparryable: false, tells: flash, tags: ['ranged', 'sig'], pose: 'throw', reach: 9, followOnly: true, next: 'h_light1', needHit: true, proj: { speed: 15, look: 'chain', warn: 'swap', r: 0.3, life: 0.58, lead: 0.5 }, pull: { to: 2.0, t: 0.45 } },
+    ],
+    phase2: { sig_chain: { missNext: 'sig_chain2' } },
+  },
+  boss04: {
+    kind: 'deer', main: 'sig_stomp', // 붉은 발구름 고리 5 m
+    attacks: [
+      { id: 'sig_stomp', windup: 1.0, active: 0.15, recovery: 0.95, dmg: 24, poiseDmg: 34, armor: 40, range: 5, aoeR: 5, arc: 360, unparryable: true, tells: red, tags: ['ring', 'sig'], pose: 'stomp', reach: 5.4, weight: 3, cooldown: 7, knockdown: true },
+      { id: 'sig_stomp2', windup: 1.0, active: 0.15, recovery: 1.1, dmg: 24, poiseDmg: 34, armor: 40, range: 5, aoeR: 5, arc: 360, unparryable: true, tells: red, tags: ['ring', 'sig'], pose: 'stomp', reach: 9, followOnly: true, knockdown: true },
+    ],
+    phase2: { sig_stomp: { recovery: 0.3, next: 'sig_stomp2' } },
+  },
+  boss05: {
+    kind: 'wolf', main: 'sig_howl', // 울부짖고 두 번 뛰어든다
+    attacks: [
+      { id: 'sig_howl', windup: 1.1, active: 0.32, recovery: 0.25, dmg: 18, poiseDmg: 16, armor: 20, range: 1.5, arc: 90, unparryable: false, tells: flash, move: { dist: 4.6, t: 0.32 }, tags: ['leap', 'sig'], pose: 'howl', howl: 'wolfHowl', minRange: 1.5, reach: 7, weight: 3, cooldown: 8, next: 'sig_leap2' },
+      { id: 'sig_leap2', windup: 0.6, active: 0.32, recovery: 0.8, dmg: 18, poiseDmg: 16, armor: 10, range: 1.5, arc: 90, unparryable: false, tells: flash, move: { dist: 4.6, t: 0.32 }, tags: ['leap', 'sig'], pose: 'pounce', reach: 8, followOnly: true },
+      { id: 'sig_leap3', windup: 0.75, active: 0.32, recovery: 1.0, dmg: 20, poiseDmg: 20, armor: 10, range: 1.6, arc: 90, unparryable: false, tells: flash, move: { dist: 4.6, t: 0.32 }, tags: ['leap', 'sig'], pose: 'pounce', reach: 8, followOnly: true, knockdown: true },
+    ],
+    phase2: { sig_leap2: { recovery: 0.3, next: 'sig_leap3' } },
+  },
+  boss06: {
+    kind: 'reaper', main: 'sig_pull', // 등불로 끌어당기고 벤다
+    attacks: [
+      { id: 'sig_pull', windup: 1.0, active: 0.25, recovery: 0.3, dmg: 6, poiseDmg: 14, armor: 60, range: 9, arc: 360, unparryable: true, tells: red, tags: ['draw', 'sig'], pose: 'lantern', drawR: 9, pull: { to: 3.0, t: 0.5 }, minRange: 3.2, reach: 9, weight: 3, cooldown: 9, next: 'sig_sweep', needHit: true },
+      { id: 'sig_sweep', windup: 0.75, active: 0.16, recovery: 0.9, dmg: 34, poiseDmg: 26, armor: 40, range: 3.3, arc: 170, unparryable: false, tells: flash, move: { dist: 0.6, t: 0.16 }, tags: ['weapon', 'sig'], pose: 'sweep', followOnly: true, reach: 5 },
+    ],
+    phase2: { sig_sweep: { recovery: 0.3, next: 'scythe2' } },
+  },
+};
+for (const S of Object.values(SIGNATURES)) {
+  const base = ENEMIES[S.kind].attacks;
+  S.attacks.forEach(fillAttack);
+  S.list = base.concat(S.attacks);
+  S.list2 = base.concat(S.attacks.map((a) => ({ ...a, ...(S.phase2[a.id] || null), weight: a.weight * SIG_PHASE.weightMul })));
+  S.byId = {}; for (const a of S.list) S.byId[a.id] = a;
+  S.byId2 = {}; for (const a of S.list2) S.byId2[a.id] = a;
 }
 
 /** 껍데기 병사 이름표(먼저 떨어진 낙과들). 마지막 줄은 사냥꾼의 단맛패 표식. */
@@ -278,15 +362,26 @@ export const UI_TEXT = {
 
 // ---------------------------------------------------------------- 스폰 구역 (§14.2)
 // table: [kind, 낮 가중치, 밤 가중치]. ring: 깊은목 테두리 고리. elite: 밤 전용 거둠이. bloodOnly: 핏빛 달 밤에만 추가.
+// open: 자유 탐험에서 table 대신 쓰는 표(없으면 table 그대로). openOnly: 자유 탐험에서만 나오는 구역.
+// 이야기 모드의 지점(위치·구역·표)은 저장 파일과 화별 균형이 기대므로 table을 고치지 않는다(tools/enemies.check.mjs가 해시로 지킨다).
+// 새 구역은 반드시 맨 뒤에 붙인다: 앞에 끼우면 20 m 이격 검사 때문에 뒤 구역의 지점이 밀린다.
 export const SPAWN_ZONES = [
   // 0 낙과 들판 — 착지점 주변은 첫 전투 연출이 직접 스폰한다
-  { id: 'f0a', region: 0, x: -370, z: 410, r: 55, n: 3, table: [['chaff', 3, 4], ['unripe', 1, 1.5]] },
-  { id: 'f0b', region: 0, x: -440, z: 530, r: 70, n: 4, table: [['chaff', 3, 4], ['shell', 1, 0.8], ['unripe', 1, 1.5]] },
-  { id: 'f0c', region: 0, x: -630, z: 420, r: 80, n: 4, table: [['chaff', 2, 3], ['shell', 2, 1.5]] },
-  { id: 'f0d', region: 0, x: -470, z: 770, r: 70, n: 3, table: [['unripe', 2, 2.5], ['chaff', 2, 3]] },
-  { id: 'f0e', region: 0, x: -745, z: 395, r: 45, n: 2, table: [['shell', 2, 1.5], ['chaff', 1, 2]] },
-  { id: 'f0f', region: 0, x: -250, z: 530, r: 80, n: 3, table: [['chaff', 2, 3], ['unripe', 1, 1.5]] },
-  { id: 'f0g', region: 0, x: -520, z: 330, r: 70, n: 3, table: [['chaff', 2, 3], ['shell', 1, 0.8]] },
+  // open의 밤 가중치: 밤에는 쭉정이 무리가 하나씩 커지므로(groupSize) 가중치를 낮춰야 비율이 낮과 같이 65%에 머문다
+  { id: 'f0a', region: 0, x: -370, z: 410, r: 55, n: 3, table: [['chaff', 3, 4], ['unripe', 1, 1.5]],
+    open: [['chaff', 2, 2], ['unripe', 1.5, 2]] },
+  { id: 'f0b', region: 0, x: -440, z: 530, r: 70, n: 4, table: [['chaff', 3, 4], ['shell', 1, 0.8], ['unripe', 1, 1.5]],
+    open: [['chaff', 1.1, 1.1], ['shell', 1.6, 2.6], ['unripe', 1.5, 1.2]] },
+  { id: 'f0c', region: 0, x: -630, z: 420, r: 80, n: 4, table: [['chaff', 2, 3], ['shell', 2, 1.5]],
+    open: [['chaff', 1, 1], ['shell', 2, 3], ['unripe', 1, 0.8]] },
+  { id: 'f0d', region: 0, x: -470, z: 770, r: 70, n: 3, table: [['unripe', 2, 2.5], ['chaff', 2, 3]],
+    open: [['unripe', 2.4, 2.4], ['chaff', 1.6, 1.7]] },
+  { id: 'f0e', region: 0, x: -745, z: 395, r: 45, n: 2, table: [['shell', 2, 1.5], ['chaff', 1, 2]],
+    open: [['shell', 2, 2.4], ['chaff', 1, 1]] },
+  { id: 'f0f', region: 0, x: -250, z: 530, r: 80, n: 3, table: [['chaff', 2, 3], ['unripe', 1, 1.5]],
+    open: [['chaff', 1.5, 1.7], ['unripe', 1.2, 1.7]] },
+  { id: 'f0g', region: 0, x: -520, z: 330, r: 70, n: 3, table: [['chaff', 2, 3], ['shell', 1, 0.8]],
+    open: [['chaff', 1.2, 1.1], ['shell', 1.4, 2.4], ['unripe', 1, 0.8]] },
   // 1 소금무덤 해안
   { id: 'c1a', region: 1, x: 500, z: 540, r: 70, n: 4, table: [['crab', 3, 2.5], ['unripe', 1, 1.5], ['chaff', 0.6, 1.2]] },
   { id: 'c1b', region: 1, x: 660, z: 330, r: 60, n: 3, table: [['crab', 2, 2], ['shell', 1, 0.8]] },
@@ -294,15 +389,20 @@ export const SPAWN_ZONES = [
   { id: 'c1d', region: 1, x: 560, z: 430, r: 70, n: 3, table: [['shell', 2, 1.6], ['hunter', 0.5, 0.4], ['chaff', 1, 1.6]] },
   { id: 'c1e', region: 1, x: 350, z: 760, r: 60, n: 2, table: [['unripe', 1, 1.5], ['crab', 1, 1]] },
   // 2 쇠울음골
-  { id: 'k2a', region: 2, x: 630, z: -310, r: 70, n: 4, table: [['mole', 2, 2], ['shell', 1, 0.8], ['chaff', 1, 1.6]] },
+  { id: 'k2a', region: 2, x: 630, z: -310, r: 70, n: 4, table: [['mole', 2, 2], ['shell', 1, 0.8], ['chaff', 1, 1.6]],
+    open: [['mole', 3, 3], ['shell', 1.5, 1.2], ['chaff', 0.4, 0.6]] },
   { id: 'k2b', region: 2, x: 690, z: -175, r: 45, n: 3, table: [['mole', 2, 2], ['hunter', 0.6, 0.5]] },
   { id: 'k2c', region: 2, x: 705, z: -315, r: 45, n: 2, table: [['shell', 2, 1.6], ['mole', 1, 1]] },
-  { id: 'k2d', region: 2, x: 450, z: -350, r: 70, n: 3, table: [['chaff', 2, 3], ['mole', 1, 1], ['hunter', 0.4, 0.3]] },
+  { id: 'k2d', region: 2, x: 450, z: -350, r: 70, n: 3, table: [['chaff', 2, 3], ['mole', 1, 1], ['hunter', 0.4, 0.3]],
+    open: [['chaff', 1, 1.5], ['mole', 1, 1], ['hunter', 0.6, 0.5], ['shell', 1, 0.8]] },
   // 3 젖은 성소 숲
-  { id: 's3a', region: 3, x: -470, z: -305, r: 55, n: 3, table: [['pilgrim', 2, 2.5], ['chaff', 1, 1.6]] },
+  { id: 's3a', region: 3, x: -470, z: -305, r: 55, n: 3, table: [['pilgrim', 2, 2.5], ['chaff', 1, 1.6]],
+    open: [['pilgrim', 2, 2.5], ['backwalker', 1, 1.2]] },
   { id: 's3b', region: 3, x: -630, z: -330, r: 80, n: 4, table: [['deer', 2, 2], ['pilgrim', 1, 1.4], ['shell', 1, 0.8]] },
-  { id: 's3c', region: 3, x: -700, z: -190, r: 70, n: 3, table: [['deer', 1, 1], ['chaff', 2, 3]] },
-  { id: 's3d', region: 3, x: -610, z: -440, r: 60, n: 3, table: [['pilgrim', 2, 2.5], ['deer', 1, 1]] },
+  { id: 's3c', region: 3, x: -700, z: -190, r: 70, n: 3, table: [['deer', 1, 1], ['chaff', 2, 3]],
+    open: [['deer', 1, 1], ['backwalker', 1.5, 1.8], ['chaff', 0.7, 1]] },
+  { id: 's3d', region: 3, x: -610, z: -440, r: 60, n: 3, table: [['pilgrim', 2, 2.5], ['deer', 1, 1]],
+    open: [['pilgrim', 2, 2.5], ['deer', 1, 1], ['backwalker', 1, 1.2]] },
   // 4 재눈 고원
   // 넷째 칸 'skirmish': 거리를 두고 틈만 노리는 견제 역할로 나온다(무리에 다른 박자를 섞는다)
   { id: 'g4a', region: 4, x: -60, z: -500, r: 60, n: 2, table: [['wolf', 2, 2.5], ['shell', 1, 0.8], ['hunter', 0.7, 0.5, 'skirmish']] },
@@ -310,7 +410,8 @@ export const SPAWN_ZONES = [
   { id: 'g4c', region: 4, x: -210, z: -760, r: 70, n: 2, table: [['wolf', 1.5, 1.6], ['pilgrim', 1, 1.4], ['chaff', 1, 1.6]] },
   { id: 'g4d', region: 4, x: 130, z: -560, r: 60, n: 2, table: [['shell', 1.5, 1.2], ['deer', 1, 0.8], ['hunter', 0.8, 0.6, 'skirmish'], ['wolf', 0.6, 1]] },
   // 5 깊은목 테두리
-  { id: 'd5a', region: 5, x: 0, z: 0, ring: [150, 215], n: 6, table: [['shell', 2, 1.6], ['chaff', 1.5, 2.4], ['pilgrim', 1.2, 1.6], ['hunter', 1, 0.8, 'skirmish'], ['wolf', 1, 1.4], ['deer', 0.8, 0.6]] },
+  { id: 'd5a', region: 5, x: 0, z: 0, ring: [150, 215], n: 6, table: [['shell', 2, 1.6], ['chaff', 1.5, 2.4], ['pilgrim', 1.2, 1.6], ['hunter', 1, 0.8, 'skirmish'], ['wolf', 1, 1.4], ['deer', 0.8, 0.6]],
+    open: [['shell', 2, 1.6], ['chaff', 0.5, 0.8], ['pilgrim', 1.2, 1.6], ['hunter', 1, 0.8, 'skirmish'], ['wolf', 1, 1.4], ['deer', 0.8, 0.6], ['backwalker', 1.2, 1.4]] },
   // 밤 엘리트: 지역마다 거둠이 1, 핏빛 달 밤에 1 추가
   { id: 'e0', region: 0, x: -430, z: 470, r: 90, n: 1, elite: true, table: [['reaper', 1, 1]] },
   { id: 'e1', region: 1, x: 600, z: 590, r: 90, n: 1, elite: true, table: [['reaper', 1, 1]] },
@@ -322,6 +423,8 @@ export const SPAWN_ZONES = [
   { id: 'e2b', region: 2, x: 520, z: -380, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
   { id: 'e3b', region: 3, x: -680, z: -420, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
   { id: 'e4b', region: 4, x: -120, z: -560, r: 70, n: 1, elite: true, bloodOnly: true, table: [['reaper', 1, 1]] },
+  // 깊은목 테두리의 밤 거둠이(자유 탐험 전용). 맨 뒤에 있어야 한다.
+  { id: 'e5', region: 5, x: 0, z: 0, ring: [150, 215], n: 1, elite: true, openOnly: true, table: [['reaper', 1, 1]] },
 ];
 
 /** 스폰 금지 원판: 보스 아레나, 목구멍, 마을(villages 시스템이 없을 때의 대체값) */
@@ -473,10 +576,18 @@ export function groupSize(def, night, rng) {
   if (night && def.swarm) n = Math.min(b + 1, n + 1);
   return n;
 }
+/** 자유 탐험: 쇠울음골(지역 2)부터 쭉정이 무리는 넷까지. 뒤쪽 지역에서 같은 적이 화면을 채우지 않게 한다. */
+export const OPEN_CHAFF_CAP = { region: 2, n: 4 };
+export function openGroupCap(kind, region, n) { return kind === 'chaff' && region >= OPEN_CHAFF_CAP.region ? Math.min(n, OPEN_CHAFF_CAP.n) : n; }
+/** 이 구역·지점이 지금 모드에서 쓰는 표 */
+export function zoneTable(z, open) { return open && z.open ? z.open : z.table; }
+/** 자유 탐험에서 한 화면에 함께 보이는 적의 종류 수 상한(종류마다 드로콜 5 안팎) */
+export const OPEN_MAX_KINDS = 5;
 
 /**
  * 스폰 지점 생성. env: {height(x,z), slopeY(x,z), regionAt(x,z), isBlocked(x,z,pad)?, rests:[[x,z]], exclude:[{x,z,r}]}
- * 결정적(구역 id 시드). 반환: [{id, zone, region, x, z, elite, bloodOnly, table}]
+ * 결정적(구역 id 시드). 반환: [{id, zone, region, x, z, elite, bloodOnly, table, open, openOnly}]
+ * 지점은 한 번만 만들고 모드는 나중에 바뀔 수 있으므로, open·openOnly는 표시만 하고 쓸지 말지는 _manageSites·_realize가 정한다.
  */
 export function buildSpawnSites(zones, env) {
   const sites = [];
@@ -491,7 +602,7 @@ export function buildSpawnSites(zones, env) {
         if (zn.ring) { const r = zn.ring[0] + rng() * (zn.ring[1] - zn.ring[0]); x = zn.x + Math.cos(a) * r; z = zn.z + Math.sin(a) * r; }
         else { const r = Math.sqrt(rng()) * zn.r; x = zn.x + Math.cos(a) * r; z = zn.z + Math.sin(a) * r; }
         if (!siteOk(x, z, zn, env, sites, restR)) continue;
-        sites.push({ id: `${zn.id}.${k}`, zone: zn.id, region: zn.region, x, z, elite: !!zn.elite, bloodOnly: !!zn.bloodOnly, table: zn.table });
+        sites.push({ id: `${zn.id}.${k}`, zone: zn.id, region: zn.region, x, z, elite: !!zn.elite, bloodOnly: !!zn.bloodOnly, table: zn.table, open: zn.open || null, openOnly: !!zn.openOnly });
         made++;
         break;
       }
@@ -669,7 +780,8 @@ export function trickFamily(t) { return TRICK_FAMILY[t] || null; }
 export function trickable(a) {
   if (!a || a.grab || a.unparryable || a.variant) return false;
   const t = a.tags;
-  return !(t.includes('charge') || t.includes('aoe') || t.includes('behind') || t.includes('feint') || t.includes('blind') || t.includes('emerge'));
+  return !(t.includes('charge') || t.includes('aoe') || t.includes('behind') || t.includes('feint') || t.includes('blind') || t.includes('emerge')
+    || t.includes('ranged') || t.includes('sig')); // 던지는 공격과 우두머리의 고유 공격은 늘 같은 박자다
 }
 /**
  * 습관 대응 고르기. tricks: 종류가 가진 수단, style: habitStyle 결과, diff: 0..1 난이도, locked: 이 적이 이미 쓴 계열('catch'|'bait')

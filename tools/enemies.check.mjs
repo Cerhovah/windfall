@@ -6,7 +6,7 @@ import {
   ENEMIES, ENEMY_IDS, REGION_MUL, AI, SPAWN_ZONES, SPAWN_EXCLUDE, REST_FALLBACK, VILLAGE_FALLBACK,
   scaleStats, senseCheck, pickAttack, AttackTokens, decayPoise, isNightHour, nightIndex, isBloodMoonNight, buildSpawnSites, clockHpMul,
   AFFIXES, AFFIX_IDS, AFFIX_ROLL, TACTICS, rollAffixes, affixAllowed, eliteChance, eliteEssence, assignRoles, habitStyle, pickTrick, attackVariant, moraleRoll, staggerContact, mulberry,
-  cycleMul, CYCLE_MUL, tableRole,
+  cycleMul, CYCLE_MUL, tableRole, zoneTable, openGroupCap, hashStr, pickKind, groupSize, OPEN_MAX_KINDS, RANGED, SIGNATURES, trickable,
 } from '../src/data/enemies.js';
 import { enemiesSystem as E, FLASH_LEAD } from '../src/systems/enemies.js';
 import { dejaSystem } from '../src/systems/deja.js';
@@ -16,6 +16,7 @@ import { EventBus } from '../src/core/events.js';
 import { Walker } from '../src/player/walker.js';
 import { physics } from '../src/world/physicsWorld.js';
 import { bake, height, regionAt, normal } from '../src/world/heightfield.js';
+import { hasSfx } from '../src/audio/sfxbank.js';
 
 let fails = 0, passes = 0;
 const ok = (c, msg) => { if (c) passes++; else { fails++; console.log('  FAIL', msg); } };
@@ -561,13 +562,19 @@ section('무리 전술(FSM)');
   const stub = game.sys.director;
   // 측면: 등 뒤 호로 돌아 들어간다
   E._endFight(); p.pos.set(0, 0, 0); p.yaw = 0; p.hp = p.hpMax; p.attack = null;
-  const sh = E.spawn('shell', 0, 4, { aggro: true, tagName: '박정우' });
-  const f1 = E.spawn('chaff', 1.5, 5, { aggro: true, noBurrow: true }), f2 = E.spawn('chaff', -1.5, 5, { aggro: true, noBurrow: true });
-  let behind = 0, roles = new Set();
-  stepH(9, () => { for (const f of [sh, f1, f2]) { roles.add(f.role); if (f.alive && f.role === 'flank' && Math.abs(ST.angDiff(p.yaw, Math.atan2(f.pos.x - p.pos.x, f.pos.z - p.pos.z))) > 100 * Math.PI / 180) behind++; } });
-  ok(sh.role === 'front' || f1.role === 'front' || f2.role === 'front', '정면 1');
-  ok(roles.has('flank'), '쭉정이가 측면 역할을 맡는다');
-  ok(behind > 30, '측면이 플레이어 등 뒤로 돈다: ' + behind + '프레임');
+  // 한 판만 보면 난수에 따라 30번에 한 번쯤 등 뒤에 못 간다(고치기 전 코드도 시드 1에서 실패했다). 여섯 판을 함께 본다.
+  const behinds = [];
+  for (let round = 0; round < 6; round++) {
+    E.despawnAll(); E._endFight(); p.pos.set(0, 0, 0); p.yaw = 0; p.hp = p.hpMax; p.attack = null;
+    const sh = E.spawn('shell', 0, 4, { aggro: true, tagName: '박정우' });
+    const f1 = E.spawn('chaff', 1.5, 5, { aggro: true, noBurrow: true }), f2 = E.spawn('chaff', -1.5, 5, { aggro: true, noBurrow: true });
+    let behind = 0; const roles = new Set();
+    stepH(9, () => { for (const f of [sh, f1, f2]) { roles.add(f.role); if (f.alive && f.role === 'flank' && Math.abs(ST.angDiff(p.yaw, Math.atan2(f.pos.x - p.pos.x, f.pos.z - p.pos.z))) > 100 * Math.PI / 180) behind++; } });
+    if (round === 0) { ok(sh.role === 'front' || f1.role === 'front' || f2.role === 'front', '정면 1'); ok(roles.has('flank'), '쭉정이가 측면 역할을 맡는다'); }
+    behinds.push(behind);
+  }
+  const bMean = behinds.reduce((a, b) => a + b, 0) / behinds.length;
+  ok(bMean > 150 && behinds.filter((b) => b > 30).length >= 4, '측면이 플레이어 등 뒤로 돈다: ' + behinds.join(', ') + '프레임');
   // 접촉 시각: 두 공격이 같은 순간에 닿지 않는다
   E.despawnAll(); E._endFight(); p.pos.set(0, 0, 0); p.hp = p.hpMax;
   stub._tok = 3;
@@ -1069,7 +1076,11 @@ section('연출가 시스템(증원·매복 규칙)');
   const kindOk = D._kindFor(p.pos.x, p.pos.z);
   let made = 0;
   if (kindOk) {
+    g2.time = 321; ok(D.lastAmbushAt === -Infinity, '아직 매복이 없었다');
+    D.hold(200); for (let i = 0; i < 300; i++) D.update(0.5, g2); ok(amb.length === 0, 'director.hold 동안에는 매복이 없다');
+    D.core.holdT = 0; D.core.calmT = 500; D.core.sinceRest = 500; D.core.restBudget = 2;
     for (let i = 0; i < 600 && !amb.length; i++) D.update(0.5, g2);
+    ok(D.lastAmbushAt === 321, 'lastAmbushAt: 매복이 나온 game.time (' + D.lastAmbushAt + ')');
     made = amb.length ? amb[0].n : 0;
     ok(amb.length === 1 && made >= 1 && amb[0].pos && Number.isFinite(amb[0].pos.x), 'director:ambush {pos}: ' + made + '체');
     const spawned = E.list.filter((e) => e.source === 'director');
@@ -1337,6 +1348,452 @@ section('연출가 장소 검사 (지형 bake)');
     E.spawning = true; game.sys.director = undefined;
   }
   E.despawnAll();
+}
+
+// ------------------------------------------------------------ 비탈 조향
+section('비탈 조향 (지형 bake)');
+{
+  const D = 180 / Math.PI, slope = (x, z) => Math.acos(Math.min(1, normal(x, z, 1.5).y)) * D;
+  // 표본: 기울기를 따라 25 m 올라가는 길. 가장 가파른 곳이 33~40°이고 그런 구간이 10 m 넘게 이어진다.
+  const cases = [];
+  for (let x = -900; x <= 900; x += 9) for (let z = -900; z <= 900; z += 9) {
+    if (!(height(x, z) > 2)) continue;
+    const n = normal(x, z, 1.5), l = Math.hypot(n.x, n.z); if (l < 1e-4) continue;
+    const ux = -n.x / l, uz = -n.z / l, tx = x + ux * 25, tz = z + uz * 25;
+    if (!(height(tx, tz) > 2)) continue;
+    let hi = 0, m = 0;
+    for (let i = 0; i <= 25; i++) { const s = slope(x + ux * i, z + uz * i); hi = Math.max(hi, s); if (s >= 33 && s <= 40) m++; }
+    if (hi >= 33 && hi <= 40 && m >= 10) cases.push([x, z, tx, tz]);
+  }
+  ok(cases.length >= 100, '33~40° 비탈 표본 ' + cases.length);
+  const des = new THREE.Vector3();
+  const climb = (speed) => {
+    let n = 0, steep = 0;
+    for (const [x, z, tx, tz] of cases) {
+      const a = { pos: new THREE.Vector3(x, height(x, z), z), vel: new THREE.Vector3(), yaw: 0, radius: 0.45, height: 1.6 };
+      for (let t = 0; t < 25; t += 1 / 60) {
+        ST.seek(a, tx, tz, speed, des); ST.steerMove(a, des, 1 / 60, null, { accel: 9 });
+        if (slope(a.pos.x, a.pos.z) > 45) steep++;
+        if (Math.hypot(a.pos.x - tx, a.pos.z - tz) < 2) { n++; break; }
+      }
+    }
+    return { n, steep };
+  };
+  const s3 = climb(3), s8 = climb(8);
+  console.log(`  25 m 오르막 도달: 속도 3 → ${s3.n}/${cases.length}, 속도 8 → ${s8.n}/${cases.length} (고치기 전 속도 8은 3할 남짓)`);
+  ok(s3.n >= cases.length * 0.9 && s8.n >= cases.length * 0.9, '33~40° 비탈: 속도 3·8 모두 9할 넘게 닿는다');
+  ok(s3.steep === 0 && s8.steep === 0, '오르는 동안 45°를 넘는 곳에 서지 않는다');
+  // 막는 것은 그대로 막는다
+  let up = 0, upOld = 0, over = 0, overN = 0, drop = 0, dropN = 0;
+  for (let x = -900; x <= 900; x += 17) for (let z = -900; z <= 900; z += 17) {
+    const y = height(x, z); if (!(y > 2)) continue;
+    const n = normal(x, z, 1.5), l = Math.hypot(n.x, n.z); if (l < 1e-4) continue;
+    const ux = -n.x / l, uz = -n.z / l;
+    for (const run of [2.45, 4.2]) {
+      const qx = x + ux * run, qz = z + uz * run, qy = height(qx, qz);
+      if (qy - y > 0.05 && slope(qx, qz) > 42.5) { overN++; if (ST.blockedAt(null, qx, qz, y, 0.4, 1.6, {}, run) === 2) over++; }
+      else if (qy - y > 1.2 && qy - y < run * 0.8 && slope(qx, qz) < 41) { if (ST.blockedAt(null, qx, qz, y, 0.4, 1.6, {}, run) === 0) up++; if (ST.blockedAt(null, qx, qz, y, 0.4, 1.6, {}) === 2) upOld++; }
+      const dx = x - ux * run, dz = z - uz * run, dy = height(dx, dz);
+      if (y - dy > 4 && dy > 1) { dropN++; if (ST.blockedAt(null, dx, dz, y, 0.4, 1.6, { noDrop: 4 }, run) === 2) drop++; }
+    }
+  }
+  ok(overN > 50 && over === overN, `42°를 넘는 비탈은 막힌다: ${over}/${overN}`);
+  ok(dropN > 5 && drop === dropN, `4 m 넘는 낙차는 막힌다: ${drop}/${dropN}`);
+  ok(up > 50 && upOld === up, `run을 주면 걸을 수 있는 오르막 ${up}곳이 열리고, 안 주면 예전처럼 막힌다(${upOld})`);
+  // 벽: 비탈 위의 벽도, 평지의 벽도 막는다
+  const [wx, wz, tx, tz] = cases[0], dl = Math.hypot(tx - wx, tz - wz), px = wx + (tx - wx) / dl * 3, pz = wz + (tz - wz) / dl * 3;
+  const wall = physics.addCollider({ type: 'cyl', x: px, z: pz, r: 1.2, y0: height(px, pz) - 1, y1: height(px, pz) + 1.4, walkable: false });
+  ok(ST.blockedAt(physics, px, pz, height(wx, wz), 0.4, 1.6, {}, 3) === 1, '비탈 위쪽 벽: 막힘');
+  physics.removeCollider(wall);
+}
+
+// ------------------------------------------------------------ 섬광 간격
+section('파고드는 공격의 섬광 간격');
+{
+  const HX = -440, HZ = 530, DT = 1 / 60;
+  game.sys.director = undefined; game.sky.hours = 12;
+  const oldCombat = game.sys.combat; let hitAt = -1, now = 0;
+  game.sys.combat = { hitPlayer() { if (hitAt < 0) hitAt = now; return { result: 'hit' }; } };
+  E.spawning = false;
+  const trial = (kind, id, d0, sp, wait) => {
+    E.despawnAll(); E.tokens.clear(); p.setState('idle'); p.hp = p.hpMax; p.iframe = 0;
+    p.pos.set(HX, physics.groundAt(HX, HZ, 9999).y, HZ); p.vel.set(0, 0, 0);
+    const e = E.spawn(kind, HX, HZ + d0, { aggro: true, noBurrow: true, affixes: false, yaw: Math.PI, scale: 1 });
+    const a = e.def.attackById[id], wu0 = a.windup; let flash = -1, sync = true, kBack = false, k = 0;
+    e.token = true; E._startAttack(e, a); hitAt = -1; let fa = e.flashAt, later = false;
+    for (let t = DT; t < 5 && hitAt < 0 && e.attack === a && e.atkPhase !== 'recovery'; t += DT) {
+      now = t;
+      const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d = Math.hypot(dx, dz) || 1, s = t < wu0 * wait || (sp > 0 && d < 1) ? 0 : sp;
+      p.vel.set(dx / d * s, 0, dz / d * s); p.pos.x += p.vel.x * DT; p.pos.z += p.vel.z * DT; p.pos.y = physics.groundAt(p.pos.x, p.pos.z, p.pos.y + 2).y;
+      E.update(DT, game);
+      if (e.attack !== a) break;
+      if (!e.flashDone && e.flashAt > fa + 1e-6) later = true;
+      if (!e.flashDone) {
+        fa = Math.min(fa, e.flashAt);
+        // 남은 시간으로 본 접촉은 섬광 + 0.40초보다 이르지 않고, 일정하게 다가오는 동안에는 꼭 맞는다(돌진이 시작되면 가속하는 만큼 접촉이 조금 늦다)
+        const at = (e.atkPhase === 'active' ? e.windup : 0) + e.atkT, slack = e.contactAt - E.time - (e.flashAt + FLASH_LEAD - at);
+        if (slack < -0.02 || (e.atkPhase === 'windup' && wait === 0 && sp >= 0 && d > 1.5 && e.flashAt > 0.02 && slack > 0.02)) sync = false;
+      }
+      if (e.atkPhase === 'windup') { if (e.atkK < k - 1e-9) kBack = true; k = e.atkK; }
+      if (e.flashDone && flash < 0) flash = t;
+    }
+    return { hit: hitAt >= 0, lead: hitAt < 0 ? null : flash < 0 ? 0 : hitAt - flash, later, sync, kBack };
+  };
+  const MOVES = [['chaff', 'pounce', [2.8, 3.6, 4.4]], ['wolf', 'leap', [3.2, 4.4, 5.6]], ['pilgrim', 'rush', [2.7, 3.8, 5]], ['hunter', 'h_run', [3.4, 4.4, 5.6]], ['deer', 'charge', [5, 9, 14]]];
+  for (const [kind, id, ds] of MOVES) {
+    let min = 9, hitsN = 0, later = 0, sync = 0, back = 0, n = 0; const by = {};
+    for (const sp of [0, 2.2, 4.2, 6.8, -2.2, -4.2, -6.8]) for (const d0 of ds) for (const wait of [0, 0.3, 0.7]) {
+      const r = trial(kind, id, d0, sp, wait); n++;
+      if (r.later) later++; if (!r.sync) sync++; if (r.kBack) back++;
+      if (r.hit) { hitsN++; min = Math.min(min, r.lead); by[sp] = Math.min(by[sp] ?? 9, r.lead); }
+    }
+    console.log(`  ${kind}.${id}: 닿은 ${hitsN}/${n}회, 가장 짧은 간격 ` + Object.entries(by).sort((a, b) => a[0] - b[0]).map(([s, v]) => `${s}m/s ${v.toFixed(2)}`).join(' · '));
+    ok(hitsN >= 30 && min >= 0.38, `${kind}.${id}: 다가오든 물러나든(0~6.8 m/s) 섬광이 접촉보다 0.38초 이상 앞선다 (${min.toFixed(2)})`);
+    ok(later === 0, `${kind}.${id}: 섬광은 늦춰지지 않는다`);
+    ok(sync === 0, `${kind}.${id}: contactAt과 flashAt이 함께 바뀐다`);
+    ok(back === 0, `${kind}.${id}: 예비동작 자세가 되감기지 않는다`);
+  }
+  game.sys.combat = oldCombat; E.spawning = true; p.vel.set(0, 0, 0);
+  E.despawnAll();
+}
+
+// ------------------------------------------------------------ 자유 탐험 구역 표
+section('자유 탐험 구역 표');
+{
+  // 이야기 모드의 지점(위치·구역·표)은 고치기 전(79f175d)과 한 글자도 다르지 않다
+  const story = sites.filter((s) => !s.openOnly);
+  const h = hashStr(story.map((s) => `${s.id}|${s.zone}|${s.region}|${s.x.toFixed(4)}|${s.z.toFixed(4)}|${+s.elite}${+s.bloodOnly}|${JSON.stringify(s.table)}`).join('\n'));
+  ok(story.length === 87 && h === 1060126466, `이야기 지점 해시 ${h} (${story.length}곳)`);
+  // 구성: 낮 가중치 × 무리 크기 × 지점 수
+  const mean = (def, night, region, open) => { const [a, b] = def.group; let s = 0; for (let i = a; i <= b; i++) { let v = groupSize({ ...def, group: [i, i] }, night, () => 0); v = Math.min(night && def.swarm ? b + 1 : b, v); s += open ? openGroupCap(def.id, region, v) : v; } return s / (b - a + 1); };
+  const mix = (region, open, night) => {
+    const body = {}; let xp = 0, n = 0;
+    for (const z of SPAWN_ZONES) {
+      if (z.region !== region || z.elite) continue;
+      const t = zoneTable(z, open), w = t.reduce((a, q) => a + q[night ? 2 : 1], 0);
+      for (const q of t) { const d = ENEMIES[q[0]], m = q[night ? 2 : 1] / w * z.n * mean(d, night, region, open); body[q[0]] = (body[q[0]] || 0) + m; n += m; xp += m * d.essence; }
+    }
+    return { share: (body.chaff || 0) / n, xp, n };
+  };
+  for (let r = 0; r < 6; r++) {
+    const a = mix(r, false, false), b = mix(r, true, false), an = mix(r, false, true), bn = mix(r, true, true);
+    console.log(`  지역 ${r}: 쭉정이 ${(a.share * 100).toFixed(0)}% → ${(b.share * 100).toFixed(0)}% (밤 ${(an.share * 100).toFixed(0)}% → ${(bn.share * 100).toFixed(0)}%) · 지역 경험치 ${((b.xp / a.xp - 1) * 100).toFixed(1)}% (밤 ${((bn.xp / an.xp - 1) * 100).toFixed(1)}%)`);
+    for (const [when, q] of [['낮', b], ['밤', bn]]) ok(q.share <= (r === 0 ? 0.65 : 0.5) + 1e-9, `지역 ${r} ${when} 쭉정이 비율 ${(q.share * 100).toFixed(1)}%`);
+    ok(Math.abs(b.xp / a.xp - 1) <= 0.15 && Math.abs(bn.xp / an.xp - 1) <= 0.15, `지역 ${r} 경험치 총량은 지금과 15% 안`);
+  }
+  for (const z of SPAWN_ZONES) {
+    if (z.open) ok(z.open.every((t) => t[1] > 0 && t[2] > 0 && (ENEMIES[t[0]].regions.includes(z.region) || ENEMIES[t[0]].openRegions?.includes(z.region))), `${z.id} 자유 탐험 표의 종류는 그 지역에 산다`);
+    ok(z.table.every((t) => t[0] !== 'backwalker'), `${z.id} 이야기 표에는 거꾸로 걷는 것이 없다`);
+  }
+  ok(ENEMIES.backwalker.regions.length === 0 && ENEMIES.backwalker.openRegions.join() === '3,5', '거꾸로 걷는 것: regions [], openRegions [3, 5]');
+  for (let n = 1; n <= 7; n++) { ok(openGroupCap('chaff', 1, n) === n && openGroupCap('chaff', 2, n) === Math.min(4, n) && openGroupCap('wolf', 4, n) === n, '무리 상한 ' + n); }
+  ok(SPAWN_ZONES[SPAWN_ZONES.length - 1].id === 'e5' && ENEMIES.reaper.reserve === 1 && ENEMIES.reaper.pool - ENEMIES.reaper.reserve === 2, 'e5는 맨 뒤, 거둠이 풀은 그대로');
+
+  // 모드에 따라 실체화가 달라진다. 지점은 한 번만 만들어 두고 모드를 바꾼다.
+  const mode0 = game.state.mode, day0 = game.sky.day, hr0 = game.sky.hours;
+  const walk = (mode, list, hours, day) => {
+    game.state.mode = mode; game.sky.hours = hours; game.sky.day = day; E.onNewGame({});
+    const kinds = {}; let big = 0, maxKinds = 0, reap = 0;
+    for (const s of list) {
+      E.despawnAll(); p.teleport(s.x + 12, undefined, s.z); p.hp = p.hpMax; E._siteT = 0; E.update(1 / 60, game);
+      for (const q of E.sites) if (q.realized) { if (q.kind === 'reaper') reap++; else if (q === s) { kinds[q.kind] = (kinds[q.kind] || 0) + 1; if (q.kind === 'chaff') big = Math.max(big, q.members.length); } }
+      maxKinds = Math.max(maxKinds, new Set(E.ents.map((e) => e.kind)).size);
+    }
+    E.despawnAll();
+    return { kinds, big, maxKinds, reap };
+  };
+  p.teleport(0, undefined, 0);
+  const inR = (rs) => E.sites.filter((s) => !s.elite && rs.includes(s.region));
+  const o35 = walk('open', inR([3, 5]), 12, 2), s35 = walk('story', inR([3, 5]), 12, 2), o2 = walk('open', inR([2, 3, 4, 5]), 23, 4), oAll = walk('open', inR([0, 1, 2, 3, 4, 5]), 12, 2);
+  console.log(`  지역 3·5 무리: 이야기 ${JSON.stringify(s35.kinds)} · 자유 탐험 ${JSON.stringify(o35.kinds)}`);
+  ok((o35.kinds.backwalker || 0) > 0 && !s35.kinds.backwalker, '거꾸로 걷는 것: 자유 탐험 들판에만 나온다');
+  ok(o2.big <= 4, '지역 2부터 쭉정이 무리는 넷까지(밤 포함): ' + o2.big);
+  ok(oAll.maxKinds <= OPEN_MAX_KINDS && o2.maxKinds <= OPEN_MAX_KINDS, `함께 나온 종류 수: 낮 ${oAll.maxKinds}, 밤 ${o2.maxKinds}`);
+  const e5 = E.sites.filter((s) => s.zone === 'e5');
+  ok(e5.length === 1 && e5[0].openOnly && e5[0].region === 5, '깊은목 테두리 거둠이 지점 하나');
+  const on = walk('open', e5, 23, 4), os = walk('story', e5, 23, 4), od = walk('open', e5, 12, 4);
+  ok(on.reap === 1, '자유 탐험의 밤: 깊은목 테두리에 거둠이 하나'); ok(os.reap === 0, '이야기 모드에는 나오지 않는다'); ok(od.reap === 0, '낮에는 나오지 않는다');
+  // 상한이 차면 새 종류 대신 이미 나온 종류를 고르고, 고를 것이 없으면 기다린다
+  game.state.mode = 'open'; game.sky.hours = 12; E.onNewGame({});
+  const sA = E.sites.find((s) => s.zone === 's3a'); p.teleport(sA.x + 60, undefined, sA.z);
+  ['chaff', 'unripe', 'shell', 'crab', 'mole'].forEach((k, i) => E.spawn(k, p.pos.x + 30 + i * 2, p.pos.z, { noBurrow: true }));
+  E._realize(sA, false); ok(!sA.realized && !sA.kind, '종류 다섯이 차 있으면 새 종류 무리는 기다린다');
+  E.despawn(E.ents.find((e) => e.kind === 'crab')); E._realize(sA, false); ok(sA.realized && (sA.kind === 'pilgrim' || sA.kind === 'backwalker'), '자리가 나면 나온다: ' + sA.kind);
+  // 종류를 다시 고르면 접사도 다시 굴린다: 앞 종류의 접사가 새 종류에 붙지 않는다(껍데기 병사에게 철갑·보호막은 겹치지 않는다)
+  {
+    const sB = E.sites.find((s) => s.zone === 'f0e'); E.onNewGame({}); p.teleport(sB.x + 60, undefined, sB.z);
+    sB.kind = 'hunter'; sB.n = sB.alive = 1; sB.eliteGen = sB.gen; sB.eliteAfx = ['plate', 'swift'];
+    ['chaff', 'unripe', 'shell', 'crab', 'mole'].forEach((k, i) => E.spawn(k, p.pos.x + 30 + i * 2, p.pos.z, { noBurrow: true }));
+    E._realize(sB, false);
+    ok(sB.realized && sB.kind !== 'hunter' && !(sB.eliteAfx || []).includes('plate') && sB.members.every((e) => e.affixes.every((id) => affixAllowed(e.def, id))), '다시 고른 종류에 앞 종류의 접사가 남지 않는다: ' + sB.kind + ' ' + (sB.eliteAfx || []).join());
+  }
+  game.state.mode = mode0; game.sky.day = day0; game.sky.hours = hr0; E.onNewGame({}); E.despawnAll();
+}
+
+// ------------------------------------------------------------ 닿을 수 없는 상대
+section('닿을 수 없는 상대 (자유 탐험)');
+{
+  const mode0 = game.state.mode; E.spawning = false; game.sky.hours = 12; game.sys.director = undefined;
+  // 둘레 20 m가 가장 평평한 곳
+  let HX = 0, HZ = 0, bestR = Infinity;
+  for (let x = -700; x <= 700; x += 20) for (let z = -700; z <= 700; z += 20) {
+    const y = height(x, z); if (!(y > 3)) continue;
+    let r = 0; for (let k = 0; k < 16 && r < bestR; k++) for (const q of [6, 12, 20]) { const h = height(x + Math.cos(k * 0.393) * q, z + Math.sin(k * 0.393) * q); r = Math.max(r, Math.abs(h - y)); }
+    if (r < bestR && !physics._near(x, z).length) { bestR = r; HX = x; HZ = z; }
+  }
+  ok(bestR < 2, `평평한 시험장 (${HX}, ${HZ}) 높이 차 ${bestR.toFixed(2)} m`);
+  const gy = physics.groundAt(HX, HZ, 9999).y, put = (y) => { p.pos.set(HX, y, HZ); p.vel.set(0, 0, 0); p.hp = p.hpMax; p.setState('idle'); p.iframe = 0; };
+  // 플레이어는 가만히 있다. 적이 'hold'에 든 시각, 그 뒤의 거리, 벽을 민 시간(다가가려는데 제자리)을 잰다.
+  const watch = (kind, d0, y, sec) => {
+    E.despawnAll(); E._endFight(); E.tokens.clear(); put(y);
+    const e = E.spawn(kind, HX, HZ + d0, { aggro: true, noBurrow: true, affixes: false }); e.awareT = 0;
+    let at = -1, dists = [], push = 0, atk = 0;
+    for (let t = 0; t < sec; t += 1 / 60) {
+      p.pos.set(HX, y, HZ); p.hp = p.hpMax; p.iframe = 1; e.awareT = 0;
+      E.update(1 / 60, game);
+      if (at < 0 && e.state === 'hold') at = t;
+      if (at >= 0 && t > at + 4 && e.state === 'hold') dists.push(Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z));
+      if (t > 8 && (e.state === 'chase' || e.state === 'engage') && Math.hypot(e.vel.x, e.vel.z) < 0.3) push++;
+      if (e.attack) atk++;
+    }
+    return { e, at, dists, push: push / 60, atk };
+  };
+  const rock = physics.addCollider({ type: 'cyl', x: HX, z: HZ, r: 2.4, y0: gy - 2, y1: gy + 4.5, walkable: true });
+  game.state.mode = 'open';
+  for (const kind of ['chaff', 'shell', 'wolf']) {
+    const r = watch(kind, 9, gy + 4.5, 18), lo = Math.min(...r.dists), hi = Math.max(...r.dists);
+    ok(r.at > 3.5 && r.at < 12 && r.dists.length > 60 && lo >= 5.5 && hi <= 8.6, `${kind}: 바위 위의 상대에게서 물러난다(${r.at.toFixed(1)}초, ${lo.toFixed(1)}~${hi.toFixed(1)} m)`);
+    ok(!r.e.token, kind + ': 공격권을 놓는다');
+  }
+  const rs = watch('chaff', 9, gy + 4.5, 18);
+  // 플레이어가 내려와 움직이면 곧바로 다시 다가간다
+  physics.removeCollider(rock); p.pos.set(HX + 6, physics.groundAt(HX + 6, HZ, 9999).y, HZ); rs.e.awareT = 0; E.update(1 / 60, game);
+  ok(rs.e.state === 'chase', '움직이면 다시 쫓는다: ' + rs.e.state);
+  // 싸우다가 제자리로 돌아갔던(또는 멀리 밀려난) 적이 다시 온다. 플레이어는 그 자리에 있다: 걸어오는 도중에 멈춰 서면 안 된다
+  for (const kind of ['chaff', 'crab', 'shell', 'pilgrim']) {
+    E.despawnAll(); E._endFight(); E.tokens.clear(); put(gy);
+    const e = E.spawn(kind, HX, HZ + 5, { aggro: true, noBurrow: true, affixes: false }); let held = 0, near = 99;
+    for (let t = 0; t < 30; t += 1 / 60) {
+      p.pos.set(HX, gy, HZ); p.hp = p.hpMax; p.iframe = 1; e.awareT = 0;
+      if (Math.abs(t - 8) < 1 / 120) { near = Math.min(...[near, e.wayBest]); E._toReturn(e); e.pos.set(HX, physics.groundAt(HX, HZ + 20, 9999).y, HZ + 20); e.home.copy(e.pos); E._aggro(e); }
+      E.update(1 / 60, game); if (e.state === 'hold') held++;
+    }
+    ok(near < 5 && held === 0 && Math.hypot(e.pos.x - HX, e.pos.z - HZ) < 6, `${kind}: 돌아갔다가 다시 온 적은 끝까지 걸어온다 (멈춘 ${(held / 60).toFixed(1)}초)`);
+  }
+  // 벽 너머(ㄷ자로 막힌 곳): 밀지 않는다
+  const walls = [];
+  for (let i = -8; i <= 8; i++) walls.push(physics.addCollider({ type: 'cyl', x: HX + i * 1.2, z: HZ + 2.6, r: 0.8, y0: gy - 3, y1: gy + 5, walkable: false }));
+  for (const sx of [-1, 1]) for (let i = 1; i < 9; i++) walls.push(physics.addCollider({ type: 'cyl', x: HX + sx * 9.6, z: HZ + 2.6 + i * 1.2, r: 0.8, y0: gy - 3, y1: gy + 5, walkable: false }));
+  const w1 = watch('chaff', 7, gy, 20);
+  ok(w1.at > 3 && w1.at < 14, `벽 너머: 물러난다(${w1.at.toFixed(1)}초)`);
+  game.state.mode = 'story';
+  const w2 = watch('chaff', 7, gy, 20); ok(w2.at < 0, '이야기 모드는 그대로다');
+  for (const c of walls) physics.removeCollider(c);
+  // 헛발동 없음: 트인 들판, 가파른 비탈
+  game.state.mode = 'open';
+  for (const kind of ['chaff', 'shell', 'crab', 'unripe', 'pilgrim', 'hunter']) { const r = watch(kind, 7, gy, 20); ok(r.at < 0 && r.atk > 0, `${kind}: 트인 곳에서는 물러나지 않고 싸운다`); }
+  E.despawnAll(); E.spawning = true; game.state.mode = mode0;
+}
+
+// ------------------------------------------------------------ 원거리 공격 · 숨은 우두머리
+section('원거리 공격 (자유 탐험)');
+const flatSite = (() => { // 둘레 20 m가 가장 평평한 곳
+  let X = 0, Z = 0, best = Infinity;
+  for (let x = -700; x <= 700; x += 20) for (let z = -700; z <= 700; z += 20) {
+    const y = height(x, z); if (!(y > 3) || physics._near(x, z).length) continue;
+    let r = 0; for (let k = 0; k < 16 && r < best; k++) for (const q of [6, 12, 20]) r = Math.max(r, Math.abs(height(x + Math.cos(k * 0.393) * q, z + Math.sin(k * 0.393) * q) - y));
+    if (r < best) { best = r; X = x; Z = z; }
+  }
+  return { x: X, z: Z };
+})();
+{
+  const DT = 1 / 60, { x: HX, z: HZ } = flatSite, mode0 = game.state.mode, combat0 = game.sys.combat, time0 = game.time;
+  const gy = (x, z) => physics.groundAt(x, z, 9999).y;
+  E.spawning = false; game.sky.hours = 12; game.sys.director = undefined; game.state.mode = 'open'; game.time = 0;
+  let now = 0, hitAt = -1, flashAt = -1, soundAt = -1, shotAt = -1, answer = 'hit', atks = [];
+  game.sys.combat = { hitPlayer(e, atk) { atks.push(atk); if (hitAt < 0) hitAt = now; return { result: answer }; } };
+  events.on('enemy:sfx', (d) => { if (d.name === 'tellFlash' && flashAt < 0) flashAt = now; if (shotAt < 0 && (d.name === 'swap' || d.name === 'wetDrag')) soundAt = now; });
+  events.on('enemy:shot', () => { shotAt = now; });
+  // 쏘기 전의 소리는 섬광 소리('접촉 0.40초 전')와 달라야 한다. windup은 이름만 다르고 tellFlash와 같은 소리다(audio/sfxbank.js).
+  const PROJ = [...Object.values(RANGED), ...Object.values(SIGNATURES).flatMap((S) => S.attacks)];
+  for (const a of PROJ) if (a.proj) ok(hasSfx(a.proj.warn) && !['tellFlash', 'windup', 'tellDrum', 'unparryable'].includes(a.proj.warn), `${a.id}: 쏘기 전 소리 ${a.proj.warn}`);
+  for (const a of PROJ) if (a.howl) ok(hasSfx(a.howl), `${a.id}: ${a.howl}`);
+  const reset = () => { E.despawnAll(); E._endFight(); E.tokens.clear(); p.pos.set(HX, gy(HX, HZ), HZ); p.vel.set(0, 0, 0); p.setState('idle'); p.hp = p.hpMax; p.iframe = 0; now = 0; hitAt = flashAt = soundAt = shotAt = -1; atks = []; answer = 'hit'; };
+  // 한 번 쏘게 하고 끝까지 본다. sp: 플레이어가 다가가는(+)/물러나는(-) 속도, side: 옆걸음
+  const shoot = (kind, d0, sp = 0, side = 0, sec = 4, tick) => {
+    reset();
+    const e = E.spawn(kind, HX, HZ + d0, { aggro: true, noBurrow: true, affixes: false, yaw: Math.PI, scale: 1 });
+    E.update(0, game); e.dist = d0; e.shotCd = 0; e.atkCd = 0; e.stateT = 0;
+    const did = E._tryShot(e, p, d0); let dmg0 = e.hp, seen = 0, maxY = -99;
+    for (now = DT; did && now < sec; now += DT) {
+      const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d = Math.hypot(dx, dz) || 1, s = sp > 0 && d < 2 ? 0 : sp;
+      p.vel.set(dx / d * s - dz / d * side, 0, dz / d * s + dx / d * side); p.pos.x += p.vel.x * DT; p.pos.z += p.vel.z * DT; p.pos.y = physics.groundAt(p.pos.x, p.pos.z, p.pos.y + 2).y;
+      e.awareT = 0; e.shotCd = 9; e.atkCd = 9; tick?.(e);
+      E.update(DT, game);
+      seen = Math.max(seen, E.shots.live);
+      for (const it of E.shots.items) if (it.alive) maxY = Math.max(maxY, it.p.y);
+      if (shotAt >= 0 && !E.shots.items.some((i) => i.alive)) break;
+    }
+    return { e, did, seen, maxY, lost: dmg0 - e.hp };
+  };
+  for (const [kind, lo, hi, wu] of [['hunter', 6, 16, 0.7], ['crab', 5, 11, 0.8]]) {
+    const a = RANGED[kind];
+    ok(a.windup === wu && a.minRange === lo && a.reach === hi && !a.unparryable && a.tells.flash, `${kind}.${a.id}: 예비동작 ${wu}초, ${lo}~${hi} m, 튕겨낼 수 있다`);
+    ok(!ENEMIES[kind].attacks.some((x) => x.tags.includes('ranged')), kind + ': 이야기 모드가 쓰는 공격 목록에는 없다');
+    let minLead = 9, still = 0, hitN = 0, n = 0, lateS = 9;
+    for (const d0 of [lo + 0.2, (lo + hi) / 2, hi - 0.3]) for (const sp of [0, 4.2, 6.8, -2.2]) {
+      const r = shoot(kind, d0, sp); n++;
+      ok(r.did && shotAt >= wu - 0.02, `${kind}: ${d0.toFixed(1)} m ${sp} m/s 쏜다(${shotAt.toFixed(2)}초)`);
+      lateS = Math.min(lateS, shotAt - soundAt);
+      if (hitAt >= 0) { hitN++; minLead = Math.min(minLead, hitAt - flashAt); if (flashAt < 0) minLead = 0; if (sp === 0) still = Math.max(still, hitAt - flashAt); }
+    }
+    ok(hitN >= n * 0.7, `${kind}: 곧게 움직이는 상대는 대개 맞는다 (${hitN}/${n})`);
+    ok(minLead >= 0.38, `${kind}: 섬광이 접촉보다 0.38초 이상 앞선다 (${minLead.toFixed(2)})`);
+    ok(still > 0 && still <= 0.46, `${kind}: 서 있는 상대에게는 거리와 상관없이 섬광 0.40초 뒤에 닿는다(가까운 포물선 포함, 가장 긴 간격 ${still.toFixed(2)})`);
+    ok(lateS >= 0.38, `${kind}: 쏘기 0.4초 전에 소리가 난다 (${lateS.toFixed(2)})`);
+    reset(); const e = E.spawn(kind, HX, HZ + 9, { aggro: true, noBurrow: true, affixes: false }); E.update(0, game); e.atkCd = e.shotCd = 0;
+    const can = (d, set) => { e.attack = null; e.atkPhase = null; e.shooter = false; e.shotCd = e.atkCd = 0; E.tokens.clear(); E._go(e, 'strafe'); const undo = set?.(); const r = E._tryShot(e, p, d); e.attack = null; e.atkPhase = null; undo?.(); return r; };
+    ok(can(9) === true && !can(lo - 0.2) && !can(hi + 0.2), kind + ': 정해진 거리에서만 쏜다');
+    can(9); ok(E.tokens.holders.has(e), kind + ': 공격권을 쓴다');
+    ok(!can(9, () => { E.tokens.holders.add({}); E.tokens.holders.add({}); }), kind + ': 공격권이 없으면 쏘지 않는다');
+    ok(!can(9, () => { game.sys.director = { struggling: true, phase: 'peak' }; return () => { game.sys.director = undefined; }; }), kind + ': 플레이어가 몰린 동안에는 쏘지 않는다');
+    ok(!can(9, () => { E._open = false; return () => { E._open = true; }; }), kind + ': 이야기 모드에서는 쏘지 않는다');
+    ok(!can(9, () => { const o = E.spawn(kind, HX + 4, HZ + 9, { aggro: true, noBurrow: true, affixes: false }); o.shooter = true; return () => E._free(o); }), kind + ': 한 무리에 쏘는 이는 하나');
+    const c = physics.addCollider({ type: 'cyl', x: HX, z: HZ + 4, r: 1, y0: gy(HX, HZ) - 2, y1: gy(HX, HZ) + 6, walkable: false });
+    ok(!can(9), kind + ': 사이가 막혀 있으면 쏘지 않는다'); physics.removeCollider(c);
+  }
+  // 날아가는 도중에 막는 것: 벽, 땅
+  let wall = null;
+  let r = shoot('hunter', 12, 0, 0, 4, () => { if (shotAt >= 0 && !wall) wall = physics.addCollider({ type: 'cyl', x: HX, z: HZ + 5, r: 0.5, y0: gy(HX, HZ) - 2, y1: gy(HX, HZ) + 6, walkable: false }); });
+  ok(r.seen === 1 && hitAt < 0 && !E.shots.live, '벽에 막힌다'); if (wall) physics.removeCollider(wall);
+  { reset(); let walls = 0; const cb = E._shotCb, w0 = cb.wall; cb.wall = (it) => { walls++; w0(it); };
+    E.shots.spawn({ owner: null, a: RANGED.hunter, x: HX, y: gy(HX, HZ + 20) + 2, z: HZ + 20, vx: 0, vy: -30, vz: 0 }); E.update(0.2, game); ok(walls === 1 && !E.shots.live, '땅에 막힌다(빠른 것도 뚫지 않는다)'); cb.wall = w0; }
+  // 결과별: 튕겨내면 되돌아가 주인을 친다, 구르면 지나간다, 막으면 사라진다
+  for (const kind of ['hunter', 'crab']) {
+    let back = 0; const off = events.on('enemy:shotback', () => back++);
+    r = shoot(kind, 9, 0, 0, 5, () => { answer = 'parry'; });
+    const want = RANGED[kind].dmg * ENEMIES[kind].atk * 0; // 피해량은 방어·접사로 달라지므로 크기만 본다
+    ok(back === 1 && r.lost > 5 + want && atks.length === 1, `${kind}: 튕겨내면 되돌아가 ${r.lost.toFixed(0)} 피해`);
+    if (kind === 'crab') ok(r.e.broken || r.e.poise > 0, '게: 되돌아온 침에 자세가 무너진다');
+    if (typeof off === 'function') off();
+  }
+  r = shoot('hunter', 9, 0, 0, 5, () => { answer = 'dodge'; }); ok(atks.length === 1 && r.lost === 0, '구르면 지나가고 다시 맞지 않는다');
+  r = shoot('hunter', 9, 0, 0, 5, () => { answer = 'block'; }); ok(atks.length === 1 && !E.shots.items.some((i) => i.alive), '막으면 사라진다');
+  ok(atks[0].projPos && atks[0].proj && !atks[0].unparryable, '전투 쪽에 투사체의 자리를 넘긴다(방향·앞뒤 판정)');
+  r = shoot('hunter', 12, 0, 6.8); ok(hitAt < 0 || hitAt - flashAt >= 0.38, '옆으로 달리면 빗나가거나, 맞더라도 미리 번쩍인다');
+  r = shoot('crab', 10); ok(r.maxY > p.pos.y + 1.9, `게의 침은 포물선으로 난다(가장 높은 곳 ${(r.maxY - p.pos.y).toFixed(1)} m)`);
+  // 실제 싸움: 멀리 물러나 있으면 쏘고, 동시에 나는 것은 하나뿐이다
+  reset(); let maxLive = 0, shotsN = 0; const cnt = () => shotsN++; events.on('enemy:shot', cnt);
+  for (let i = 0; i < 3; i++) E.spawn('crab', HX + (i - 1) * 3, HZ + 8, { aggro: true, noBurrow: true, affixes: false });
+  for (now = 0; now < 30; now += DT) { // 뒷걸음질로 7~8 m를 지킨다
+    let cx = 0, cz = 0, n = 0; for (const e of E.ents) { cx += e.pos.x; cz += e.pos.z; n++; e.awareT = 0; e.home.copy(e.pos); } cx /= n; cz /= n;
+    const a = now * 0.25; p.pos.set(HX + Math.sin(a) * 9, 0, HZ + Math.cos(a) * 9); p.pos.y = gy(p.pos.x, p.pos.z); p.hp = p.hpMax; E.update(DT, game); maxLive = Math.max(maxLive, E.shots.live);
+  }
+  ok(shotsN >= 2 && maxLive === 1, `세 마리와 싸우는 30초 동안 ${shotsN}발, 동시에 ${maxLive}발`);
+  ok(new Set(E.ents.filter((e) => e.shooter).map((e) => e.id)).size <= 1, '쏘는 이는 하나뿐이다');
+  // 정리: 새 게임·불러오기·소멸에서 남지 않는다
+  E.shots.spawn({ owner: null, a: RANGED.hunter, x: 0, y: 50, z: 0, vx: 1, vy: 0, vz: 0 }); E.despawnAll(); ok(!E.shots.items.some((i) => i.alive), '무리를 치우면 날아가던 것도 사라진다');
+  ok(E.shots.max === 24 && E.shots.mesh.isInstancedMesh && E.shots.mesh.material === E.mat, '인스턴스 24개, 드로콜 하나, 적과 같은 재질');
+  game.sys.combat = combat0; game.state.mode = mode0; game.time = time0; E.spawning = true;
+}
+
+section('숨은 우두머리의 고유 공격');
+{
+  const DT = 1 / 60, { x: HX, z: HZ } = flatSite, mode0 = game.state.mode, combat0 = game.sys.combat;
+  const gy = (x, z) => physics.groundAt(x, z, 9999).y;
+  E.spawning = false; game.sky.hours = 12; game.sys.director = undefined; game.state.mode = 'open';
+  ok(Object.keys(SIGNATURES).join() === 'boss01,boss02,boss03,boss04,boss05,boss06', '여섯 곳');
+  for (const [id, S] of Object.entries(SIGNATURES)) {
+    for (const L of [S.list, S.list2]) {
+      const ids = new Set(L.map((a) => a.id));
+      ok(ids.size === L.length && L.length === ENEMIES[S.kind].attacks.length + S.attacks.length, `${id}: 종의 공격은 그대로 두고 더한다`);
+      for (const a of L) for (const n of [a.next, a.missNext]) if (n) ok(ids.has(n), `${id}.${a.id} → ${n}`);
+      for (const a of L) if (a.tags.includes('sig')) ok(!!(a.tells.flash || a.tells.redGrain) && a.windup >= 0.4 && (a.unparryable === !!a.tells.redGrain), `${id}.${a.id}: 신호와 0.4초 이상의 예비동작`);
+    }
+  }
+  ok(Object.values(SIGNATURES).every((S) => S.attacks.every((a) => !trickable(a))) && Object.values(RANGED).every((a) => !trickable(a)), '고유 공격과 던지는 공격에는 속임 동작이 섞이지 않는다');
+  let now = 0, starts = {}, flash = -1, begin = 0, curA = null, phases = [], minLead = {}, hits = {};
+  events.on('enemy:windup', (d) => { starts[d.attackId] = (starts[d.attackId] || 0) + 1; curA = d.attackId; flash = -1; begin = now; });
+  events.on('enemy:sfx', (d) => { if (d.name === 'tellFlash' && flash < 0) flash = now; });
+  events.on('enemy:phase', (d) => phases.push(d));
+  game.sys.combat = { hitPlayer(e, atk) { if (atk.id === curA) { const l = now - (flash >= 0 ? flash : begin); minLead[atk.id] = Math.min(minLead[atk.id] ?? 9, l); } hits[atk.id] = (hits[atk.id] || 0) + 1; return { result: 'hit' }; } };
+  const reset = () => { E.despawnAll(); E._endFight(); E.tokens.clear(); E.pull = null; p.pos.set(HX, gy(HX, HZ), HZ); p.vel.set(0, 0, 0); p.setState('idle'); p.hp = p.hpMax; p.iframe = 0; now = 0; starts = {}; phases = []; minLead = {}; hits = {}; };
+  const boss = (id, kind, d = 7) => { const e = E.spawn(kind, HX, HZ + d, { aggro: true, noBurrow: true, affixes: false, yaw: Math.PI, scale: 1.4, leader: true, persistent: true, signature: id }); e.hpMax *= 2.8; e.hp = e.hpMax; return e; };
+  const run = (e, sec, orbit, each) => {
+    for (const end = now + sec; now < end; now += DT) {
+      p.hp = p.hpMax; e.awareT = 0;
+      if (orbit && !E.pull) { const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d = Math.hypot(dx, dz) || 1, q = d > 6 ? 3 : d < 3 ? -3 : 0; p.vel.set(-dz / d * 3.5 + dx / d * q, 0, dx / d * 3.5 + dz / d * q); p.pos.x += p.vel.x * DT; p.pos.z += p.vel.z * DT; p.pos.y = physics.groundAt(p.pos.x, p.pos.z, p.pos.y + 2).y; } else p.vel.set(0, 0, 0);
+      p.yaw = Math.atan2(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+      E.update(DT, game); each?.(e);
+    }
+  };
+  for (const [id, S] of Object.entries(SIGNATURES)) for (const orbit of [false, true]) {
+    reset(); const e = boss(id, S.kind); ok(e.sig === S && e.attacks === S.list, id + ': 고유 공격 목록');
+    run(e, 30, orbit); ok(phases.length === 0 && !e.phase2, id + ': 체력이 남아 있으면 국면이 바뀌지 않는다');
+    e.hp = e.hpMax * 0.49; run(e, 25, orbit); e.hp = e.hpMax; run(e, 2, orbit); e.hp = e.hpMax * 0.3; run(e, 8, orbit);
+    const tot = Object.values(starts).reduce((a, b) => a + b, 0), main = starts[S.main] || 0;
+    ok(main / tot >= 0.15, `${id}(${S.kind}, ${orbit ? '도는' : '서 있는'} 상대): 고유 공격 ${main}/${tot} = ${(main / tot * 100).toFixed(0)}%`);
+    ok(phases.length === 1 && phases[0].enemy === e && e.attacks === S.list2, `${id}: 절반에서 한 번만 바뀐다 (${phases.length})`);
+    const L = Object.entries(minLead).filter(([k]) => k.startsWith('sig_')).map(([, v]) => v);
+    ok(L.length > 0 && Math.min(...L) >= 0.38, `${id}: 고유 공격의 신호가 접촉보다 0.38초 이상 앞선다 (${Math.min(...L).toFixed(2)})`);
+  }
+  // 모르는 id · 종류가 다름 · 이야기 모드 = 지금까지와 같다
+  for (const [sig, kind, mode] of [['nope', 'shell', 'open'], ['boss02', 'shell', 'open'], [undefined, 'shell', 'open'], ['boss01', 'shell', 'story']]) {
+    reset(); game.state.mode = mode; const e = boss(sig, kind); ok(!e.sig && e.attacks === ENEMIES.shell.attacks && e.attackById === ENEMIES.shell.attackById, `${sig}/${mode}: 종의 공격 그대로`);
+    e.hp = e.hpMax * 0.3; run(e, 6); ok(phases.length === 0 && !Object.keys(starts).some((k) => k.startsWith('sig_')), `${sig}/${mode}: 고유 공격도 국면도 없다`);
+    game.state.mode = 'open';
+  }
+  // 풀에서 다시 나온 개체에는 남지 않는다
+  { reset(); const e = boss('boss01', 'shell'); e.phase2 = true; E.despawnAll(); const f = E.spawn('shell', HX, HZ + 7, { aggro: true }); ok(!f.sig && !f.phase2 && f.attacks === ENEMIES.shell.attacks, '다시 쓰인 개체는 보통 적이다'); }
+  // 포효하는 동안: 피해는 들어가고 자세는 흔들리지 않는다. 처치하면 국면도 없다.
+  { reset(); const e = boss('boss04', 'deer'); e.hp = e.hpMax * 0.4; run(e, 0.1); ok(e.state === 'rage', '포효: ' + e.state); const h = e.hp; E._hit(e, { dmg: 40, poiseDmg: 500, kind: 'light', attacker: p }); ok(e.hp < h && !e.broken && e.state === 'rage', '포효 중에는 흔들리지 않는다'); run(e, 1.2); ok(e.state !== 'rage', '1초 뒤에 풀린다'); }
+  const act = (id, kind, aid, d) => { reset(); const e = boss(id, kind, d); E.update(0, game); e.token = true; E.tokens.holders.add(e); E._startAttack(e, e.attackById[aid]); return e; };
+  // 삼연격은 앞으로 나아간다
+  { const e = act('boss01', 'shell', 'sig_adv1', 4.5); const z0 = e.pos.z; const seq = []; run(e, 3.6, false, () => { if (e.attack && seq.at(-1) !== e.attack.id) seq.push(e.attack.id); p.pos.z = Math.min(p.pos.z, e.pos.z - 3.5); p.pos.y = gy(p.pos.x, p.pos.z); }); ok(seq.slice(0, 3).join() === 'sig_adv1,sig_adv2,sig_adv3' && z0 - e.pos.z > 4, `밀고 드는 삼연격: ${seq.join(' → ')}, ${(z0 - e.pos.z).toFixed(1)} m 전진`); }
+  // 돌진 8 m, 벽에서 뒤집힘
+  { const e = act('boss02', 'crab', 'sig_rush', 9); p.pos.x += 30; const x0 = e.pos.x, z0 = e.pos.z; let far = 0; run(e, 2.1, false, () => { p.pos.set(HX + 30, gy(HX + 30, HZ + 9), HZ + 9); far = Math.max(far, Math.hypot(e.pos.x - x0, e.pos.z - z0)); }); ok(far > 6.5 && far < 9, `돌진 거리 ${far.toFixed(1)} m`);
+    const e2 = act('boss02', 'crab', 'sig_rush', 9), cs = []; for (let i = -4; i <= 4; i++) cs.push(physics.addCollider({ type: 'cyl', x: HX + i, z: HZ + 4, r: 0.7, y0: gy(HX, HZ) - 3, y1: gy(HX, HZ) + 6, walkable: false })); run(e2, 2.2); ok(e2.broken, '돌진이 벽에 부딪히면 뒤집힌다'); cs.forEach((c) => physics.removeCollider(c)); }
+  // 사슬: 맞으면 끌려가고 이어서 친다. 튕겨내면 휘청한다. 빗나가면 이어지지 않는다.
+  { let e = act('boss03', 'hunter', 'sig_chain', 7), near = 9; run(e, 2.4, false, () => { near = Math.min(near, Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z)); }); ok(near < 2.6 && starts.h_light1 > 0, `사슬에 끌려간다: 7 → ${near.toFixed(1)} m, 이어서 친다`);
+    const res0 = game.sys.combat; game.sys.combat = { hitPlayer: () => ({ result: 'parry' }) }; e = act('boss03', 'hunter', 'sig_chain', 7); let po = 0; run(e, 2, false, () => { po = Math.max(po, e.poise); }); ok(!E.pull && Math.hypot(p.pos.x - HX, p.pos.z - HZ) < 0.1 && (po > 0 || e.broken), '사슬을 튕겨내면 끌려가지 않고 던진 이가 흔들린다');
+    game.sys.combat = { hitPlayer: () => ({ result: 'dodge' }) }; e = act('boss03', 'hunter', 'sig_chain', 7); run(e, 1.9); ok(!E.pull && !starts.h_light1, '피하면 끌려가지도 이어지지도 않는다'); game.sys.combat = res0; }
+  // 끌려가다가 벽·낭떠러지에서 멈춘다
+  { const e = act('boss03', 'hunter', 'sig_chain', 7); let w = null; run(e, 2, false, () => { if (E.pull && !w) w = physics.addCollider({ type: 'cyl', x: HX, z: HZ + 3, r: 1, y0: gy(HX, HZ) - 3, y1: gy(HX, HZ) + 6, walkable: false }); }); ok(w && p.pos.z < HZ + 1.8, '벽에 막히면 멈춘다'); if (w) physics.removeCollider(w); }
+  // 끌려가는 사이에 다른 곳으로 옮겨지면(빠른 이동) 그 자리에서 끌리지 않는다
+  { const e = act('boss03', 'hunter', 'sig_chain', 7); let at = null; run(e, 2, false, () => { if (E.pull && !at) { p.pos.set(HX, gy(HX, HZ - 60), HZ - 60); at = p.pos.z; } }); ok(at !== null && !E.pull && Math.abs(p.pos.z - at) < 0.1, '옮겨지면 사슬이 풀린다: ' + (at === null ? '-' : (p.pos.z - at).toFixed(2) + ' m')); }
+  // 발구름: 고리 안은 맞고 밖은 맞지 않는다, 뛰면 피한다, 신호는 1.0초
+  { let e = act('boss04', 'deer', 'sig_stomp', 4.8); run(e, 1.3); ok(hits.sig_stomp === 1 && minLead.sig_stomp >= 0.98, `발구름: 4.8 m는 맞는다, 신호 ${(minLead.sig_stomp || 0).toFixed(2)}초`);
+    e = act('boss04', 'deer', 'sig_stomp', 5.2); run(e, 1.3); ok(!hits.sig_stomp, '5.2 m는 맞지 않는다');
+    e = act('boss04', 'deer', 'sig_stomp', 3); run(e, 1.3, false, () => { p.pos.y = gy(p.pos.x, p.pos.z) + 0.9; }); ok(!hits.sig_stomp, '뛰어올라 있으면 맞지 않는다'); }
+  // 늑대: 울부짖고 두 번
+  { const e = act('boss05', 'wolf', 'sig_howl', 5); let sfx = 0; const seq = []; run(e, 2.8, false, () => { if (e.attack && seq.at(-1) !== e.attack.id) seq.push(e.attack.id); }); ok(seq.slice(0, 2).join() === 'sig_howl,sig_leap2', '울부짖고 두 번 뛰어든다: ' + seq.join(' → ')); }
+  // 등불: 9 m에서 끌려오고 베인다. 구르면 풀린다.
+  { let e = act('boss06', 'reaper', 'sig_pull', 8), near = 9; run(e, 2.6, false, () => { near = Math.min(near, Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z)); }); ok(near < 3.4 && starts.sig_sweep > 0, `등불에 끌려온다: 8 → ${near.toFixed(1)} m, 이어서 벤다`);
+    e = act('boss06', 'reaper', 'sig_pull', 8); run(e, 1.6, false, () => { if (E.pull) p.state = 'dodge'; }); ok(!E.pull && p.pos.z - HZ < 1.5, '구르면 풀린다'); p.setState('idle'); }
+  E.despawnAll(); game.sys.combat = combat0; game.state.mode = mode0; E.spawning = true;
+}
+
+section('연출가 멈춤 · 미리 준비');
+{
+  const c = new DirectorCore();
+  const inp = { alive: true, inFight: true, engaged: 2, near: 2, hpFrac: 1, chapter: 5, regionMul: 1.6, clock: 5, skill: 0.6 };
+  for (let i = 0; i < 600; i++) c.step(1 / 60, inp);
+  const calls = ['wantReinforce', 'wantPeakWave', 'wantAmbush', 'wantCall'].filter((k) => typeof c[k] === 'function');
+  c.holdT = 30; ok(!c._canPressure() && calls.every((k) => !c[k](999)), '멈춤 동안에는 아무도 보내지 않는다: ' + calls.join(', '));
+  for (let i = 0; i < 1801; i++) c.step(1 / 60, inp); ok(c.holdT === 0, '30초 뒤에 풀린다');
+  const D = Object.create(DIR); ok(D.hold(5) === 0 && !D.holding, 'init 전에 불러도 괜찮다'); D.init({ ...game, events: new EventBus(), sys: { enemies: E } }); D.hold(10); D.hold(4); ok(D.holding && D.core.holdT === 10, '더 짧은 요청은 줄이지 않는다'); D.hold(-1); D.hold(NaN); ok(D.core.holdT === 10, '잘못된 값은 무시한다');
+  D.onNewGame?.(game.state); ok(!D.holding && D.lastAmbushAt === -Infinity, '새 게임에서 지워진다'); D.hold(5); D.onLoad?.(game.state); ok(!D.holding && D.lastAmbushAt === -Infinity, '불러오기에서 지워진다');
+  // 미리 준비
+  E.despawnAll(); E._hideAll(); let evs = 0; const emit0 = events.emit; events.emit = function (...a) { evs++; return emit0.apply(this, a); };
+  const all = [...Object.values(E.rigs).flatMap((r) => r.meshes), E.tagMesh, E.crackMesh, E.moundMesh, E.shots.mesh].filter(Boolean), pts = [E.glints, E.glows, E.auras, E.markPts];
+  const snap = () => JSON.stringify([game.state, E.ents.length, E.time, all.map((m) => [m.visible, m.count, Array.from(m.instanceMatrix.array.slice(0, 16))]), pts.map((q) => [q.pts.visible, q.g.drawRange, Array.from(q.col.slice(0, 3))])]);
+  const s0 = snap(), undo = E.prewarm(game);
+  ok(typeof undo === 'function' && all.every((m) => m.visible && m.count === 1 && m.instanceMatrix.array[0] === 0) && pts.every((q) => q.pts.visible && q.g.drawRange.count === 1 && q.col[0] === 0), `모든 메시가 한 번 그려진다(크기 0, ${all.length}개 + 점 ${pts.length}개)`);
+  ok(E.prewarm(game) === undo, '되돌리기 전에 다시 불러도 같다'); undo(); undo();
+  ok(snap() === s0 && evs === 0, '되돌리면 상태가 똑같고 사건도 없다'); E.prewarm(game)(); ok(snap() === s0, '여러 번 해도 같다');
+  // 이미 그려지던 적은 건드리지 않는다
+  E.spawn('shell', p.pos.x, p.pos.z + 5, { aggro: false, noBurrow: true }); E.update(1 / 60, game); const m0 = E.rigs.shell.meshes[0], a0 = m0.instanceMatrix.array[0], n0 = m0.count; const u2 = E.prewarm(game); ok(n0 === 1 && m0.count === n0 && m0.instanceMatrix.array[0] === a0, '보이던 적은 그대로 보인다'); u2(); ok(m0.visible && m0.count === n0, '되돌려도 보인다');
+  events.emit = emit0; E.despawnAll();
 }
 
 console.log(`\n${passes} passed, ${fails} failed`);

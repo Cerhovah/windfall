@@ -31,7 +31,8 @@ export function run(sc, seed = 11) {
       flag: (k) => flags[k], addInteractable: (it) => it, hitstop() {}, rig: { shake() {}, viewYaw: () => 0 }, fx: { emit() {} },
     };
     const p = new Walker(events); p.game = game; game.player = p;
-    p.pos.set(HOME[0], physics.groundAt(HOME[0], HOME[1], 9999).y, HOME[1]); p.yaw = 0; // 지형을 구운 검사 안에서도 땅 위에 선다 game.sys.stats = { derived: { hpMax: sc.hp } }; p.hp = sc.hp;
+    p.pos.set(HOME[0], physics.groundAt(HOME[0], HOME[1], 9999).y, HOME[1]); p.yaw = 0; // 지형을 구운 검사 안에서도 땅 위에 선다
+    game.sys.stats = { derived: { hpMax: sc.hp } }; p.hp = sc.hp;
     const S = { taken: 0, hits: 0, attacks: 0, dead: false, t: 0, kills: 0, flasks: 0 };
     const hurt = (dmg) => {
       S.hits++; S.taken += dmg; p.hp -= dmg;
@@ -52,6 +53,7 @@ export function run(sc, seed = 11) {
     E.init(game); game.sys.enemies = E; E.ready = true;
     D.init(game); game.sys.director = D; D.needLand = false; D.rng = () => gen();
     D.onNewGame(game.state);
+    gen = mulberry(seed); // THREE 객체의 uuid도 Math.random을 쓴다: 만든 메시 수가 달라져도 싸움은 같은 난수로 시작한다
     let i = 0, total = 0;
     for (const [kind, n, o] of sc.foes) for (let k = 0; k < n; k++, i++, total++) {
       const a = (i / 6) * Math.PI * 2, r = 5 + (i % 3) * 1.5;
@@ -84,13 +86,13 @@ export function run(sc, seed = 11) {
   } finally { Math.random = old; physics.interior = wasInterior; }
 }
 
-export const SEEDS = [11, 23, 37, 51, 77];
+export const SEEDS = Array.from({ length: 20 }, (_, i) => 11 + i * 13); // 한 판의 표준편차가 3초라 다섯 판으로는 평균이 1.3초씩 흔들렸다
 export const avg = (f) => SEEDS.reduce((a, s) => a + f(s), 0) / SEEDS.length;
 export const IDLE = (mode, foes) => ({ mode, foes, hp: 100, hit: 1, dmg: 0, flasks: 0, max: 180 });
 /** 권장 레벨 3의 보통 플레이어: 체력 108, 0.8초마다 28(쇠파이프 +0, 근력 11), 닿는 공격의 35%를 맞는다, 병 3개 */
 export const CAMP = (mode) => ({ mode, level: 3, foes: [['chaff', 4], ['unripe', 1], ['unripe', 1, { affixes: ['volatile'], levelMul: 1.25, leader: true, hpx: mode === 'open' ? POI_RULES.campEliteHp : 1 }]], hpx: mode === 'open' ? POI_RULES.campHp : 1, hp: 108, hit: 0.35, dmg: 28, flasks: 3, max: 240 });
 
-/** 다섯 시드 평균(초 / 최대 체력 대비 비율). 지형을 굽지 않은 평지에서 잰 값이라 다른 검사는 이 파일을 따로 띄워(--json) 읽는다. */
+/** 스무 시드 평균(초 / 최대 체력 대비 비율). 지형을 굽지 않은 평지에서 잰 값이라 다른 검사는 이 파일을 따로 띄워(--json) 읽는다. */
 export function summary() {
   const out = {};
   for (const mode of ['story', 'open']) {

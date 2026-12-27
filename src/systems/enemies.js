@@ -8,13 +8,15 @@ import {
   ENEMIES, AI, SENSE, SPAWN_ZONES, SPAWN_EXCLUDE, VILLAGE_FALLBACK, REST_FALLBACK, TAG_NAMES, HUNTER_TAG,
   FIRST_SIGHT, ELITE_NIGHT_LINES, BLOOD_MOON_LINES, UI_TEXT,
   scaleStats, senseCheck, pickAttack, AttackTokens, decayPoise, isNightHour, nightIndex, isBloodMoonNight,
-  pickKind, groupSize, buildSpawnSites, mulberry, hashStr, resolveKind,
+  pickKind, groupSize, buildSpawnSites, mulberry, hashStr, resolveKind, zoneTable, openGroupCap, OPEN_MAX_KINDS,
+  RANGED, REFLECT, SIGNATURES, SIG_PHASE,
   AFFIXES, ELITE, TACTICS, rollAffixes, eliteChance, affixCount, eliteEssence, eliteName,
   assignRoles, habitStyle, trickFamily, pickTrick, attackVariant, moraleRoll, staggerContact, tableRole, cycleMul,
 } from '../data/enemies.js';
 import { difficultyOf } from './director.js';
 import { chapterEq, isOpen } from './progress.js';
 import * as ST from './steer.js';
+import { ShotPool } from './projectiles.js';
 import { height as terrainHeight, normal as terrainNormal, regionAt } from '../world/heightfield.js';
 import { patchCharacter } from '../world/restore.js';
 
@@ -24,6 +26,16 @@ const TAU = Math.PI * 2;
 const PLAYER_R = 0.4, PLAYER_H = 1.7;
 /** 섬광 예고 → 예상 접촉까지의 고정 간격(초). 사람 반응(0.2~0.25초) 뒤에 구르기 입력과 무적 시작까지 들어가도록 0.40초. */
 export const FLASH_LEAD = 0.40;
+/** 이만큼(m) 이상 파고드는 공격은 접촉 시각을 매 프레임 다시 잰다(_retime). 그보다 짧은 발놀림은 예비동작을 시작할 때 한 번만 잰다. */
+const LUNGE_DIST = 2.5;
+/** 예상 접촉을 잴 때 믿는 플레이어 속도의 상한(전력 질주). 구르기는 잠깐이라 속도로 치지 않는다. */
+const CLOSE_MAX = 6.8;
+/** 닿을 길이 없는 상대(자유 탐험): 이만큼 나아가지 못하면(초) 물러나 r 거리에서 지켜본다. 플레이어가 moved(m)만큼 움직이거나 retry(초)가 지나면 다시 다가간다. back: 가장 가까웠던 때보다 이만큼(m) 멀어졌으면 거기서부터 새로 잰다. */
+const NOWAY = { after: 4, r: [6, 8], moved: 2.5, retry: 14, again: 2, back: 3 };
+/** 포물선으로 던진 것이 나는 시간의 범위(초). 가까워도 이보다 빨리 닿지 않는다. */
+const ARC_T = [0.6, 1.25];
+/** 투사체가 수평으로 나아가는 빠르기. dx: 손끝에서 상대까지의 수평 거리 */
+const shotV = (P, dx) => { dx = Math.max(0.3, dx); return P.arc ? dx / clamp(dx / P.speed, ARC_T[0], ARC_T[1]) : P.speed; };
 const MELEE_KINDS = new Set(['light', 'heavy', 'run', 'roll', 'plunge', 'counter', 'charge', 'melee']);
 
 const _m = new THREE.Matrix4(), _ml = new THREE.Matrix4(), _q = new THREE.Quaternion(), _eu = new THREE.Euler();
@@ -444,6 +456,10 @@ export const enemiesSystem = {
     this.trickSeen = {};            // 변형별로 안내를 띄운 횟수
     this.marks = [0, 1, 2].map(() => ({ t: 0, dur: 0, x: 0, y: 0, z: 0, rgb: MARK_RGB.call, type: null, n: 0, kind: null }));
     this._markEnt = { pos: new THREE.Vector3(), kind: null };
+    // 투사체(자유 탐험): 규칙과 피해는 여기, 비행과 그리기는 projectiles.js
+    this._open = false; this.pull = null;
+    this._groundFn = (x, z) => game.physics?.groundAt?.(x, z, (game.player?.pos.y ?? 0) + 4, 0.5).y ?? terrainHeight(x, z);
+    this._shotCb = { hit: (it) => this._shotHit(it), wall: (it) => this._shotWall(it), owner: (it, e) => this._shotBack(it, e), flash: (it) => this._snd('tellFlash', it, 0.8) };
     this._pendingSave = null;
     this._nightAnnounced = -1;
     this._bloodAnnounced = -1;
@@ -562,6 +578,8 @@ export const enemiesSystem = {
     this.auras = mkPoints(32, 0.7, true);
     // 호출·매복·증원 표식(세로로 선 점 기둥, 드로콜 1)
     this.markPts = mkPoints(15, 1.0, true);
+    // 투사체 · 사슬 고리 · 바닥 고리(인스턴스 24, 드로콜 1)
+    this.shots = new ShotPool(game.scene, this.mat);
     this._buildEliteTags(game);
   },
 
@@ -677,13 +695,14 @@ export const enemiesSystem = {
     const g = this.game, p = g.player;
     if (!p || !this.ready) return;
     const interior = !!g.physics?.interior;
-    const night = this._isNight(), nIdx = this._nightIdx(), blood = this.bloodMoon();
+    const night = this._isNight(), nIdx = this._nightIdx(), blood = this.bloodMoon(), open = isOpen(g);
     let elites = 0;
     for (const e of this.ents) if (e.alive && e.isElite) elites++;
     for (const s of this.sites) {
       const d = Math.hypot(p.pos.x - s.x, p.pos.z - s.z);
       const timeOk = !s.elite || (night && s.killNight < nIdx && (blood || !s.bloodOnly));
-      const eligible = !interior && this.spawning && !g.flag?.('enemies.off') && (s.elite ? timeOk && !g.flag?.('enemies.noElite') : !s.dead);
+      // 지점은 한 번만 만들고 모드는 바뀔 수 있다: 자유 탐험 전용 지점은 여기서 막는다.
+      const eligible = !(s.openOnly && !open) && !interior && this.spawning && !g.flag?.('enemies.off') && (s.elite ? timeOk && !g.flag?.('enemies.noElite') : !s.dead);
       if (!s.realized && eligible && d < AI.realizeDist) {
         if (s.elite && elites >= AI.maxElites) continue;
         this._realize(s, night);
@@ -700,14 +719,36 @@ export const enemiesSystem = {
     }
   },
 
+  /** 지금 몸이 있는 적의 종류 수(시체 포함: 그려지는 것은 모두 드로콜을 쓴다). kind를 주면 그 종류가 있을 때 -1. */
+  _kindsLive(kind) {
+    let n = 0;
+    for (const k in this.rigs) {
+      let has = false;
+      for (const e of this.ents) if (e.kind === k) { has = true; break; }
+      if (has) { if (k === kind) return -1; n++; }
+    }
+    return n;
+  },
+  /** 이 종류를 하나 더 내보내도 한 화면의 종류 수 상한을 넘지 않는가(자유 탐험만. 이야기는 늘 true). */
+  kindRoom(kind) { return !isOpen(this.game) || this._kindsLive(kind) < OPEN_MAX_KINDS; },
+
   _realize(s, night) {
     const g = this.game;
     if (s.elite && (s.alive ?? 1) <= 0) { s.alive = null; s.kind = null; s.dead = false; s.gen++; }
     const rng = mulberry(hashStr(s.id + ':' + s.gen));
+    const open = isOpen(g), table = zoneTable(s, open);
+    if (open && s.kind && !this.kindRoom(s.kind)) { if (s.alive !== s.n || s.eliteDead) return; s.kind = null; s.eliteGen = undefined; } // 손대지 않은 무리만 종류를 다시 고른다. 접사는 종류를 가리므로(affixAllowed) 다시 굴린다
     if (!s.kind) {
-      s.kind = pickKind(s.table, night, rng);
-      const def = ENEMIES[s.kind];
-      s.n = groupSize(def, night, rng);
+      let k = pickKind(table, night, rng);
+      if (open && !this.kindRoom(k)) {
+        // 종류가 꽉 찼다: 이미 나와 있는 종류 가운데 이 구역 표에서 가장 흔한 것. 없으면 자리가 날 때까지 기다린다.
+        let bw = 0; k = null;
+        for (const t of table) { const w = night ? t[2] : t[1]; if (w > bw && this.kindRoom(t[0])) { bw = w; k = t[0]; } }
+        if (!k) return;
+      }
+      s.kind = k;
+      s.n = groupSize(ENEMIES[k], night, rng);
+      if (open) s.n = openGroupCap(k, s.region, s.n);
       s.alive = s.n;
     }
     const def = ENEMIES[s.kind];
@@ -725,7 +766,7 @@ export const enemiesSystem = {
       if (s.kind !== 'seedbug' && er() < pE) s.eliteAfx = rollAffixes(def, affixCount({ chapter }, er), er, n < 2);
     }
     s.evicted = 0;
-    const role = tableRole(s.table, s.kind);
+    const role = tableRole(table, s.kind);
     const eliteAfx = !s.elite && !s.eliteDead && s.eliteAfx?.length ? s.eliteAfx : null;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU + rng() * 0.8, r = n > 1 ? 1.5 + rng() * (def.pack ? 2.5 : 3.5) : 0;
@@ -853,6 +894,12 @@ export const enemiesSystem = {
     e.lastHitT = 99; e.stunT = 0; e.brokenT = 0; e.executing = 0; e.flipped = false;
     e.shieldK = 0; e.shieldT = 0; e.iframe = 0; e.dodgeCd = 0; e.lastPlayerAtk = null;
     e.flasks = def.flasks || 0; e.age = 0; e.corpseT = 0; e.underT = 0; e.surfaceT = 0;
+    // 고유 공격(숨은 우두머리): 자유 탐험에서 종류가 맞을 때만. 아니면 종의 목록을 그대로 쓴다.
+    const sig = opts.signature && isOpen(g) ? SIGNATURES[opts.signature] : null;
+    e.sig = sig && sig.kind === kind ? sig : null; e.phase2 = false;
+    e.attacks = e.sig ? e.sig.list : def.attacks; e.attackById = e.sig ? e.sig.byId : def.attackById;
+    e.shotCd = 0; e.shooter = false; e.warned = false; e.landed = false;
+    e.wayT = 0; e.wayBest = Infinity; e.wayX = 0; e.wayZ = 0; e.holdR = NOWAY.r[0];
     e.pending = null; e.grab = null; e.died = false; e._execFallback = 0; e.searchT = 0; e.idleT = undefined; e.feintT = undefined; e.fleeT = 0; e.repT = 0; e.farT = 0; e.patience = 0;
     e.walkPh = rnd() * TAU; e.moveK = 0; e.yOff = 0; e.rPitch = 0; e.rRoll = 0; e.deathSide = rnd() < 0.5 ? 1 : -1;
     e.fx.red = 0; e.fx.flash = 0; e.fx.dis = 0; e.fx.hit = 0; e.fx.burn = false;
@@ -983,6 +1030,7 @@ export const enemiesSystem = {
     for (const s of this.sites) { s.realized = false; s.members.length = 0; }
     this.tokens.clear();
     this.corpses.length = 0;
+    this.pull = null; this.shots?.clear();
   },
 
   respawnAll() {
@@ -1171,6 +1219,7 @@ export const enemiesSystem = {
       res.broke = true;
       return res;
     }
+    if (e.state === 'rage') return res; // 포효하는 동안에는 피해만 들어가고 흔들리지 않는다
     if (!e.broken) {
       e.poise += pd;
       if (e.poise >= e.poiseMax) { this._break(e, false); res.broke = true; return res; }
@@ -1292,7 +1341,7 @@ export const enemiesSystem = {
     if (this.tokens.request(e)) {
       e.token = true;
       // 반격 준비(0.39×1.6≈0.62초) > 경직(0.45초): 섬광을 보고 구르기·튕겨내기할 틈이 남는다
-      this._startAttack(e, e.def.attackById.h_light1 || e.def.attacks[0], 1.6);
+      this._startAttack(e, e.attackById.h_light1 || e.attacks[0], 1.6);
       e.noChain = true; // 튕겨내기 반격은 한 번만(연타로 잇지 않음)
     } else {
       // 공격 토큰(동시 2명) 초과: 경직만 주고 물러난다
@@ -1489,6 +1538,7 @@ export const enemiesSystem = {
     const g = this.game;
     const was = e.aggro;
     e.dormant = false;
+    if (!was && this._open && RANGED[e.kind]) e.shotCd = 0.8 + rnd() * 1.4; // 보자마자 던지지는 않는다
     e.aggro = true; e.target = g.player; e.awareT = 0; e.alertT = 0;
     if (g.player) e.lastSeen.copy(g.player.pos);
     if (e.state === 'buried') this._emerge(e);
@@ -1518,7 +1568,7 @@ export const enemiesSystem = {
   },
 
   _toReturn(e) {
-    e.aggro = false; e.target = null;
+    e.aggro = false; e.target = null; e.shooter = false;
     this._interrupt(e);
     if (e.def.burrows) { this._go(e, 'dig'); return; }
     this._go(e, 'return');
@@ -1531,7 +1581,7 @@ export const enemiesSystem = {
     e.windup = a.windup * windupMul;
     if (a.tells.flash && e.windup < FLASH_LEAD) e.windup = FLASH_LEAD;
     e.mirror = !!a.mirror;
-    e.flashDone = false;
+    e.flashDone = false; e.warned = false; e.landed = false;
     e.noChain = false;
     // 섬광 예고(§3.1)는 '예상 접촉' FLASH_LEAD초 전에 켠다. 돌진형은 이동 거리만큼 접촉이 늦어진다.
     const contactDelay = this._contactDelay(e, a);
@@ -1551,11 +1601,13 @@ export const enemiesSystem = {
     this._go(e, 'attack');
     this.game.events?.emit('enemy:windup', { enemy: e, attackId: a.id, duration: e.windup, attack: a, contactDelay, flashAt: e.flashAt, variant: a.variant || null, feint: !!a.feint, unparryable: !!a.unparryable });
     if (a.tells.redGrain) this._snd('tellDrum', e, 1);
+    if (a.howl) this._snd(a.howl, e, 1);
   },
 
   /** 활성 시작부터 플레이어에 닿기까지의 예상 시간(초). 제자리 공격(이동 ≤1.2)은 0. */
   _contactDelay(e, a) {
     const p = this.game.player;
+    if (p && a.proj) { const dx = hyp(p.pos.x - e.pos.x, p.pos.z - e.pos.z) - e.radius - 0.2; return Math.max(0, dx - a.proj.r - PLAYER_R) / shotV(a.proj, dx); } // 날아가는 시간(손끝에서 몸까지)
     if (!p || !a.move || !(a.move.dist > 1.2) || a.tags.includes('aoe')) return 0;
     const mt = a.move.t || a.active;
     const v = a.move.dist / Math.max(1e-3, mt);
@@ -1564,9 +1616,37 @@ export const enemiesSystem = {
     return clamp((d - reach) / v, 0, mt);
   },
 
+  /**
+   * 파고드는 공격의 예상 접촉을 지금 거리와 플레이어 속도로 다시 잰다. 예비동작을 시작할 때 한 번만 재면,
+   * 플레이어가 마주 달려올 때 섬광과 접촉이 거의 붙는다(전력 질주 앞에서 돌격은 0.00초였다).
+   * - 섬광은 앞당기기만 하고 늦추지 않는다.
+   * - 접촉까지 FLASH_LEAD가 남지 않으면 예비동작을 늘려 간격을 지킨다. 섬광 뒤에도 예비동작 안에서는 같은 약속을 지킨다.
+   * - contactAt·contactDelay·flashAt은 늘 함께 바뀐다.
+   */
+  _retime(e, a, p) {
+    const active = e.atkPhase === 'active';
+    const reach = (a.proj ? a.proj.r + e.radius + 0.2 : a.tags.includes('charge') ? e.radius + 0.5 : a.range * e.scale) + PLAYER_R;
+    const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d = hyp(dx, dz), gap = d - reach;
+    const mt = a.proj ? 9 : a.move.t || a.active, v = a.proj ? shotV(a.proj, d - e.radius - 0.2) : a.move.dist / Math.max(1e-3, mt);
+    const c = p.vel && p.state !== 'dodge' && d > 1e-3 ? clamp((p.vel.x * dx + p.vel.z * dz) / d, -CLOSE_MAX, CLOSE_MAX) : 0; // 다가오는 속도(+)
+    const left = active ? 0 : Math.max(0, e.windup - e.atkT), rel = Math.max(0.5, v + c);
+    let t = left + clamp((gap - c * left) / rel, 0, active ? Math.max(0, mt - e.atkT) : mt);
+    if (!active && a.tells.flash) {
+      const need = e.flashDone ? FLASH_LEAD - (e.atkT - e.flashAt) : FLASH_LEAD;
+      if (t < need) {
+        const l2 = gap - c * need <= 0 ? need : Math.min(need, (need * rel - gap) / Math.max(0.5, rel - c));
+        if (l2 > left) { e.windup = e.atkT + l2; t = need; }
+      }
+    }
+    const now = active ? e.windup + e.atkT : e.atkT;
+    e.contactAt = this.time + t;
+    e.contactDelay = Math.max(0, now + t - e.windup);
+    if (!e.flashDone) e.flashAt = Math.max(0, Math.min(e.flashAt, now + t - FLASH_LEAD));
+  },
+
   _endAttack(e) {
     const a = e.attack;
-    e.cooldowns[a.id] = a.cooldown || 0;
+    e.cooldowns[a.id] = (a.cooldown || 0) * (e.phase2 ? SIG_PHASE.cdMul : 1);
     e.attack = null; e.atkPhase = null; e.fx.red = 0; e.again = 0; e.wantIn = false;
     this.tokens.release(e); e.token = false;
     // 공격 사이 틈(연출가): 몰린 플레이어·이완 단계에서는 다음 공격권을 잠깐 내주지 않는다
@@ -1612,6 +1692,7 @@ export const enemiesSystem = {
     const playing = mode === 'play' && p.state !== 'dead' && !(p.lockReason && p.lockReason !== 'grab');
     this._playing = playing;
     this._night = this._isNight();
+    this._open = isOpen(game);
     this._siteT -= dt;
     if (this._siteT <= 0) { this._siteT = 0.5; this._manageSites(); }
     this._schedule(p, dt);
@@ -1630,6 +1711,10 @@ export const enemiesSystem = {
       }
     }
     if (this.grabber && !frozen) this._grabUpdate(dt, p);
+    if (!frozen) {
+      if (this.pull) this._pullUpdate(dt, p);
+      this.shots.update(dt, game.physics, p, playing, FLASH_LEAD, this._shotCb);
+    }
     this._uiUpdate(dt);
     this._render();
     this._updateBurnTarget(p);
@@ -1642,6 +1727,34 @@ export const enemiesSystem = {
     this.glints.pts.visible = false; this.glows.pts.visible = false;
     this.auras.pts.visible = false; this.markPts.pts.visible = false;
     if (this.eTag) this.eTag.mesh.visible = false;
+    this.shots.hide();
+  },
+
+  /**
+   * 첫 만남에서 멈칫하지 않게, 적의 모든 메시를 한 번 그릴 수 있는 상태로 만든다(셰이더·지오메트리·텍스처 올리기). 돌려받은 함수로 되돌린다.
+   * 쓰지 않던 메시는 크기 0인 인스턴스 하나, 점은 검은색 하나라 화면에는 아무것도 보이지 않는다. 이미 그려지던 것은 건드리지 않는다.
+   * 적·상태·사건·저장은 바꾸지 않는다. 되돌리기 전에 다시 부르면 같은 함수를 준다. 두 모드 공용.
+   */
+  prewarm() {
+    if (!this.rigs) return null;
+    if (this._prewarmed) return this._prewarmed;
+    const undo = [];
+    const mesh = (m) => {
+      if (!m || (m.visible && m.count > 0)) return;
+      const a = m.instanceMatrix.array, old = a.slice(0, 16), count = m.count, visible = m.visible;
+      a.fill(0, 0, 16); m.count = 1; m.visible = true; m.instanceMatrix.needsUpdate = true;
+      undo.push(() => { a.set(old, 0); m.count = count; m.visible = visible; m.instanceMatrix.needsUpdate = true; });
+    };
+    const points = (P) => {
+      if (P.pts.visible) return;
+      const old = P.col.slice(0, 3), n = P.g.drawRange.count;
+      P.col.fill(0, 0, 3); P.g.setDrawRange(0, 1); P.pts.visible = true; P.g.attributes.color.needsUpdate = true;
+      undo.push(() => { P.col.set(old, 0); P.g.setDrawRange(0, n); P.pts.visible = false; P.g.attributes.color.needsUpdate = true; });
+    };
+    for (const k in this.rigs) this.rigs[k].meshes.forEach(mesh);
+    for (const m of [this.tagMesh, this.crackMesh, this.moundMesh, this.eTag?.mesh, this.shots.mesh]) mesh(m);
+    for (const P of [this.glints, this.glows, this.auras, this.markPts]) points(P);
+    return (this._prewarmed = () => { this._prewarmed = null; while (undo.length) undo.pop()(); });
   },
 
   _schedule(p, dt) {
@@ -1763,6 +1876,10 @@ export const enemiesSystem = {
       if (e.aggro && !playing && e.state !== 'grab') { this._toReturn(e); }
     }
 
+    if (e.shotCd > 0) e.shotCd -= dt * this._aggr;
+    // 숨은 우두머리: 체력이 절반이 되면 한 번 포효하고 공격 목록이 바뀐다. 휘두르는 도중에는 그 동작이 끝난 뒤에 한다.
+    if (e.sig && !e.phase2 && e.alive && e.aggro && e.hp <= e.hpMax * SIG_PHASE.at && !e.broken && e.executing <= 0 && e.state !== 'grab' && e.atkPhase !== 'windup' && e.atkPhase !== 'active') this._enrage(e);
+
     switch (e.state) {
       // ------------------------------------------------ passive / patrol
       case 'idle': {
@@ -1805,13 +1922,15 @@ export const enemiesSystem = {
         if (e.pos.distanceTo(e.home) > e.leash && pd > 6) { this._toReturn(e); break; }
         if (e.awareT > SENSE.loseTime && pd > 5) { this._go(e, 'search'); break; }
         if (def.blind && td < 1.2 && e.awareT > 0.6) { this._go(e, 'search'); break; }
+        if (this._open && this._noWay(e, p, pd, dt)) break;
         const run = def.blind ? (e.awareT < 1 ? def.speed : def.walk) : def.speed;
         ST.seek(e, tx, tz, run, _des);
         speed = run;
         face = def.backward ? Math.atan2(tx - e.pos.x, tz - e.pos.z) + Math.PI : Math.atan2(tx - e.pos.x, tz - e.pos.z);
         if (!def.blind && pd <= e.strafeR + 0.8) this._go(e, 'strafe');
         else if (def.blind && pd <= e.strafeR + 0.5 && e.awareT < 0.5) this._go(e, 'strafe');
-        if (def.charge && pd > 5 && pd < 13) this._tryAttack(e, p, pd, toP);
+        if ((def.charge || e.sig) && pd > 5 && pd < 13) this._tryAttack(e, p, pd, toP);
+        if (this._open && e.state === 'chase') this._tryShot(e, p, pd);
         break;
       }
       case 'strafe': {
@@ -1819,6 +1938,7 @@ export const enemiesSystem = {
         if (pd > e.strafeR + 3.5) { this._go(e, 'chase'); break; }
         if (e.pos.distanceTo(e.home) > e.leash + 8) { this._toReturn(e); break; }
         if (def.blind && e.awareT > 2.5) { this._go(e, 'search'); break; }
+        if (this._open && this._noWay(e, p, pd, dt)) break;
         // 겁 많은 종류: 체력이 바닥나면 한 번 주춤했다가(달아나지 않는다) 거리를 두고 틈을 노린다
         if (def.coward > 0 && !e.fled && !e.isElite && e.hp < e.hpMax * def.coward && this._aggroN > 1) {
           e.fled = true; this.tokens.release(e); e.token = false; e.skirmish = true; e.patience = 0;
@@ -1847,13 +1967,15 @@ export const enemiesSystem = {
           e.decideT = 0.25;
           e.wantIn = !def.pack && this._roleReady(e, p, pd);
           if (def.pack || e.wantIn) this._tryAttack(e, p, pd, toP);
+          if (this._open && e.state === 'strafe') this._tryShot(e, p, pd);
         }
         break;
       }
       case 'engage': {
         const a = e.pending;
         if (!a || e.stateT > 2.6 || pd > a.reach + 6) { this.tokens.release(e); e.token = false; e.pending = null; this._go(e, 'strafe'); break; }
-        const startD = a.move.dist > 1.2 ? a.reach * 0.85 : a.range * 0.85 + PLAYER_R + e.radius * 0.3;
+        if (this._open && this._noWay(e, p, pd, dt)) break;
+        const startD = a.proj || a.drawR ? a.reach : a.move.dist > 1.2 ? a.reach * 0.85 : a.range * 0.85 + PLAYER_R + e.radius * 0.3;
         face = toP;
         if (e.feintWait > 0) { e.feintWait -= dt; break; } // 속임 동작을 푼 직후의 짧은 틈
         if (pd <= startD && Math.abs(ST.angDiff(e.yaw, toP)) < 0.6) { e.pending = null; this._beginAttack(e, a); break; }
@@ -1861,6 +1983,24 @@ export const enemiesSystem = {
         if (pd > startD) { const sp = def.speed * (e.rushT > 0 ? 1.3 : 1); ST.seek(e, p.pos.x, p.pos.z, sp, _des); speed = sp; }
         turn = def.turn * 1.4;
         this._special(e, p, pd, dt);
+        break;
+      }
+      case 'hold': {
+        // 닿을 길이 없는 상대: 벽을 밀지 않고 물러나 지켜본다
+        if (e.pos.distanceTo(e.home) > e.leash + 8) { this._toReturn(e); break; }
+        if (e.awareT > SENSE.loseTime) { this._go(e, 'search'); break; }
+        const far = hyp(p.pos.x - e.wayX, p.pos.z - e.wayZ) > NOWAY.moved;
+        if (far || e.stateT > NOWAY.retry) { e.wayT = far ? 0 : NOWAY.after - NOWAY.again; e.wayBest = pd; e.wayX = p.pos.x; e.wayZ = p.pos.z; this._go(e, 'chase'); break; }
+        face = def.backward ? toP + Math.PI : toP;
+        if (pd < e.holdR && e.stateT < 8) { speed = def.walk * 1.4; ST.flee(e, p.pos.x, p.pos.z, speed, _des); }
+        this._cue(e, dt, p);
+        this._tryShot(e, p, pd);
+        break;
+      }
+      case 'rage': {
+        face = toP;
+        e.fx.hit = Math.max(e.fx.hit, 0.35 + Math.sin(e.stateT * 40) * 0.3);
+        if (e.stateT >= SIG_PHASE.roar) { e.atkCd = 0.2; this._go(e, e.aggro ? 'strafe' : 'idle'); }
         break;
       }
       case 'attack': { const r = this._attackStep(e, p, dt, pd, toP); face = r.face; turn = r.turn; speed = r.speed; opts = r.opts; break; }
@@ -1974,7 +2114,7 @@ export const enemiesSystem = {
           opts = MOVE_UNDER;
           e.underT += dt;
           if ((td < 1.2 || e.underT > 4.5) && e.atkCd <= 0 && playing) {
-            if (this.tokens.request(e)) { e.token = true; e.underT = 0; this._startAttack(e, def.attackById.erupt); }
+            if (this.tokens.request(e)) { e.token = true; e.underT = 0; this._startAttack(e, e.attackById.erupt); }
           }
           if (e.awareT > SENSE.loseTime + 3) { e.aggro = false; }
         } else {
@@ -2116,6 +2256,7 @@ export const enemiesSystem = {
     this._releaseGrab(false);
     this.tokens.clear();
     this._punishCd = 0; this._trickCd = 0; this._gapT = 0; this._whiff = null; this._moraleAt = -99;
+    this.pull = null; this.shots?.clear();
     this._calmT = 99; this._roleT = 0; this.aggroCount = 0; this._aggroN = 0; this.threat = 0;
     if (this.marks) for (let i = 0; i < this.marks.length; i++) this.marks[i].t = 0;
   },
@@ -2144,8 +2285,8 @@ export const enemiesSystem = {
     }
     if (!best) return null;
     if (!best.token) { if (!this.tokens.request(best)) return null; best.token = true; }
-    let a = best.pending || pickAttack(best.def, { dist: best.dist, behind: false, cooldowns: best.cooldowns });
-    if (!a) { for (const x of best.def.attacks) if (!x.followOnly && x.weight > 0 && !x.tags.includes('behind') && (!a || x.reach > a.reach)) a = x; }
+    let a = best.pending || pickAttack(best, { dist: best.dist, behind: false, cooldowns: best.cooldowns });
+    if (!a) { for (const x of best.attacks) if (!x.followOnly && x.weight > 0 && !x.tags.includes('behind') && (!a || x.reach > a.reach)) a = x; }
     if (!a) { this.tokens.release(best); best.token = false; return null; }
     best.pending = a; best.atkCd = 0; best.rushT = 1.5;
     this._go(best, 'engage');
@@ -2169,6 +2310,10 @@ export const enemiesSystem = {
   },
   /** 공격할 차례(역할이 허락하고, 간격이 찼고, 공격권이 남았으면)에는 파고드는 거리, 아니면 r */
   _pressOr(e, r) {
+    if (e.sig) { // 우두머리: 고유 공격이 돌아왔으면 그 거리에 머문다(붙어 버리면 쓸 자리가 없다)
+      const m = e.attackById[e.sig.main];
+      if (m.minRange > 2 && !(e.cooldowns[m.id] > 0)) return Math.max(r, m.minRange + 1);
+    }
     return e.wantIn && e.atkCd <= 0.4 && (e.token || this.tokens.count < this.tokens.max) ? Math.min(r, e.def.pressR) : r;
   },
 
@@ -2325,6 +2470,31 @@ export const enemiesSystem = {
     if (e.dist < 32) this._snd(CUES[e.kind] || 'breath', e, 0.6);
   },
 
+  /**
+   * 자유 탐험: 다가가려 하는데 닿을 길이 없는가(벽 너머, 바위 위, 벼랑 위). 플레이어가 한자리에 있는데 NOWAY.after초 동안
+   * 거리가 줄지 않으면 공격권을 놓고 'hold'로 물러난다. true면 이미 물러나기 시작했다.
+   */
+  _noWay(e, p, pd, dt) {
+    if (e.passive || e.def.burrows || e.standInFor) return false;
+    const mx = p.pos.x - e.wayX, mz = p.pos.z - e.wayZ;
+    if (mx * mx + mz * mz > NOWAY.moved * NOWAY.moved) { e.wayX = p.pos.x; e.wayZ = p.pos.z; e.wayBest = pd; e.wayT = 0; return false; }
+    // 비탈에서 마주 선 것과 바위·벼랑 위아래를 가른다: 떨어진 만큼 높이 차를 봐준다(42° 비탈)
+    const dy = p.pos.y - e.pos.y, lim = 0.5 + Math.max(0, pd - 1) * 0.9;
+    const perch = !this.game.physics?.interior && p.pos.y - terrainHeight(p.pos.x, p.pos.z) > 1; // 바위·지붕처럼 지면이 아닌 곳에 서 있다
+    const high = pd < e.strafeR + 1 && (dy > e.height + (perch ? 0.5 : lim) || dy < -0.9 - lim);
+    if (!high && pd < e.wayBest - 0.5) { e.wayBest = pd; e.wayT = 0; return false; }
+    if (pd > e.wayBest + NOWAY.back) e.wayBest = pd; // 제자리로 돌아갔다가 다시 온 것, 멀리 밀려난 것: 예전에 붙었던 거리와 견주면 멀쩡히 걸어오는 중에도 '나아가지 못한다'가 된다
+    if (high || e.state === 'chase') e.wayT += dt;
+    else if ((e.state === 'engage' || e.wantIn) && !ST.segClear(this.game.physics, e.pos.x, e.pos.y + 0.7, e.pos.z, p.pos.x, p.pos.y + 0.7, p.pos.z)) e.wayT += dt;
+    else e.wayT = Math.max(0, e.wayT - dt * 0.25);
+    if (e.wayT < NOWAY.after) return false;
+    this.tokens.release(e); e.token = false; e.pending = null; e.wantIn = false; e.rushT = 0;
+    this._dropCaller(e);
+    e.holdR = lerp(NOWAY.r[0], NOWAY.r[1], rnd());
+    this._go(e, 'hold');
+    return true;
+  },
+
   _passiveMove(e, p, pd, dt) {
     ST.seek(e, p.pos.x, p.pos.z, e.def.walk, _des);
     if (pd < e.radius + PLAYER_R + 0.3) {
@@ -2336,7 +2506,7 @@ export const enemiesSystem = {
   _tryAttack(e, p, pd, toP) {
     if (e.passive || e.atkCd > 0 || !this._playing) return false;
     const behind = Math.abs(ST.angDiff(e.yaw, toP)) > 120 * D2R;
-    const a = pickAttack(e.def, { dist: pd, behind, cooldowns: e.cooldowns });
+    const a = pickAttack(e, { dist: pd, behind, cooldowns: e.cooldowns });
     if (!a) return false;
     if (!this.tokens.request(e)) return false;
     e.token = true;
@@ -2405,8 +2575,8 @@ export const enemiesSystem = {
     ST.arrive(e, tx, tz, e.def.speed * 0.8, 3, _des, 0.4);
     if (e.role === 'front') {
       e.feintT = (e.feintT ?? 2) - dt;
-      if (e.feintT <= 0 && pd < 4.8 && e.atkCd <= 0 && this.tokens.request(e)) { e.token = true; e.feintT = 2.2 + rnd() * 1.5; e.pending = e.def.attackById.snap; this._go(e, 'engage'); }
-      e.decideT = 99;
+      if (e.feintT <= 0 && pd < 4.8 && e.atkCd <= 0 && this.tokens.request(e)) { e.token = true; e.feintT = 2.2 + rnd() * 1.5; e.pending = e.attackById.snap; this._go(e, 'engage'); }
+      e.decideT = e.sig ? Math.min(e.decideT, 0.25) : 99; // 우두머리 늑대는 정면에서도 제 공격을 고른다
     } else {
       const toE = Math.atan2(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
       const off = Math.abs(ST.angDiff(py, toE));
@@ -2421,9 +2591,10 @@ export const enemiesSystem = {
     out.face = null; out.turn = def.turn; out.speed = 0; out.opts = null;
     if (!a) { this._go(e, 'strafe'); return out; }
     e.atkT += dt;
+    if ((a.move.dist >= LUNGE_DIST || a.live || a.proj) && !a.feint && p && (e.atkPhase === 'windup' || (e.atkPhase === 'active' && !e.flashDone && !e.atkHit))) this._retime(e, a, p);
     const wu = e.windup;
     if (e.atkPhase === 'windup') {
-      e.atkK = clamp(e.atkT / wu, 0, 1);
+      e.atkK = Math.max(e.atkK, clamp(e.atkT / wu, 0, 1)); // 예비동작이 늘어나도 자세가 되감기지 않는다
       const late = e.atkT > wu - 0.25;
       out.face = a.tags.includes('aoe') ? null : toP;
       out.turn = def.backward ? 9 : def.turn * (late ? 0.25 : 0.7);
@@ -2435,9 +2606,11 @@ export const enemiesSystem = {
       } else _des.set(0, 0, 0);
       if (a.feint && e.atkT >= wu * TACTICS.feintAt) { this._cancelFeint(e, a); return out; }
       if (a.tells.redGrain) e.fx.red = Math.min(1, e.atkK * 1.6);
-      if (a.tells.flash && !e.flashDone && e.atkT >= (e.flashAt ?? wu - FLASH_LEAD)) { e.flashDone = true; e.fx.flash = 1; this._snd('tellFlash', e, 0.8); }
+      if (a.tells.flash && !e.flashDone && e.atkT >= (e.flashAt ?? wu - FLASH_LEAD)) { e.flashDone = true; e.flashAt = e.atkT; e.fx.flash = 1; this._snd('tellFlash', e, 0.8); }
+      if (a.proj && !e.warned && e.atkT >= wu - 0.4) { e.warned = true; this._snd(a.proj.warn, e, this._onScreen(e) ? 0.6 : 1); } // 쏘기 0.4초 전의 소리: 화면 밖에서도 알 수 있게. 섬광 소리('접촉 0.40초 전')와는 다른 소리여야 한다
       if (e.atkT >= wu) {
         e.atkPhase = 'active'; e.atkT = 0; e.atkK = 0;
+        if (a.proj) this._shoot(e, a, p);
         if (a.tags.includes('emerge')) { e.hidden = false; e.pos.x = e.atkOrigin.x; e.pos.z = e.atkOrigin.z; e.yOff = -0.9; this.game.fx?.emit?.(_v.set(e.pos.x, e.pos.y + 0.2, e.pos.z), 16, '#5a3e2c', 3, 4, 0.9); this.game.rig?.shake?.(0.08, 0.2); }
         this.game.events?.emit('enemy:attack', { enemy: e, attackId: a.id, attack: a });
         this._snd('enemySwing', e);
@@ -2450,16 +2623,16 @@ export const enemiesSystem = {
       if (a.tags.includes('emerge')) e.yOff = lerp(-0.9, 0, easeOut(e.atkK));
       e.fx.red *= Math.exp(-dt * 4);
       // 돌진형: 접촉이 활성 구간 안에서 늦게 오면 섬광도 활성 구간에서 켠다
-      if (a.tells.flash && !e.flashDone && wu + e.atkT >= (e.flashAt ?? wu)) { e.flashDone = true; e.fx.flash = 1; this._snd('tellFlash', e, 0.8); }
+      if (a.tells.flash && !e.flashDone && !a.proj && wu + e.atkT >= (e.flashAt ?? wu)) { e.flashDone = true; e.fx.flash = 1; this._snd('tellFlash', e, 0.8); }
       // 동작 이동
       const mt = a.move.t || a.active;
       if (a.move.dist > 0 && e.atkT <= mt + 1e-4) {
         const v = a.move.dist / mt;
         _des.set(Math.sin(e.yaw) * v, 0, Math.cos(e.yaw) * v);
-        out.opts = a.tags.includes('charge') && e.kind === 'deer' ? MOVE_CHARGE : MOVE_FAST; out.speed = v;
+        out.opts = a.tags.includes('charge') && (e.kind === 'deer' || a.crash) ? MOVE_CHARGE : MOVE_FAST; out.speed = v;
       } else _des.set(0, 0, 0);
       if (a.tags.includes('charge')) { out.face = toP; out.turn = 0.6; }
-      if ((!e.atkHit || !e.atkHitC) && this._playing) this._attackHit(e, a, p);
+      if (!a.proj && (!e.atkHit || !e.atkHitC) && this._playing) this._attackHit(e, a, p);
       if (e.state !== 'attack') return out; // 잡기 시작 등
       if (e.atkT >= a.active) { e.atkPhase = 'recovery'; e.atkT = 0; e.atkK = 0; }
       return out;
@@ -2469,7 +2642,7 @@ export const enemiesSystem = {
     e.fx.red = 0;
     _des.set(0, 0, 0);
     if (e.atkT >= a.recovery) {
-      const next = a.next && def.attackById[a.next];
+      const next = e.attackById[a.needHit && !e.landed ? a.missNext : a.next];
       if (next && !e.noChain && pd < next.reach + 1.2 && rnd() < (a.nextChance ?? 1) && this._playing) this._startAttack(e, next);
       else if (e.again > 0 && !e.noChain && pd < a.reach + 1.5 && this._playing) { e.again = 0; this._startAttack(e, attackVariant(a.base || a, 'again')); } // 구르기 잡기: 한 번 더(예고 포함)
       else this._endAttack(e);
@@ -2481,12 +2654,17 @@ export const enemiesSystem = {
   _inAttack(e, a, q, tr) {
     const dy = q.y - e.pos.y;
     if (dy < -1.4 || dy > e.height + 0.5) return false;
+    if (a.tags.includes('ring')) {
+      // 발구름: 그려진 고리 안의 땅에 발을 댄 사람만. 고리 밖이거나 뛰어올라 있으면 맞지 않는다
+      return (q.x - e.pos.x) ** 2 + (q.z - e.pos.z) ** 2 <= a.aoeR * a.aoeR && q.y - (this.game.physics?.groundAt?.(q.x, q.z, q.y + 0.3, 0.3).y ?? q.y) < 0.6;
+    }
     if (a.tags.includes('aoe')) {
       const r = (a.aoeR ?? a.range) + tr;
       return (q.x - e.atkOrigin.x) ** 2 + (q.z - e.atkOrigin.z) ** 2 <= r * r;
     }
     const dx = q.x - e.pos.x, dz = q.z - e.pos.z;
     const d = hyp(dx, dz);
+    if (a.drawR) return d <= a.drawR && ST.segClear(this.game.physics, e.pos.x, e.pos.y + 1, e.pos.z, q.x, q.y + 1, q.z);
     const reach = (a.tags.includes('charge') ? e.radius + 0.5 : a.range * e.scale) + tr;
     if (d > reach) return false;
     if (a.arc >= 360 || d < 0.3) return true;
@@ -2542,6 +2720,112 @@ export const enemiesSystem = {
       g.events?.emit('enemy:leech', { enemy: e });
     }
     if (a.grab && (r === 'hit' || r === 'knockdown') && p.state !== 'dead' && !this.grabber) this._startGrab(e, a, p);
+    if (r === 'hit') { e.landed = true; if (a.pull) this._startPull(e, a); } // landed: 끌어당기지 못했으면 이어지는 공격도 없다(needHit)
+  },
+
+  // ---------------------------------------------------------------- 투사체 · 끌어당기기 · 포효 (자유 탐험)
+  /** 카메라에 잡히는가. 카메라가 없으면(검사) 시선 방향으로 어림한다. */
+  _onScreen(e) {
+    const g = this.game, cam = g.camera;
+    if (cam?.projectionMatrix) { _v.set(e.pos.x, e.pos.y + e.height * 0.6, e.pos.z).project(cam); return _v.z < 1 && Math.abs(_v.x) < 0.95 && Math.abs(_v.y) < 0.95; }
+    const p = g.player, yaw = g.rig?.viewYaw?.() ?? p?.yaw ?? 0;
+    return !!p && Math.abs(ST.angDiff(yaw, Math.atan2(e.pos.x - p.pos.x, e.pos.z - p.pos.z))) < 0.75;
+  },
+  /** 같은 무리(없으면 14 m 안)에 이미 쏘는 이가 따로 있는가 */
+  _otherShooter(e) {
+    for (const o of this.ents) if (o !== e && o.shooter && o.alive && o.aggro && ((e.packId && o.packId === e.packId) || (o.pos.x - e.pos.x) ** 2 + (o.pos.z - e.pos.z) ** 2 < 196)) return true;
+    return false;
+  },
+  /** 원거리 공격을 걸어 본다. 규칙은 data/enemies.js RANGED 참고. */
+  _tryShot(e, p, pd) {
+    const a = RANGED[e.kind];
+    if (!a || !this._open || !this._playing || e.passive || e.tutorial || e.attack || e.shotCd > 0 || e.atkCd > 0 || pd < a.minRange || pd > a.reach) return false;
+    const D = this.game.sys?.director;
+    if (D && (D.struggling || D.phase === 'relief')) return false;
+    if (Math.abs(p.pos.y - e.pos.y) > 9 || this.shots.live > 0 || this._otherShooter(e)) return false;
+    for (const o of this.ents) if (o.attack?.proj) return false; // 한 번에 하나씩 날아온다
+    if (!ST.segClear(this.game.physics, e.pos.x, e.pos.y + e.height * 0.8, e.pos.z, p.pos.x, p.pos.y + 1.1, p.pos.z)) { e.shotCd = 0.5; return false; }
+    if (!this.tokens.request(e)) return false;
+    e.token = true; e.shooter = true; e.pending = null; e.wantIn = false;
+    e.shotCd = a.cooldown * (0.85 + rnd() * 0.4);
+    this._startAttack(e, a);
+    return true;
+  },
+  _shoot(e, a, p) {
+    const P = a.proj, fx = Math.sin(e.yaw), fz = Math.cos(e.yaw);
+    const x = e.pos.x + fx * (e.radius + 0.2), y = e.pos.y + e.height * 0.8, z = e.pos.z + fz * (e.radius + 0.2);
+    const v = p.vel, lead = v && p.state !== 'dodge' ? P.lead : 0;
+    let dx = p.pos.x - x, dz = p.pos.z - z;
+    const ty = p.pos.y + 1.05 - y;
+    let T = Math.max(0.05, hyp(dx, dz) / P.speed);
+    if (P.arc) T = clamp(T, ARC_T[0], ARC_T[1]);
+    if (lead) { dx += clamp(v.x, -CLOSE_MAX, CLOSE_MAX) * lead * T; dz += clamp(v.z, -CLOSE_MAX, CLOSE_MAX) * lead * T; }
+    let vx, vy, vz;
+    if (P.arc) { vx = dx / T; vz = dz / T; vy = ty / T + 0.5 * P.arc * T; }
+    else { const l = hyp3(dx, ty, dz) || 1; vx = dx / l * P.speed; vy = ty / l * P.speed; vz = dz / l * P.speed; }
+    const it = this.shots.spawn({ owner: e, a, dmg: a.dmg * e.dmgMul, x, y, z, vx, vy, vz, g: P.arc || 0, r: P.r, life: P.life, look: P.look, flashed: e.flashDone });
+    e.flashDone = true; // 이제부터 번쩍이는 것은 투사체다
+    if (it) this.game.events?.emit('enemy:shot', { enemy: e, id: a.id, pos: it.p, eta: this.shots.eta(it, p) });
+  },
+  /** 투사체가 플레이어에게 닿았다. 반환: combat.hitPlayer의 결과 */
+  _shotHit(it) {
+    const g = this.game, p = g.player, e = this.shots.ownerOf(it), a = it.a;
+    const from = e || { pos: it.p, kind: it.kind, name: it.name, alive: false, def: ENEMIES[it.kind] };
+    const atk = { id: a.id, attackId: a.id, dmg: it.dmg, poiseDmg: a.poiseDmg, unparryable: false, knockdown: false, heavy: false, kind: 'projectile', attack: a, enemyKind: it.kind, proj: true, projPos: { x: it.p.x, y: it.p.y, z: it.p.z } };
+    const C = g.sys?.combat;
+    let res;
+    if (C?.hitPlayer) res = C.hitPlayer(from, atk);
+    else { const l = it.v.length() || 1; res = p.receiveHit?.({ ...atk, attacker: from, facingSrc: { pos: it.p }, dir: _w.set(it.v.x / l, 0, it.v.z / l) }); }
+    const r = typeof res === 'string' ? res : res?.result;
+    if (r === 'parry') {
+      g.events?.emit('enemy:shotback', { enemy: e, id: a.id });
+      if (a.pull && e) this.onParried(e); // 사슬을 쳐 내면 던진 이가 휘청한다
+    } else if (r === 'hit' && a.pull && e && e.attack === a) { e.landed = true; this._startPull(e, a); }
+    return r;
+  },
+  _shotWall(it) {
+    const wet = it.look === 'brine';
+    this.game.fx?.emit?.(_v.copy(it.p), wet ? 10 : 6, wet ? '#cfd6c8' : '#8d8577', 1.8, 1.2, 0.4);
+    this._snd(wet ? 'wetDrag' : 'thud', it, 0.5);
+  },
+  /** 튕겨낸 투사체가 쏜 적에게 돌아왔다 */
+  _shotBack(it, e) {
+    const p = this.game.player, l = it.v.length() || 1;
+    this.game.fx?.emit?.(_v.copy(it.p), 14, '#e8eef8', 3, 2, 0.45);
+    this._snd('hitMetal', e, 0.9);
+    this._hit(e, { dmg: it.dmg * REFLECT.dmgMul, poiseDmg: REFLECT.poiseDmg, kind: 'reflect', source: 'reflect', back: true, attacker: p, dir: { x: it.v.x / l, z: it.v.z / l } });
+  },
+
+  /** 플레이어를 e 쪽으로 끌어온다(사슬, 등불). 벽·높은 턱·낭떠러지에서는 멈춘다. 구르거나 뛰면 풀린다. */
+  _startPull(e, a) {
+    const p = this.game.player, d = hyp(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+    if (d <= a.pull.to + 0.2) return;
+    this.pull = { e, id: e.id, to: a.pull.to, t: a.pull.t, v: (d - a.pull.to) / a.pull.t, far: d + 2, chain: !!a.proj };
+    this.game.events?.emit('enemy:pull', { enemy: e, id: a.id, t: a.pull.t });
+  },
+  _pullUpdate(dt, p) {
+    const q = this.pull, e = q.e, ph = this.game.physics;
+    q.t -= dt;
+    if (!e.inUse || !e.alive || e.id !== q.id || q.t < -0.05 || p.state === 'dead' || p.state === 'dodge' || p.state === 'air' || (p.lockReason && p.lockReason !== 'grab') || !this._playing) { this.pull = null; return; }
+    const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d = hyp(dx, dz), s = Math.min(d - q.to, q.v * dt);
+    if (!(s > 0) || d > q.far) { this.pull = null; return; } // 다 왔거나, 그 사이 다른 곳으로 옮겨졌다(빠른 이동)
+    const x = p.pos.x + dx / d * s, z = p.pos.z + dz / d * s;
+    const y = ph?.groundAt ? ph.groundAt(x, z, p.pos.y + 0.6, 0.6).y : p.pos.y;
+    if (y - p.pos.y > 0.6 || p.pos.y - y > 1.2 || !ST.segClear(ph, p.pos.x, p.pos.y + 0.9, p.pos.z, x, y + 0.9, z, PLAYER_R)) { this.pull = null; return; }
+    p.pos.set(x, y, z);
+    if (p.vel) { p.vel.x = 0; p.vel.z = 0; }
+  },
+
+  /** 숨은 우두머리의 두 번째 국면(한 번): 1초 동안 흔들리지 않고 포효한 뒤 고유 공격을 더 자주, 더 길게 잇는다. */
+  _enrage(e) {
+    this._interrupt(e);
+    e.phase2 = true; e.attacks = e.sig.list2; e.attackById = e.sig.byId2; e.pending = null;
+    e.poise = 0; e.cooldowns[e.sig.main] = 0;
+    this._go(e, 'rage');
+    this._snd(e.def.pack ? 'wolfHowl' : 'roar', e, 1);
+    this.game.rig?.shake?.(0.12, 0.4);
+    this.game.fx?.emit?.(_v.set(e.pos.x, e.pos.y + e.height * 0.7, e.pos.z), 20, '#c9584a', 3.4, 2.4, 0.7);
+    this.game.events?.emit('enemy:phase', { enemy: e, phase: 2, signature: e.sig.main });
   },
 
   _lanternBurst(e, p) {
@@ -2645,7 +2929,7 @@ export const enemiesSystem = {
       _des.x += _sep.x; _des.z += _sep.z;
     }
     const st = e.state;
-    const pinned = st === 'broken' || st === 'stunned' || st === 'grab' || st === 'emerge' || st === 'dig' || st === 'dying' || st === 'surface' || st === 'call' || st === 'volatile';
+    const pinned = st === 'broken' || st === 'stunned' || st === 'grab' || st === 'emerge' || st === 'dig' || st === 'dying' || st === 'surface' || st === 'call' || st === 'volatile' || st === 'rage';
     if (pinned) _des.set(0, 0, 0);
     else if (st !== 'attack' && st !== 'dodge') {
       // 신속 · 지휘: 이동만 빨라진다(공격 동작의 이동 거리·예고 간격은 그대로)
@@ -2663,6 +2947,11 @@ export const enemiesSystem = {
       this.game.rig?.shake?.(0.06, 0.15);
       this._snd('deerCrash', e);
       this.game.fx?.emit?.(_v.set(e.pos.x, e.pos.y + 1, e.pos.z), 10, '#6b625a', 2, 2, 0.6);
+    } else if (st === 'attack' && e.attack?.crash && e.atkPhase === 'active' && res.wall) {
+      // 큰집게의 돌진: 벽에 부딪히면 뒤집힌다
+      this._break(e, true);
+      this.game.rig?.shake?.(0.08, 0.2);
+      this._snd('deerCrash', e);
     }
     if (res.fell > 0 && e.dropSpawn) e.dropSpawn = false; // 낙하 등장은 첫 착지 피해 없음
     else if (res.fell > 9 && e.alive) { e.hp -= (res.fell - 9) * 6; if (e.hp <= 0) this._kill(e, { kind: 'fall' }); }
@@ -2709,6 +2998,18 @@ export const enemiesSystem = {
       }
     }
     const camQ = eT ? this.game.camera?.quaternion : null;
+    const sh = this.shots;
+    sh.begin();
+    for (const it of sh.items) {
+      if (!it.alive) continue;
+      if (it.flash > 0.02 && glintN < gl.max) {
+        gl.pos[glintN * 3] = it.p.x; gl.pos[glintN * 3 + 1] = it.p.y; gl.pos[glintN * 3 + 2] = it.p.z;
+        gl.col[glintN * 3] = 0.91 * it.flash; gl.col[glintN * 3 + 1] = 0.93 * it.flash; gl.col[glintN * 3 + 2] = 0.97 * it.flash;
+        glintN++;
+      }
+      if (it.look === 'chain' && !it.back) { const o = sh.ownerOf(it); if (o) { const t = this._tipOr(o); sh.chain(t.x, t.y, t.z, it.p.x, it.p.y, it.p.z); } }
+    }
+    if (this.pull?.chain && this.pull.e.alive) { const t = this._tipOr(this.pull.e), P = this.game.player.pos; sh.chain(t.x, t.y, t.z, P.x, P.y + 1.1, P.z, 10); }
     for (const e of this.ents) {
       if (!e.active) continue;
       // 흙 무더기(땅속)
@@ -2735,6 +3036,11 @@ export const enemiesSystem = {
         this.crackMesh.setMatrixAt(crackN, _m);
         this.crackFx.setXYZW(crackN, 1, 0, 0, 0);
         crackN++;
+      }
+      // 발구름·등불 끌어당기기의 범위: 바닥 고리. 발구름은 그 자리에 처음부터, 끌어당기기는 바깥에서 안으로 조여 온다
+      if (e.attack && (e.attack.drawR || e.attack.tags.includes('ring')) && e.atkPhase === 'windup') {
+        const a = e.attack, r = a.drawR ? lerp(a.drawR, a.pull.to, e.atkK * e.atkK) : a.aoeR;
+        sh.ring(e.pos.x, e.pos.z, r, Math.min(1, e.atkK * 1.3), this._groundFn);
       }
       if (e.hidden) continue;
       const rig = e.rig, M = rig.M, i = rig.n;
@@ -2843,6 +3149,7 @@ export const enemiesSystem = {
       }
     }
     if (this.tagMesh) { this.tagMesh.count = tagN; this.tagMesh.visible = tagN > 0; if (tagN) { this.tagMesh.instanceMatrix.needsUpdate = true; this.tagAttr.needsUpdate = true; } }
+    sh.end();
     this.crackMesh.count = crackN; this.crackMesh.visible = crackN > 0; if (crackN) { this.crackMesh.instanceMatrix.needsUpdate = true; this.crackFx.needsUpdate = true; }
     this.moundMesh.count = moundN; this.moundMesh.visible = moundN > 0; if (moundN) { this.moundMesh.instanceMatrix.needsUpdate = true; this.moundFx.needsUpdate = true; }
     if (eT) { eT.mesh.count = eTagN; eT.mesh.visible = eTagN > 0; if (eTagN) { eT.mesh.instanceMatrix.needsUpdate = true; eT.attr.needsUpdate = true; } }
@@ -2978,7 +3285,7 @@ const ANIM = {
     if (M.cloak) { torso.rz = Math.sin(e.walkPh * 0.5) * 0.04; lL.rx *= 0.6; lR.rx *= 0.6; }
     if (e.kind === 'hunter' && e.state === 'drink') { aL.rx = -2.3; aL.rz = -0.4; head.rx = -0.4; }
     if (e.state === 'dodge') { hips.oy = -0.35; torso.rx = 0.9; lL.rx = -1.2; lR.rx = -0.6; }
-    if (e.state === 'call') { aL.rx = aR.rx = -2.7; aL.rz = 0.35; aR.rz = -0.35; torso.rx = -0.3; head.rx = -0.55; }
+    if (e.state === 'call' || e.state === 'rage') { aL.rx = aR.rx = -2.7; aL.rz = 0.35; aR.rz = -0.35; torso.rx = -0.3; head.rx = -0.55; }
     if (e.state === 'waver') { torso.rx = -0.18; aL.rx = aR.rx = -0.5; }
     const a = atkCurve(e), u = (a + 1) / 2, pose = e.attack?.pose;
     if (pose) {
@@ -2993,6 +3300,8 @@ const ANIM = {
         aR.rx = -1.5; aR.oz = a * 0.25; torso.rx += a * 0.15; torso.ry = -a * 0.15;
       } else if (pose === 'grab') {
         aL.rx = aR.rx = -1.35 - u * 0.15; const spread = (1 - u) * 0.65; aL.rz = spread; aR.rz = -spread; torso.rx += 0.2 * u;
+      } else if (pose === 'throw') {
+        aR.rx = lerp(-2.75, -0.75, u); aR.rz = -0.35 * (1 - u); aL.rx = lerp(-1.35, -0.2, u); torso.ry = -a * 0.4; torso.rx += a * 0.16;
       } else if (pose === 'lantern') {
         aL.rz = 1.45; aL.ry = lerp(1.0, -1.3, u); aL.rx = -0.1; torso.ry = -a * 0.3;
       }
@@ -3078,6 +3387,9 @@ const ANIM = {
     const a = atkCurve(e), u = (a + 1) / 2, pose = e.attack?.pose;
     if (pose === 'thrust') { cR.oz = a * 0.35; cR.rx = -0.35 * u; cR.ry = 0.1; body.ry = -a * 0.1; }
     else if (pose === 'sweep') { cL.ry = lerp(-1.0, 0.4, u); cR.ry = lerp(1.0, -0.4, u); body.rx = -0.1 * (1 - u); }
+    else if (pose === 'spit') { body.rx = lerp(-0.42, 0.12, u); body.oy += 0.08 * (1 - u); cL.rx = cR.rx = lerp(-0.9, -0.1, u); }
+    else if (pose === 'rush') { body.ry = 1.15 * (e.atkPhase === 'recovery' ? 1 - e.atkK : Math.min(1, e.atkPhase === 'windup' ? e.atkK * 1.6 : 1)); cL.ry = -0.9; cR.ry = 0.9; body.rz += e.atkPhase === 'active' ? Math.sin(t * 30) * 0.06 : 0; body.oy -= e.atkPhase === 'windup' ? 0.06 * e.atkK : 0; }
+    if (e.state === 'rage') { body.rx = -0.3; cL.rx = cR.rx = -1.0 + Math.sin(t * 22) * 0.2; }
     if (e.fx.red > 0.1) body.oy -= 0.05;
   },
 
@@ -3100,6 +3412,12 @@ const ANIM = {
     else if (pose === 'charge') { head.rx = 0.75; if (e.atkPhase === 'windup') { FL.rx = Math.sin(t * 14) * 0.5 * e.atkK; body.oy -= 0.1 * e.atkK; } }
     else if (pose === 'kick') { BL.rx = BR.rx = 1.35 * Math.max(0, u) ; body.rx = 0.28 * u; FL.rx = FR.rx = -0.2 * u; head.rx = 0.4; }
     else if (pose === 'gore') { head.rx = lerp(0.8, -0.55, u); body.rx = -0.12 * u; }
+    else if (pose === 'stomp') { const up = e.atkPhase === 'recovery' ? 0 : 1 - u; body.rx = -0.62 * up; body.oy += 0.28 * up; FL.rx = FR.rx = -1.25 * up; BL.rx = BR.rx = 0.55 * up; head.rx = -0.25 * up + 0.35 * u; }
+    else if (pose === 'howl') {
+      if (e.atkPhase === 'windup' && e.atkK < 0.62) { head.rx = -0.95; body.rx = -0.12; tail.rx = 0.05; } // 울부짖음
+      else { const q = e.atkPhase === 'windup' ? 0 : u; body.rx = lerp(0.25, -0.35, q); FL.rx = FR.rx = -1.1 * q; BL.rx = BR.rx = 0.9 * q; head.rx = 0.1; body.oy += e.atkPhase === 'active' ? Math.sin(q * Math.PI) * 0.35 : 0; }
+    }
+    if (e.state === 'rage') { head.rx = -0.95; body.rx = -0.15; }
     const { slump, recoil } = commonLimp(e);
     if (slump) { body.oy -= 0.3 * slump; FL.rx = FR.rx = lerp(FL.rx, -1.0, slump); BL.rx = BR.rx = lerp(BL.rx, 1.0, slump); head.rx += 0.6 * slump; }
     if (recoil) { body.rx -= 0.2 * recoil; head.rx -= 0.4 * recoil; }

@@ -19,6 +19,8 @@ export const STEER = {
   accel: 10,            // 속도 수렴(1/s)
 };
 const COS_MAX = Math.cos(STEER.maxSlopeDeg * D2R);
+const TAN_MAX = Math.tan(STEER.maxSlopeDeg * D2R);
+const NO_OPTS = Object.freeze({}); // 기본 인자가 부를 때마다 객체를 만들지 않게
 const TRY = [0, 35, -35, 70, -70, 105, -105, 150, -150];
 const _a = new THREE.Vector3();
 
@@ -111,26 +113,49 @@ function groundY(physics, x, z, yRef) {
 }
 
 /**
+ * a에서 b까지 곧은 선이 지형과 콜라이더에 걸리지 않는가(투사체·사이에 벽이 있는지). lineOfSight는 지형 세 점만 보는 시야 판정이라 따로 둔다.
+ * pad: 선의 두께(m), step: 표본 간격(m).
+ */
+export function segClear(physics, ax, ay, az, bx, by, bz, pad = 0.1, step = 0.6) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const n = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dy * dy + dz * dz) / step));
+  const indoor = !!(physics && physics.interior);
+  for (let i = 1; i <= n; i++) {
+    const t = i / n, x = ax + dx * t, y = ay + dy * t, z = az + dz * t;
+    if (!indoor && terrainHeight(x, z) > y + 0.05) return false;
+    if (!physics || !physics._near) continue;
+    const arr = physics._near(x, z);
+    for (let j = 0; j < arr.length; j++) { const c = arr[j]; if (y < physics._top(c) && y > physics._bottom(c) && physics._contains(c, x, z, pad)) return false; }
+  }
+  return true;
+}
+
+/**
  * (x,z)에 반경 r, 키 h인 몸이 설 수 있는가. 0 = 통과, 1 = 콜라이더, 2 = 급경사·절벽, 3 = 물.
  * opts.water(기본 false)면 물도 허용.
+ * run: 몸이 선 곳에서 (x,z)까지의 수평 거리(m). 주면 그 거리만큼 걸어 올라갈 수 있는 높이(run × tan 42°)까지는 막힌 것으로 보지 않는다.
+ *      안 주면(0) 예전처럼 고정 1.1 m. 고정값은 탐침이 긴 빠른 적(늑대 4.2 m)을 15° 비탈에서 세웠다.
  */
-export function blockedAt(physics, x, z, y, r = 0.4, h = 1.6, opts = {}) {
+export function blockedAt(physics, x, z, y, r = 0.4, h = 1.6, opts = NO_OPTS, run = 0) {
+  const indoor = !!(physics && physics.interior);
+  const gy = indoor ? y : terrainHeight(x, z), rise = gy - y;
+  const lim = STEER.stepUp + Math.max(0.6, run * TAN_MAX);
   if (physics && physics._near) {
+    // 비탈 위쪽을 볼 때는 그 자리에 섰을 때의 몸 높이로 콜라이더를 본다(발밑 높이로 보면 비탈 위 나무·바위를 지나친다)
+    const by = run > 0 && rise > 0.6 && rise <= lim ? gy : y;
     const arr = physics._near(x, z);
     for (let i = 0; i < arr.length; i++) {
       const c = arr[i];
       const top = physics._top(c), bot = physics._bottom(c);
-      if (y >= top - STEER.stepUp || y + h <= bot) continue;
+      if (by >= top - STEER.stepUp || by + h <= bot) continue;
       if (physics._contains(c, x, z, r)) return 1;
     }
   }
-  if (physics && physics.interior) return 0;
-  const gy = terrainHeight(x, z);
+  if (indoor) return 0;
   if (!opts.water && gy < STEER.waterY) return 3;
-  const rise = gy - y;
-  if (rise > STEER.stepUp + 0.6) return 2;
+  if (rise > lim) return 2;
   if (rise > 0.05 && terrainNormal(x, z, 1.5).y < COS_MAX) return 2;
-  if (opts.noDrop && y - gy > (opts.noDrop === true ? 3 : opts.noDrop)) return 2;
+  if (opts.noDrop && -rise > (opts.noDrop === true ? 3 : opts.noDrop)) return 2;
   return 0;
 }
 
@@ -138,7 +163,7 @@ export function blockedAt(physics, x, z, y, r = 0.4, h = 1.6, opts = {}) {
  * 장애물 회피: desired 방향 앞을 탐침해 막혀 있으면 좌우로 돌린 방향 중 처음 뚫린 쪽을 고른다.
  * agent.avoidSide(±1)를 기억해 같은 쪽으로 계속 돌아 떨림을 줄인다. 반환: 막힘 여부(true면 모든 방향이 막힘).
  */
-export function avoid(agent, physics, desired, opts = {}) {
+export function avoid(agent, physics, desired, opts = NO_OPTS) {
   const sp = hyp(desired.x, desired.z);
   if (sp < 0.05) return false;
   const ux = desired.x / sp, uz = desired.z / sp;
@@ -151,10 +176,10 @@ export function avoid(agent, physics, desired, opts = {}) {
     const c = Math.cos(a), s = Math.sin(a);
     const dx = ux * c + uz * s, dz = -ux * s + uz * c;
     const px = agent.pos.x + dx * dist, pz = agent.pos.z + dz * dist;
-    if (blockedAt(physics, px, pz, agent.pos.y, r, h, opts)) continue;
+    if (blockedAt(physics, px, pz, agent.pos.y, r, h, opts, dist)) continue;
     // 중간 지점도 확인(얇은 벽)
     const mx = agent.pos.x + dx * dist * 0.5, mz = agent.pos.z + dz * dist * 0.5;
-    if (blockedAt(physics, mx, mz, agent.pos.y, r, h, opts)) continue;
+    if (blockedAt(physics, mx, mz, agent.pos.y, r, h, opts, dist * 0.5)) continue;
     if (i > 0) { agent.avoidSide = TRY[i] * side > 0 ? 1 : -1; const k = i <= 2 ? 0.9 : i <= 4 ? 0.7 : 0.5; desired.set(dx * sp * k, 0, dz * sp * k); }
     return false;
   }
@@ -168,7 +193,7 @@ export function avoid(agent, physics, desired, opts = {}) {
  * opts: {accel, water, hover(지면 위 높이), gravity:false(지면 고정), noResolve, noDrop(절벽 낙하 한계 m, 기본 4, false면 허용)}
  */
 const _res = { blocked: false, wall: false, grounded: true, fell: 0 };
-export function move(agent, desired, dt, physics, opts = {}) {
+export function move(agent, desired, dt, physics, opts = NO_OPTS) {
   const res = _res;
   res.blocked = false; res.wall = false; res.fell = 0;
   const k = 1 - Math.exp(-(opts.accel ?? STEER.accel) * dt);
@@ -212,7 +237,7 @@ export function move(agent, desired, dt, physics, opts = {}) {
 }
 
 /** 한 번에: 원하는 속도 → 회피 → 이동. */
-export function steerMove(agent, desired, dt, physics, opts = {}) {
+export function steerMove(agent, desired, dt, physics, opts = NO_OPTS) {
   _a.copy(desired);
   if (opts.avoid !== false) avoid(agent, physics, _a, opts);
   return move(agent, _a, dt, physics, opts);
