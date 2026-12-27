@@ -1,13 +1,14 @@
 // 마을 게시판 의뢰 시스템. 표와 생성 규칙은 data/bounties.js. 게시판은 마을마다 이미 서 있는 알림판(villages 시스템의 board)을 쓴다.
 // - 게시판 앞에서 E: 의뢰 3개를 보고 받는다. 받은 의뢰만 진행이 센다. 끝내면 그 자리에서 보상을 받는다.
-// - 끝낸 의뢰는 쉼터에서 쉬면 새 의뢰로 바뀐다.
+// - 끝낸 의뢰는 쉼터에서 쉬면 새 의뢰로 바뀐다. 받지 않은 의뢰는 게시판을 볼 때 지금 레벨·발견에 맞춰 다시 정해진다. 받은 의뢰는 건드리지 않는다.
+// - 처치·정예 의뢰를 받은 동안 그 지역의 길목 무리가 찾는 적으로 바뀌고(wants → systems/roadside.js), 추적 중인 의뢰는 가까운 길목이 표식으로 뜬다.
 // - 상태: state.bounties = { seq: {마을: 번호}, list: {마을: [의뢰 3]}, done: 끝낸 수, track: 추적 중인 의뢰 id }
 // - 이야기 퀘스트가 추적 중이 아니면 화면 오른쪽 위 추적 칸의 글은 progress._tracker가 주 목표와 함께 쓴다(의뢰 3개까지).
 // - 이벤트: bounty:take {id, kind}, bounty:done {id, kind, village}
 import * as THREE from 'three';
 import { BOARDS, BOARD_BY_VILLAGE, SLOTS, makeBounty } from '../data/bounties.js';
 import { POI_BY_ID, POI_RULES } from '../data/pois.js';
-import { ENEMIES } from '../data/enemies.js';
+import { ENEMIES, SPAWN_ZONES, zoneTable } from '../data/enemies.js';
 import { REGIONS } from '../data/regions.js';
 import { VILLAGE_DEFS, layoutVillages } from '../data/villages.js';
 import { CHARMS, charmRankable, itemName } from '../data/items.js';
@@ -16,6 +17,7 @@ import { height, regionAt } from '../world/heightfield.js';
 import { h } from '../ui/ui.js';
 
 function sfx(game, name, opts) { try { game?.audio?.sfx?.(name, opts); } catch (_) { /* optional sound */ } }
+const HUNT_NEAR = 45; // 사냥터 표식을 치우는 거리(m)
 const regionOf = (x, z) => (Math.hypot(x, z) < 215 ? 5 : regionAt(x, z));
 
 export const bountiesSystem = {
@@ -30,6 +32,7 @@ export const bountiesSystem = {
     ev.on('enemy:dead', (p) => { if (this.enabled()) this._onKill(p); });
     ev.on('poi:clear', (p) => { if (this.enabled()) this._onPoi(p, 'clear'); });
     ev.on('poi:discover', (p) => { if (this.enabled()) this._onPoi(p, 'discover'); });
+    ev.on('worldEvent:done', () => { if (this.enabled()) for (const b of this.active()) if (b.kind === 'worldEvent') this._step(b); });
     ev.on('rest', () => { if (this.enabled()) this._rotate(); });
     if (game.addInteractable) {
       const free = () => game.mode === 'play' && !game.physics?.interior && !game.ui?.modalOpen && this.enabled();
@@ -66,13 +69,28 @@ export const bountiesSystem = {
     if (typeof S.done !== 'number') S.done = 0;
     return S;
   },
-  _ctx(skip) {
+  _ctx(skip, state = this.game.state) {
     const P = this.game.sys.pois, S = this._st(), taken = [];
     for (const list of Object.values(S.list)) for (const b of list || []) if (b && b !== skip && b.poi && b.state !== 'done') taken.push(b.poi);
     return {
       cleared: (id) => !!P?.state?.(id)?.c, discovered: (id) => !!P?.state?.(id)?.d,
       armed: (id) => (P?.armed && POI_BY_ID[id] ? P.armed(POI_BY_ID[id]) : true), taken,
+      level: state?.ripen || 1, events: !!this.game.sys.worldEvents && (state?.ripen || 1) >= 3,
     };
+  },
+  /**
+   * 받지 않은 의뢰를 지금 사정(레벨, 찾은 곳, 비어 있는 야영지, 바뀐 처치 표)에 맞춘다. 번호가 같으면 결과도 같으므로 사정이 그대로면 의뢰도 그대로다.
+   * 게시판을 볼 때만 부른다. 받은 의뢰와 끝낸 의뢰는 그대로 둔다.
+   */
+  _refit(village) {
+    const S = this._st(), B = BOARD_BY_VILLAGE[village], list = S.list[village] || [];
+    for (let slot = 0; slot < SLOTS; slot++) {
+      const b = list[slot], seq = b?.state === 'open' ? parseInt(String(b.id).split(':')[2], 10) : NaN;
+      if (!(seq >= 0)) continue;
+      const n = makeBounty(B, slot, seq, this._ctx(b));
+      if (n.kind !== b.kind || n.poi !== b.poi || n.enemy !== b.enemy || n.need !== b.need || n.region !== b.region) list[slot] = n;
+    }
+    return list;
   },
   /**
    * 끝낼 수 없게 된 의뢰: 야영지 소탕인데 그 야영지가 이미 비어 있고 아직 적이 다시 모이지 않았다(받기 전에 소탕해 버린 경우).
@@ -93,7 +111,7 @@ export const bountiesSystem = {
         if (b && b.kind && b.reward && (!b.poi || POI_BY_ID[b.poi]) && !this._stale(b, state)) continue;
         if (b && S.track === b.id) S.track = null;
         S.seq[B.village] = (S.seq[B.village] | 0) + 1;
-        list[slot] = makeBounty(B, slot, S.seq[B.village], this._ctx());
+        list[slot] = makeBounty(B, slot, S.seq[B.village], this._ctx(null, state));
       }
       list.length = SLOTS;
     }
@@ -118,15 +136,49 @@ export const bountiesSystem = {
 
   // ---------------------------------------------------------------- 조회
   /** 한 마을 게시판의 의뢰 3개(저장된 객체 그대로). */
-  board(village) { return this._fill().list[village] || []; },
+  board(village) { this._fill(); return this._refit(village); },
   /** 받아서 진행 중인 의뢰 */
   active() { const out = []; for (const list of Object.values(this._st().list)) for (const b of list || []) if (b && b.state === 'taken') out.push(b); return out; },
+  /** 이 지역에서 지금 찾는 적: {enemy} | {elite: true} | null. 길목 무리(roadside)가 묻는다. 추적 중인 의뢰가 먼저다. */
+  wants(region) {
+    if (!this.enabled()) return null;
+    const S = this._st(), act = this.active().filter((b) => b.region === region && (b.kind === 'kill' || b.kind === 'elite'));
+    const b = act.find((x) => x.id === S.track) || act[0];
+    return !b ? null : b.kind === 'elite' ? { elite: true } : { enemy: b.enemy };
+  },
+  /**
+   * 처치·정예 의뢰의 사냥터, 가까운 것부터 [{id, x, z, d, zone?}]: 아직 비지 않은 길목. 길목이 없으면 그 종류가 사는 구역(정예는 길목만).
+   */
+  _huntSpots(b) {
+    const p = this.game.player, out = [];
+    if (!p || (b.kind !== 'kill' && b.kind !== 'elite')) return out;
+    const see = (id, x, z, r, zone) => out.push({ id, x, z, zone, d: Math.max(0, Math.hypot(x - p.pos.x, z - p.pos.z) - r) });
+    for (const P of this.game.sys.roadside?.huntPoints?.(b.region, b.enemy) || []) see(P.id, P.x, P.z, 0, null);
+    if (b.kind === 'kill') {
+      const sites = this.game.sys.enemies?.sites || [];
+      for (const z of SPAWN_ZONES) {
+        if (z.region !== b.region || z.elite || !zoneTable(z, true).some((t) => t[0] === b.enemy)) continue;
+        // 이미 비웠거나 다른 종류가 나온 지점은 뺀다(쉬면 다시 찬다)
+        const S = sites.filter((s) => s.zone === z.id), left = S.filter((s) => !s.dead && (!s.kind || s.kind === b.enemy));
+        if (S.length && !left.length) continue;
+        if (z.ring) for (const s of left) see(s.id, s.x, s.z, 0, z.id); else see(z.id, z.x, z.z, z.r * 0.5, z.id);
+      }
+    }
+    return out.sort((u, v) => u.d - v.d);
+  },
+  /** 화면 표식 하나. 이미 그 자리에 서 있으면(HUNT_NEAR m 안) 치운다. */
+  _hunt(b) {
+    const q = this._huntSpots(b)[0];
+    if (!q || q.d < HUNT_NEAR) return null;
+    return { id: `hunt:${q.id}`, x: q.x, z: q.z, name: b.kind === 'elite' ? '정예가 나오는 길목' : `${ENEMIES[b.enemy]?.name || ''} 사냥터` };
+  },
   /** 의뢰 제목·설명·보상 글 */
   describe(b) {
     const rn = REGIONS[b.region]?.name || '', P = b.poi ? POI_BY_ID[b.poi] : null;
     let title = '', text = '';
     if (b.kind === 'kill') { const nm = ENEMIES[b.enemy]?.name || b.enemy; title = `${nm} 처치`; text = `${rn}에서 ${nm} ${b.need}마리를 쓰러뜨린다.`; }
     else if (b.kind === 'elite') { title = '정예 처치'; text = `${rn}에서 정예 적 ${b.need}마리를 쓰러뜨린다.`; }
+    else if (b.kind === 'worldEvent') { title = '들판의 사건'; text = '들판에서 벌어지는 사건 하나를 끝낸다. 어느 지역이든 좋다.'; }
     else if (b.kind === 'camp') { title = '야영지 소탕'; text = `${rn}의 ${P?.name || '야영지'}에 모인 적을 모두 쓰러뜨린다.`; }
     else if (b.kind === 'vista') { title = '전망 지점 찾기'; text = `${rn}의 전망 지점 "${P?.name || ''}"을 찾아간다.`; }
     else if (b.kind === 'boss') { title = '숨은 우두머리 처치'; text = `${rn}의 숨은 우두머리 "${P?.boss?.name || ''}"을 쓰러뜨린다. 권장 레벨 ${P?.level || '?'}.`; }
@@ -266,7 +318,7 @@ export const bountiesSystem = {
     try { story = !!game.sys.quests?._trackedRt?.(); } catch (_) { story = false; }
     let text = null;
     if (b && !story) { const D = this.describe(b); text = `${D.text}${D.progress ? ` (${D.progress})` : ''}`; }
-    this._marker(b && !story && b.poi && b.kind !== 'vista' ? POI_BY_ID[b.poi] : null);
+    this._marker(b && !story ? (b.poi ? (b.kind !== 'vista' ? POI_BY_ID[b.poi] : null) : this._hunt(b)) : null);
     const empty = hud.questEl ? hud.questEl.childElementCount === 0 : false;
     // 추적 칸의 글은 progress가 주 목표와 함께 쓴다(의뢰 3개까지). progress가 없을 때만 여기서 쓴다.
     if (game.sys.progress?._tracker) { this._hudText = text; return; }

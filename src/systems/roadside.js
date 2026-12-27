@@ -9,7 +9,8 @@
 //   쓰러뜨린 무리는 쉼터에서 쉬거나 쓰러지기 전까지 다시 나오지 않는다(들판 적과 같은 규칙). 저장하지 않는다.
 // - 채집 더미와 꾸러미: 무리 쪽 코드를 지나지 않는다. 가져간 날을 적어 두고(state.roadside.taken) back 일이 지나면 다시 놓인다.
 // - 적의 수치·경험치·전리품은 들판 적과 같다(enemies.spawn에 지역만 넘긴다). 한 화면의 종류 수 상한(enemies.kindRoom)도 지킨다.
-// API (game.sys.roadside): points() → [{id, x, z, region, what, foes, cleared, live}], enabled()
+// - 처치·정예 의뢰를 받아 둔 지역에서는 무리가 찾는 적으로 바뀐다(수는 그대로, 정예 의뢰면 앞의 하나가 정예).
+// API (game.sys.roadside): points() → [{id, x, z, region, what, foes, cleared, live}], huntPoints(region, kind), enabled()
 import * as THREE from 'three';
 import { owRoads, height, normal, regionAt } from '../world/heightfield.js';
 import { ENEMIES, SPAWN_EXCLUDE, VILLAGE_FALLBACK, REST_FALLBACK } from '../data/enemies.js';
@@ -26,7 +27,7 @@ export const ROADSIDE = {
   back: { gather: 1, loot: 3 },                  // 가져간 뒤 다시 놓이기까지(게임 날짜)
 };
 /** 샛길 자리의 내용 순서: 무리 50%, 채집 25%, 꾸러미 25% */
-export const TRAIL_MIX = ['pack', 'gather', 'pack', 'loot'];
+export const TRAIL_MIX = ['gather', 'loot', 'pack', 'pack'];
 /** 지역별 무리(그 지역에 사는 종류만). 자리마다 하나를 고른다. */
 const PACKS = [
   [[['chaff', 2]], [['chaff', 2], ['unripe', 1]], [['shell', 1], ['chaff', 1]]],
@@ -43,7 +44,7 @@ const TRAIL_PACKS = [
   [[['mole', 2]], [['hunter', 1], ['mole', 1]], [['hunter', 1], ['shell', 1]]],
   [[['pilgrim', 2]], [['deer', 1], ['pilgrim', 1]]],
   [[['wolf', 2]], [['wolf', 1], ['deer', 1]]],
-  [[['wolf', 1], ['pilgrim', 1]], [['hunter', 1], ['shell', 1]]],
+  [[['pilgrim', 2], ['wolf', 1]], [['hunter', 1], ['shell', 1]]],
 ];
 /** 지역별 채집 더미(data/cargo.js의 채집점과 같은 것) */
 const TRAIL_GATHER = ['scrap', 'herb', 'scrap', 'herb', 'ice', 'scrap'];
@@ -135,6 +136,15 @@ export function roadsidePoints() {
 }
 
 /**
+ * 의뢰가 찾는 적에 맞춘 무리(systems/bounties.js wants). 수는 그대로 두고 종류만 바꾼다. 찾는 것이 없거나 그 지역에 살지 않으면 null.
+ * 쭉정이는 들판 어디에나 있으므로 바꾸지 않는다. 거꾸로 걷는 것은 길목에 서지 않는다(regions가 비어 있다).
+ */
+export function huntFoes(P, want) {
+  if (P.what !== 'pack' || !want?.enemy || want.enemy === 'chaff' || !(ENEMIES[want.enemy]?.regions || []).includes(P.region)) return null;
+  return [[want.enemy, P.foes.reduce((a, f) => a + f[1], 0)]];
+}
+
+/**
  * 무리 하나를 세운다. foes: [[종류, 수]…], P: {id, x, z, region, yaw}. 한 화면의 종류 수 상한에 걸린 종류는 이미 나온 종류로 바꾼다.
  * o: enemies.spawn에 더 넘길 것(함수면 (종류, 순번) → 객체). 반환: 실제로 선 적들
  */
@@ -167,6 +177,8 @@ export const roadsideSystem = {
     const reset = () => { this._live.clear(); this._owner.clear(); this._cleared.clear(); };
     ev.on('rest', reset); ev.on('player:revive', reset); ev.on('enemy:respawn', () => { this._live.clear(); this._owner.clear(); });
     ev.on('interior', () => { this._live.clear(); this._owner.clear(); this._clearProps(); });
+    // 의뢰를 받으면 저만치 서 있던 무리를 거둔다: 다시 다가갈 때 찾는 적으로 선다
+    ev.on('bounty:take', () => { const p = game.player; if (p) for (const G of [...this._live.values()]) if (Math.hypot(G.P.x - p.pos.x, G.P.z - p.pos.z) > 40 && !G.ents.some((r) => r.e?.aggro)) this._drop(G); });
     game.addInteractable?.({
       pos: () => this._pickPos, radius: 3, priority: 0.2,
       enabled: () => !!this._pile, label: () => (this._pile ? `채집 · ${GATHER_BY_KEY[this._pile.P.gather].name} 더미` : ''),
@@ -193,6 +205,11 @@ export const roadsideSystem = {
   _points() { return this._pts || (this._pts = roadsidePoints()); },
   points() { return this._points().map((P) => ({ id: P.id, x: P.x, z: P.z, region: P.region, what: P.what, foes: P.foes, road: P.road, cleared: P.what === 'pack' ? this._cleared.has(P.id) : !this.ready(P), live: this._live.has(P.id) || this._props.has(P.id) })); },
 
+  /** 이 종류(없으면 아무 적)가 나올, 아직 비우지 않은 길목 */
+  huntPoints(region, kind) {
+    return this._points().filter((P) => P.what === 'pack' && P.region === region && !this._cleared.has(P.id) && (!kind || P.foes.some((f) => f[0] === kind) || !!huntFoes(P, { enemy: kind })));
+  },
+
   _onDead(e) {
     if (!e) return;
     const G = this._owner.get(e.id);
@@ -203,7 +220,9 @@ export const roadsideSystem = {
   },
   _spawn(P) {
     const G = { P, ents: [], left: 0 };
-    for (const e of spawnPack(this.game, P.foes, P)) { G.ents.push({ e, id: e.id }); G.left++; this._owner.set(e.id, G); }
+    // 이 지역의 처치·정예 의뢰를 받아 두었으면 찾는 적이 길목에 서 있다
+    const want = this.game.sys.bounties?.wants?.(P.region) || null;
+    for (const e of spawnPack(this.game, huntFoes(P, want) || P.foes, P, want?.elite ? (kind, i) => (i === 0 ? { elite: true, leader: true } : {}) : undefined)) { G.ents.push({ e, id: e.id }); G.left++; this._owner.set(e.id, G); }
     if (G.left > 0) this._live.set(P.id, G);
   },
   _drop(G) {
