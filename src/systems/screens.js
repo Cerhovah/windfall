@@ -469,12 +469,13 @@ export const screensSystem = {
     let bossN = 0;
     try { bossN = game.sys.progress?.bossesDown?.() | 0; } catch (_) { bossN = 0; }
     const takenBox = h('div'), note = h('div.tw-fine');
+    let menu = null;
     const el = h('div.panel.tw.tw-pause', {},
       h('div.tw-pause-top', {},
         h('div.tw-pause-ch', {}, open ? `레벨 ${st.ripen || 1} · 보스 ${bossN}/4` : `제${ch}화 ${chapterTitle(ch)}`),
         h('div.tw-pause-meta', {}, [region, `${st.day || 1}일째`, fmtPlayTime(st.playTime), open ? '' : `작황 시계(죽을수록 오른다) ${st.ledger?.clock ?? 0}/10`].filter(Boolean).join(' · '))),
       takenBox,
-      h('div.tw-pause-menu', {},
+      menu = h('div.tw-pause-menu', {},
         h('button.btn', { onclick: go(() => ref.close()) }, '계속'),
         h('button.btn', { onclick: go(() => { ref.close(); this.openBook('status'); }) }, '탭 책'),
         h('button.btn', { onclick: go(() => { ref.close(); this.openBook('map'); }) }, '지도'),
@@ -496,6 +497,7 @@ export const screensSystem = {
       note.style.color = how === 'ok' ? '' : '#e6b4ae';
       takenBox.innerHTML = '';
       if (how === 'taken') takenBox.appendChild(this._takenCard(() => this._pauseNote?.()));
+      Object.assign(menu.style, how === 'taken' ? { display: 'grid', gridTemplateColumns: '1fr 1fr' } : { display: '', gridTemplateColumns: '' }); // 두 줄로: 720 높이 화면에도 다 들어간다
     };
     this._pauseNote();
     ref.close = this._open(el, { onClose: () => { this._pauseOpen = false; this._pauseNote = null; } });
@@ -505,7 +507,7 @@ export const screensSystem = {
     const game = this.game, T = game.sys.title, slot = game.slot;
     let row = null;
     try { row = slotSummaries().find((s) => s.slot === slot && !s.empty && !s.damaged) || null; } catch (_) { row = null; }
-    const line = row ? `다른 탭: ${T?._meta?.(row) || ''} · ${fmtPlayTime(row.playTime)}` : '';
+    const line = row ? `다른 탭: ${(T?._meta?.(row) || '').replace('자유 탐험 · ', '')} · ${fmtPlayTime(row.playTime)}` : '';
     return h('div.tw-card', { style: { marginBottom: '.7em' } },
       h('div.tw-desc', {}, '다른 탭에서 이 기록을 이어 했다. 어느 쪽을 남길지 고른다.'),
       line ? h('div.tw-sub', {}, line) : null,
