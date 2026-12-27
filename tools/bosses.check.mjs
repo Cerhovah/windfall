@@ -532,33 +532,74 @@ for (const mode of ['open', 'story']) {
   for (const id of BOSS_ORDER) ok(label(id, 1).startsWith('보스에 도전한다: ') && label(id, 1).endsWith('위험') && !label(id, BOSSES[id].open.level).includes('위험'), `${id}: the danger word depends on the level`);
 }
 
-{ // a save made in the abyss: the first question about an outdoor arena comes while the outdoor ground is switched off
-  const W0 = world(), { S, w, g } = W0;
+for (const mode of ['open', 'story']) { // a save made in the abyss: the first question about an outdoor arena comes while the outdoor ground is switched off
+  const W0 = world({ mode }), { S, w, g } = W0; g.setFlag('boss.scale.open', true);
   physics.interior = true; w.teleport(5, -1000, -100, 0); S.update(1 / 60, g);
   const y0 = S.arenaOf('scale').y;
   physics.interior = false;
   const A = S.arenaOf('scale'), y = physics.groundAt(A.x, A.z, 9999).y;
-  ok(Math.abs(y0 - y) < 3 && Math.abs(A.y - y) < 0.6 && S.arenaOf('scale') === A, `arena height after leaving the abyss: ${A.y.toFixed(1)} (ground ${y.toFixed(1)}, guessed ${y0.toFixed(1)} inside)`);
+  ok(Math.abs(y0 - y) < 3 && Math.abs(A.y - y) < 0.6 && S.arenaOf('scale') === A, `${mode}: arena height after leaving the abyss: ${A.y.toFixed(1)} (ground ${y.toFixed(1)}, guessed ${y0.toFixed(1)} inside)`);
   W0.enter('scale'); W0.run(0.5);
-  ok(S.active === S.bosses.scale && S.bosses.scale.state === 'fight', 'the fight is not called off for being far away');
+  ok(S.active === S.bosses.scale && S.bosses.scale.state === 'fight', mode + ': the fight is not called off for being far away');
   release(S);
+  if (mode === 'story') { // the story starts a fight by walking in: a remembered height of -99999 kept the gate shut for good
+    const W1 = world({ mode }); W1.g.setFlag('boss.scale.open', true);
+    physics.interior = true; W1.w.teleport(5, -1000, -100, 0); W1.S.update(1 / 60, W1.g);
+    physics.interior = false; const q = W1.S.arenaOf('scale'); W1.w.teleport(q.x, undefined, q.z - q.r + 6, 0); W1.run(0.6);
+    ok(W1.S.active === W1.S.bosses.scale, 'story: walking into the arena after a load inside the abyss starts the fight');
+    release(W1.S);
+  }
 }
 
-{ // fog walls: every wall is built on the first outdoor frame, long before the player stands in that arena
-  const W0 = world({ level: 17 }), { S, w, g } = W0;
-  const stands = (id, y, label) => { const q = S.walls[id]; ok(q && q.base <= y && q.base > y - 6 && q.base + q.h > y + 8, `${label}: the ${id} wall goes from ${q?.base.toFixed(1)} to ${(q?.base + q?.h).toFixed(1)}, its floor is at ${y.toFixed(1)}`); };
+for (const mode of ['open', 'story']) { // fog walls: every wall is built on the first outdoor frame, long before the player stands in that arena
+  const armed = (W) => { for (const id of BOSS_ORDER) W.g.setFlag(`boss.${id}.open`, true); return W; };
+  const W0 = armed(world({ level: 17, mode })), { S, w, g } = W0;
+  const stands = (id, y, label) => { const q = S.walls[id]; ok(q && q.base <= y && q.base > y - 6 && q.base + q.h > y + 8, `${mode}, ${label}: the ${id} wall goes from ${q?.base.toFixed(1)} to ${(q?.base + q?.h).toFixed(1)}, its floor is at ${y.toFixed(1)}`); };
   physics.interior = false; w.teleport(-280, undefined, 345, 0); S.update(1 / 60, g);
   for (const id of BOSS_ORDER) stands(id, S.arenaOf(id).y, 'built outdoors');
   const b = W0.enter('root'); W0.run(2, () => { w.hp = w.hpMax; });
   const q = S.walls.root, half = q.h / 2;
-  ok(b.fighting && q.closed && q.mesh.visible && Math.abs(q.mesh.position.y - b.pos.y) < half, `root fight after walking in from outdoors: the wall stands around the player (mesh ${q.mesh.position.y.toFixed(1)}, floor ${b.pos.y.toFixed(1)})`);
+  ok(b.fighting && q.closed && q.mesh.visible && Math.abs(q.mesh.position.y - b.pos.y) < half, `${mode}: root fight after walking in from outdoors: the wall stands around the player (mesh ${q.mesh.position.y.toFixed(1)}, floor ${b.pos.y.toFixed(1)})`);
   release(S);
   // built from a guessed height inside the abyss: built again once the player is outside
-  const W1 = world(); physics.interior = true; W1.w.teleport(5, -1780, -293, 0); W1.S.update(1 / 60, W1.g);
+  const W1 = armed(world({ mode })); physics.interior = true; W1.w.teleport(5, -1780, -293, 0); W1.S.update(1 / 60, W1.g);
   const old = W1.S.walls.scale, mark = W1.S.challengePos('scale');
   physics.interior = false; W1.w.teleport(-280, undefined, 345, 0); W1.S.update(1 / 60, W1.g);
-  ok(old && W1.S.walls.scale !== old && !W1.g.scene.children.includes(old.mesh) && W1.S.challengePos('scale') !== mark, 'wall and challenge mark from inside the abyss are measured again outside');
+  ok(old && W1.S.walls.scale !== old && !W1.g.scene.children.includes(old.mesh) && W1.S.challengePos('scale') !== mark, mode + ': wall and challenge mark from inside the abyss are measured again outside');
   release(W1.S);
+}
+
+{ // the pale outdoor wall darkens with the night in the open world; by day, in the story and in the abyss it keeps its colour
+  const { FOG_WALL_NIGHT } = await import('../src/systems/bosses.js');
+  const tone = (mode, id, night) => {
+    const W0 = world({ mode, level: 17 }); W0.g.setFlag(`boss.${id}.open`, true); W0.g.sky = { nightness: 0 };
+    const b = W0.enter(id), c = () => W0.S.walls[id].mat.uniforms.uColor.value.toArray(), day = c();
+    W0.g.sky.nightness = night; W0.S.update(1 / 60, W0.g); const k = c().map((v, i) => v / day[i]);
+    W0.g.sky.nightness = 0; W0.S.update(1 / 60, W0.g); const back = c().every((v, i) => v === day[i]);
+    release(W0.S); return { hex: new THREE.Color(...day).getHexString(), k, back, b };
+  };
+  for (const id of ['scale', 'neulbom', 'minkyu']) {
+    const full = tone('open', id, 1), half = tone('open', id, 0.5);
+    ok(full.hex === 'd9d6cf' && full.k.every((v) => Math.abs(v - FOG_WALL_NIGHT) < 1e-6) && full.back, `open ${id}: wall colour x${full.k[0].toFixed(2)} at full night, unchanged by day`);
+    ok(half.k.every((v) => Math.abs(v - (1 + FOG_WALL_NIGHT) / 2) < 1e-6), `open ${id}: x${half.k[0].toFixed(2)} at dusk`);
+  }
+  for (const [mode, id] of [['story', 'scale'], ['story', 'minkyu'], ['open', 'root'], ['story', 'root']]) { const q = tone(mode, id, 1); ok(q.hex === 'd9d6cf' && q.k.every((v) => v === 1), `${mode} ${id}: the wall does not change at night`); }
+}
+
+{ // the challenge mark near the first rest site: a red pillar means "too hard for you" (data/pois.js), so in the open world this one is a pale gold
+  const { MARK_TINT } = await import('../src/systems/bosses.js'), { BEAM_TINT } = await import('../src/data/pois.js');
+  const W0 = world(), { S, g } = W0, c = S.challengePos('scale'); physics.interior = false; W0.w.teleport(c.x, undefined, c.z - 40, 0);
+  const seen = (mode) => { g.state.mode = mode; S._markUpdate('scale', true, 0); return S._marks.scale.userData.lit.map((o) => o.material.color.clone()); };
+  const story = seen('story'), open = seen('open'), hsl = (q) => q.getHSL({}, THREE.SRGBColorSpace), deg = (a, b) => { const d = Math.abs(a - b) * 360; return Math.min(d, 360 - d); };
+  ok(story.length === 2 && story.every((q) => q.getHexString() === 'ff5a3c'), 'story: the mark keeps its colour');
+  ok(open.every((q) => q.getHexString() === new THREE.Color(MARK_TINT.open).getHexString()), 'open: flame and beam both change');
+  const M = hsl(open[0]); // measured on the mark that is drawn
+  const [, amber, red] = BEAM_TINT.map((t) => t && hsl(new THREE.Color(t)));
+  ok(M.l >= 0.8 && M.l - amber.l >= 0.25 && M.l - red.l >= 0.25, `lighter than the amber and red beams: ${M.l.toFixed(2)} against ${amber.l.toFixed(2)} and ${red.l.toFixed(2)}`);
+  ok(deg(M.h, red.h) >= 30, `hue ${(M.h * 360).toFixed(0)} is ${deg(M.h, red.h).toFixed(0)} degrees from the red beam`);
+  const lab = (q) => { const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116), x = f((0.4124 * q.r + 0.3576 * q.g + 0.1805 * q.b) / 0.9505), y = f(0.2126 * q.r + 0.7152 * q.g + 0.0722 * q.b), z = f((0.0193 * q.r + 0.1192 * q.g + 0.9505 * q.b) / 1.089); return new THREE.Vector3(116 * y - 16, 500 * (x - y), 200 * (y - z)); };
+  for (const [i, name] of [[1, 'amber'], [2, 'red']]) { const d = lab(open[0]).distanceTo(lab(new THREE.Color(BEAM_TINT[i]))), was = lab(story[0]).distanceTo(lab(new THREE.Color(BEAM_TINT[i]))); ok(d > 50, `open: Lab distance to the ${name} beam ${d.toFixed(0)} (the old colour: ${was.toFixed(0)})`); }
+  release(S);
 }
 
 { // the trunk is wide (radius 3.6) and a weapon is swung at chest height: standing next to it must be enough, as with the first boss
