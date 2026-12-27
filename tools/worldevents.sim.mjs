@@ -13,7 +13,7 @@ import { worldEventsSystem, WORLD_EVENTS, EVENT_KINDS, HUNTS, GUARDS, eventSpotF
 import { roadsideSystem, roadsidePoints, trailEdges, huntFoes, wakeDist, ROADSIDE, TRAIL_MIX } from '../src/systems/roadside.js';
 import { bountiesSystem } from '../src/systems/bounties.js';
 import { BOARDS, KILL_POOL, LEVEL_AHEAD, SLOTS, makeBounty, bountyReward } from '../src/data/bounties.js';
-import { ENEMIES, SPAWN_ZONES, VILLAGE_FALLBACK, zoneTable, groupSize, openGroupCap, isNightHour } from '../src/data/enemies.js';
+import { ENEMIES, SPAWN_ZONES, VILLAGE_FALLBACK, REST_FALLBACK, zoneTable, groupSize, openGroupCap, isNightHour } from '../src/data/enemies.js';
 import { POIS, POI_BY_ID, REGION_LEVEL } from '../src/data/pois.js';
 import { VILLAGE_DEFS } from '../src/data/villages.js';
 import { BOSSES } from '../src/data/bosses.js';
@@ -191,6 +191,17 @@ section('들판의 사건: 들판에서 열 시간');
   // 시간이 다 되었을 때: 손을 댄 사람은 1분 더, 곁에 서 있기만 한 사람은 그대로 끝
   run('supply', (g, S, E, tick) => { put(g, E, 40); tick(1); for (const e of g.sys.enemies.ents.slice()) g.sys.enemies.kill(e); E.left = 0.5; tick(3); ok(S.ev === E, '지키던 무리를 쓰러뜨리고 꾸러미로 가는 동안에는 사라지지 않는다'); tick(WORLD_EVENTS.grace + 1); ok(!S.ev, '그래도 1분이 지나면 사라진다'); });
   run('supply', (g, S, E, tick) => { put(g, E, 40); tick(1); E.left = 0.5; tick(2); ok(!S.ev, '손대지 않았으면 5분에 사라진다'); });
+  // 빛기둥 메시: 가까이 가면 빛기둥만 옅어지고 꾸러미는 또렷하다. 정예 사냥에는 꾸러미가 없다
+  const aK = (S) => S.beam.geometry.attributes.aK.array, gemSize = (S) => { const P = S.beam.geometry.attributes.position; let m = 0; for (let i = P.count - 24; i < P.count; i++) m = Math.max(m, Math.hypot(P.getX(i), P.getZ(i))); return m; };
+  run('supply', (g, S, E, tick) => { put(g, E, 100); tick(8); const far = aK(S)[0]; put(g, E, 8); tick(0.5); ok(far > 0.9 && aK(S)[0] < 0.2 && aK(S).at(-1) > 1 && gemSize(S) > 0.2, `곁에서는 빛기둥만 옅다 (${far.toFixed(2)} → ${aK(S)[0].toFixed(2)}, 꾸러미 ${aK(S).at(-1).toFixed(2)})`); });
+  run('hunt', (g, S) => ok(gemSize(S) === 0, '정예 사냥에는 꾸러미를 그리지 않는다'));
+  { // 장소 빛기둥에서 노란색은 '조금 버겁다', 붉은색은 '버겁다'는 뜻이다. 사건은 그 둘과 헷갈리지 않는 색을 쓴다
+    const hsl = (c) => new THREE.Color(c).getHSL({});
+    for (const [k, v] of Object.entries(EVENT_KINDS)) { const c = hsl(v.color), warm = c.h < 0.17 || c.h > 0.94; ok(!warm || new THREE.Color(v.color).b > 0.45, `${k}: 빛기둥 색 ${v.color}은 버겁다는 뜻의 노란색·붉은색이 아니다`); }
+  }
+  // 쉼터 곁의 사건: 쉼터에 서 있는 동안에는 적을 세우지 않는다
+  { const [sx, sz] = REST_FALLBACK[0], D = ROADSIDE.restClear + 5, at = { x: sx + D, z: sz }, g = field('open', 10), S = attach(g, worldEventsSystem, 'worldEvents'), E = S.start('hunt', at), tick = (t) => { for (let i = 0; i < t / 0.25; i++) { g.time += 0.25; S.update(0.25, g); } };
+    g.player.pos.set(sx, height(sx, sz), sz); tick(2); ok(E && g.log.spawn.length === 0, `쉼터에 서 있으면 ${D} m 떨어진 사건의 적은 서지 않는다`); g.player.pos.set(sx + 25, height(sx + 25, sz), sz); tick(1); ok(g.log.spawn.length > 0, '다가가면 선다'); }
   // 실내와 타이틀
   run('supply', (g, S, E, tick) => {
     g.interior = {}; g.events.emit('interior', { on: true }); tick(1); ok(!g.sys.hud.markers.has('worldEvent') && !S.beam.visible && S.ev === E, '실내에서는 표식과 빛기둥을 내린다');
@@ -332,6 +343,8 @@ section('게시판 의뢰');
   g.state.bounties.list.soeul[0] = { ...makeBounty(BOARDS[2], 0, 2, {}), state: 'taken' }; const h = g.state.bounties.list.soeul[0]; h.enemy = 'hunter'; h.need = 2; h.region = 2; g.state.bounties.track = h.id;
   attach(g, roadsideSystem, 'roadside'); g.player.pos.set(520, 0, -220); const s = BS._hunt(h);
   ok(s && regionOf(s.x, s.z) === 2 && s.name === '작황표 사냥꾼 사냥터', `사냥터 표식: ${s?.name} (${s?.x.toFixed(0)}, ${s?.z.toFixed(0)})`); g.player.pos.set(s.x + 5, 0, s.z); ok(BS._hunt(h) === null || Math.hypot(BS._hunt(h).x - s.x, BS._hunt(h).z - s.z) > 1, '그 자리에 서면 표식을 치운다');
+  g.sys.hud.setQuest = () => {}; g.player.pos.set(520, 0, -220); const tick = () => { for (let i = 0; i < 8; i++) BS.update(0.5, g); }; tick(); const out = g.sys.hud.markers.has('bounty');
+  g.physics.interior = true; tick(); const inside = g.sys.hud.markers.has('bounty'); g.physics.interior = false; tick(); ok(out && !inside && g.sys.hud.markers.has('bounty'), `실내에서는 의뢰 표식을 내리고 나오면 다시 세운다 (${out}, ${inside})`);
 }
 
 console.log(fail ? `\nFAILED ${fail} (passed ${pass})` : `\nOK — ${pass} checks`);

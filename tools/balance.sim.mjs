@@ -287,7 +287,8 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
     }
   }
   // 봇의 가운뎃값은 같은 조건에서도 이만큼 흔들린다. 그래서 아래의 한계는 목표보다 5% 느슨하다(60% → 57%, 45초 → 42.8초).
-  // 이 여유가 가리는 것: 저울을 가장 좋은 장비로 잡으면 목표 60%에 못 미친다. 121판의 가운뎃값이 80.5초 = 59.6%(95% 구간 58.0~60.8%), 121판 중 65판이 60% 아래.
+  // 이 여유가 가리는 것: 저울을 가장 좋은 장비로 잡으면 목표 60%에 못 미친다. 201판의 가운뎃값이 80.6초 = 59.7%(95% 구간 58.8~61.1%), 201판 중 102판이 60% 아래.
+  // 한계에 바짝 붙어 있으므로 저울만 판수를 늘린다: 열한 판이면 SEED를 바꿀 때 여섯 번에 세 번 57% 아래로 떨어졌다.
   const NOISE = 0.05, SHARE = 0.6 * (1 - NOISE);
   const rows = {};
   for (const id of BOSS_ORDER) {
@@ -296,7 +297,7 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
     const best = { ...R, ...BEST[id], lv: G.lv, charms: bestCharms(G, W) };
     const q = rows[id] = {
       full: runs(id, usual(id), FULL, 3), ref: runs(id, usual(id), SLOW, 3), low: runs(id, usual(id, -3), SLOW, 3), high: runs(id, usual(id, 3), SLOW, 3),
-      best: runs(id, best, SLOW, id === 'scale' ? 11 : 7), bestFull: runs(id, best, FULL, 1), dive: fight(id, best, { ...FULL, plunge: true, until: 3 }),
+      best: runs(id, best, SLOW, id === 'scale' ? 41 : 7), bestFull: runs(id, best, FULL, 1), dive: fight(id, best, { ...FULL, plunge: true, until: 3 }),
     };
     const share = q.best.t / INTENDED[id];
     console.log(`  ${BOSSES[id].open.name}, 레벨 ${R.level}: ${R.weapon}+${R.lv} ${clock(q.ref.t)} (붙어서만 ${clock(q.full.t)}) · 레벨 -3 ${clock(q.low.t)}, +3 ${clock(q.high.t)} · 그동안 맞은 피해는 제 체력의 ${(q.ref.hurt / q.ref.hpMax).toFixed(1)}배`);
