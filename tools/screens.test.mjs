@@ -439,8 +439,8 @@ await t('map: a discovered vista travels on click, tooltips carry the reward tex
   const P = (id, found) => ({ id, type: 'vista', name: id, x: 40, z: 60, level: 3, found, cleared: found, label: '전망', icon: '◎', color: '#fff' });
   const pois = { travelPoints: () => [{ id: 'v1', name: '첫 언덕', x: 40, z: 60 }], rewardInfo: (id) => ({ text: '보상 ' + id, tier: 'common', first: true }) };
   const M = { commit() {}, draw() {}, version: 1, waypoint: null, set: 0, setWaypoint() { this.set++; }, explored: () => 0, regionRows: () => [], villages: () => [], beacons: () => [], bosses: () => [], restSites: () => [], seenAt: () => true, pois: () => [P('v1', true), P('v2', true), P('v3', false)] };
-  const open = async (mode) => {
-    const g = openGame(mode); g.sys.pois = pois; SC._map = M; SC._mapState = null; M.set = 0; const b = body(); SC._renderMap(b);
+  const open = async (mode, markers) => {
+    const g = openGame(mode); g.sys.pois = pois; if (markers) g.sys.hud = { ...g.sys.hud, markers }; SC._map = M; SC._mapState = null; M.set = 0; const b = body(); SC._renderMap(b);
     const ics = b.all().filter((e) => e.has('poi')), tip = b.all().find((e) => e.has('tw-map-tip')); assert.equal(ics.length, 2, '발견한 곳만');
     return { g, b, ics, read: (e) => { for (const f of e._on.mouseenter || []) f(); return tip.textContent; } };
   };
@@ -449,9 +449,14 @@ await t('map: a discovered vista travels on click, tooltips carry the reward tex
   o.ics[1].click(); assert.equal(M.set, 1, '옮겨 갈 수 없는 곳은 표식을 찍는다');
   let went = null; const ft = RS.fastTravelTo; RS.fastTravelTo = (p) => { went = p.id; }; SC.confirm = async () => true; SC._closeAll = () => {};
   o.ics[0].click(); await null; await null; assert.equal(went, 'v1');
+  // HUD 표식(가까운 장소 셋)이 아이콘을 덮어도 말풍선과 누르기는 밑의 장소를 따른다. 발견하지 않은 곳의 표식은 전처럼 표식만 찍는다.
+  const hudM = new Map([['poi0', { x: 40, z: 60, label: 'v1 · 전망' }], ['far', { x: 900, z: 900, label: '목표' }], ['bounty', { x: 40, z: 60, label: '의뢰 · v1' }], ['xpdrop', { x: 41, z: 60, label: '떨어뜨린 경험치 9' }]]);
+  went = null; o = await open('open', hudM); let q = o.b.all().filter((e) => e.has('tw-map-q')); assert.equal(q.length, 4); assert.equal(o.read(q[0]), o.read(o.ics[0]));
+  assert.equal(o.read(q[2]), '의뢰 · ' + o.read(o.ics[0])); assert.ok(o.read(q[3]).startsWith('떨어뜨린 경험치 9'), '제 뜻이 있는 표식은 그대로');
+  M.set = 0; q[0].click(); await null; await null; assert.ok(went === 'v1' && M.set === 0); assert.ok(o.read(q[1]).includes('누르면 표식을 찍는다')); q[1].click(); assert.equal(M.set, 1);
   went = null; o.g.sys.enemies = { aggroCount: 1 }; o.ics[0].click(); await null; await null; assert.equal(went, null, '싸우는 중에는 가지 않는다');
   RS.fastTravelTo = ft; delete SC.confirm; delete SC._closeAll;
-  o = await open('story'); const x = o.read(o.ics[0]); assert.ok(!x.includes('보상') && !x.includes('빠른 이동'), x); SC._map = null; SC._mapState = null;
+  o = await open('story', hudM); q = o.b.all().filter((e) => e.has('tw-map-q')); assert.ok(o.read(q[0]).includes('누르면 표식을 찍는다'), '이야기 모드의 표식은 그대로'); const x = o.read(o.ics[0]); assert.ok(!x.includes('보상') && !x.includes('빠른 이동'), x); SC._map = null; SC._mapState = null;
 });
 await t('a broken contract heals after two rests and can be signed again (open); story keeps the curse', () => {
   const g = openGame(), C = g.state.contracts; assert.equal(OPEN_CURSE_RESTS, 2);
