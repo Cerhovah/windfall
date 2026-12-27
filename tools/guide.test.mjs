@@ -465,6 +465,10 @@ section('막힌 길');
   wait(20); ok(PR.nextGoal().id !== id0, 'and it does not come back at once'); st().playTime = (st().playTime || 0) + SETBACK.sec + 5; go(0); PR._goal = null; PR._goalT = 0; ok(PR.nextGoal().id === id0, 'ten minutes later it does');
   // standing still, fighting, a trial, a window: not trying
   for (const [name, on, off] of [['standing still', () => go(0), () => {}], ['fighting', () => { go(1); foesOn(2); }, () => foesOn(0)], ['in a window', () => { go(1); game.ui.modalOpen = true; }, () => { game.ui.modalOpen = false; }]]) { fresh(3); know(START.x + 90, START.z + 40); p.state = 'move'; on(); wait(75); off(); ok(!st().progress.setbacks?.[id0], name + ' for 75 s is not trying'); }
+  // at the foot of a cliff the way round is longer than the way he came: the goal stays, it does not take turns with the next one
+  fresh(11); st().progress.bosses.scale = 1; done(...POIS.filter((P) => P.level <= 9).map((P) => P.id)); st().rest.visited.push('binul', 'moss'); know(-395, -150); PR._goal = PR._goalPoi(PID.vista07); go(1); let turns = 0, last = 'vista07', longest = 0;
+  for (let i = 0; i < 25; i++) { const [x, z] = [[-435, -179], [-451, -134], [-444, -151], [-433, -195], [-449, -139]][i % 5]; p.pos.set(x, height(x, z), z); wait(2); longest = Math.max(longest, PR._way.walk(x, z, PID.vista07.x, PID.vista07.z) ?? 0); const N = PR.nextGoal(); if (N?.id !== last) { turns++; last = N?.id; } }
+  ok(turns === 0 && longest > 250, `50 s along the foot of the ridge, up to ${Math.round(longest)} m to walk: one goal, ${turns} changes`); go(0);
   // coming closer resets it, also when only the way on foot gets shorter
   fresh(3); G = know(START.x + 90, START.z + 40); go(1); for (let i = 0; i < 9; i++) { wait(10); p.pos.x += (G.x - p.pos.x) * 0.12; p.pos.z += (G.z - p.pos.z) * 0.12; } ok(!st().progress.setbacks?.[id0], 'slow, but coming closer for 90 s: the goal stays');
   // a pit with no way out: the pit of the gliding chest in the gorge

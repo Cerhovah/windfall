@@ -128,7 +128,7 @@ export const REST = { near: 150, fresh: 180, detour: 180, busy: 5, more: 60, apa
  *   try·closer  싸우지 않고 try초를 움직였는데 closer도 가까워지지 않으면 그 목표를 미뤄 둔다(SETBACK). here 안이면 다 온 것이다
  *   stuck·pocket·again  빠져나갈 길이 없는 웅덩이, 또는 pocket 안에서 stuck초를 애쓰면 지도로 나갈 수 있다고 알린다. again초에 한 번까지
  */
-export const ROUTE = { travel: 250, settle: 0.8, round: 1.6, more: 90, up: 60, far: 350, save: 150, try: 60, closer: 8, here: 40, stuck: 45, pocket: 12, again: 240 };
+export const ROUTE = { travel: 250, settle: 0.8, round: 1.6, more: 90, up: 60, far: 350, save: 150, long: 400, try: 60, closer: 8, here: 40, stuck: 45, pocket: 12, again: 240 };
 /** 마을 안내(_visitGoal): 쉼터에서 이만큼(m) 벗어나면 떠난 것으로 본다 */
 export const VISIT = { leave: 110 };
 /** 같은 자리에서 거듭 쓰러졌을 때(next goal에서 잠시 뺀다). r: 장소의 둘레(지키는 적의 활동 범위) */
@@ -562,7 +562,8 @@ export const progressSystem = {
     if (G.kind === 'poi') {
       const P = C.pois.find((q) => q.id === G.id);
       if (!P || (P.cleared && (P.opened || d > GOAL.keepOpen))) return null; // 지키는 적만 쓰러뜨린 상자는 열 때까지(멀어지면 놓아준다)
-      return [P.d <= GOAL.keepNear ? 2 : P.d <= GOAL.keepFar ? 4 : 9, this._goalPoi(P)];
+      const w = Math.min(P.d, d); // 가는 동안 돌아가는 길이 길어졌다고 놓지 않는다: 놓으면 다른 목표와 번갈아 바뀐다. 정말 막혔으면 _tryTick이 미뤄 둔다
+      return [w <= GOAL.keepNear ? 2 : w <= GOAL.keepFar ? 4 : 9, this._goalPoi(P)];
     }
     if (G.kind === 'village') {
       const v = MAP_VILLAGES.find((q) => q.id === G.id), s = v && this._villageSite(C, v);
@@ -589,7 +590,7 @@ export const progressSystem = {
     try { y = height(G.x, G.z); } catch (_) { y = 0; }
     if (base.includes(GLIDE_TAIL)) how = 'glide';
     else if (R.air) { how = 'glide'; text = GLIDE_TAIL; }
-    else if (R.spot && walk > ROUTE.far * k('map') && R.via < walk * 0.5 / k('map') && walk - R.via > ROUTE.save * k('map')) {
+    else if (R.spot && walk > ROUTE.far * k('map') && walk - R.via > ROUTE.save * k('map') && (R.via < walk * 0.5 / k('map') || walk - R.via > ROUTE.long * k('map'))) {
       how = 'map'; travel = { id: R.spot.id, vista: R.spot.vista };
       text = `${this._mapWord()} ${josa(R.spot.name, '으로', '로')} 가면 가깝다`;
     } else if (walk < Infinity && walk > R.s * ROUTE.round * k('round') && walk - R.s > ROUTE.more * k('round')) { how = 'round'; text = '돌아가는 길'; }
