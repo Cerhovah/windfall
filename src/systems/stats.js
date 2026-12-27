@@ -994,7 +994,7 @@ export const statsSystem = {
         h('span.wf-sp'),
         h('span', { class: can || L >= max ? '' : 'wf-warn' }, `경험치 ${Math.round(st.essence).toLocaleString()} / ${Number.isFinite(need) ? need.toLocaleString() : '—'}`)));
       root.appendChild(h('div.wf-line.wf-dim', {}, `레벨마다 능력치 하나를 1 올린다. ${PERK_EVERY}레벨마다 특기 하나를 고른다. 드는 것은 경험치뿐이다.`));
-      root.appendChild(h('div.wf-line.wf-dim', {}, '은화는 상점과 대장간에서만 쓴다. 경험치는 레벨에만 쓴다.'));
+      root.appendChild(h('div.wf-line.wf-dim', {}, '은화는 상점과 대장간에서 쓰고, 화덕에서 능력치를 다시 나눌 때도 든다. 경험치는 레벨에만 쓴다.'));
       root.appendChild(h('div.wf-rule'));
       // 남은 점수가 있으면(능력치를 다시 나눈 뒤) 그것부터 쓴다. 칸을 누르면 한 점씩 들어가고 경험치는 들지 않는다.
       const pts = st.stats.pts | 0;
