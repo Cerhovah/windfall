@@ -481,7 +481,10 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
     load(st);
     ok(ember().every((v) => v === 0), `${mode} beacon ${n}: cold before`);
     if (mode === 'story') { st.flags['beacon.open.' + n] = true; st.flags['beacon.' + n + '.companion'] = true; }
+    // the frame that starts the wave must not walk the 65,536 cells of the region map as well: how far the wave goes is measured on the load
+    let scans = 0; g.restore = Object.create(RM, { regionMap: { get() { scans++; return RM.regionMap; } } });
     const W = await light(n), after = ember(), T = BL.tower(n);
+    ok(scans === 0, `${mode} beacon ${n}: the region map is not read while it is lit (${scans})`); g.restore = RM;
     ok(g.flag('beacon.' + n) && [...after].every((v, k) => v === (RM.regionMap[k] === T.region ? 255 : 0)), `${mode} beacon ${n}: once the wave is over its whole region is warm and nothing else`);
     load(JSON.parse(JSON.stringify(st)));
     const again = ember(); let differ = 0; for (let k = 0; k < again.length; k++) if (again[k] !== after[k]) differ++;

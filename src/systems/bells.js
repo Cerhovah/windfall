@@ -662,7 +662,7 @@ export const bellsSystem = {
       const radius = BEACON_FULL.radius * (full ? 1 : 0.5);
       const R = g.restore;
       // 물결이 끝나면 그 지역 전체가 따뜻한 색이 된다. 자유 탐험은 물결이 지역 끝까지 가므로 240 m 밖이 한 프레임에 바뀌지 않는다.
-      const reach = open ? Math.max(radius, regionReach(R, T)) : radius;
+      const reach = open ? Math.max(radius, T.reach ?? regionReach(R, T)) : radius;
       if (R?.paint && R.wave) { try { R.wave(T.region, T.center.x, T.center.z, reach, 8 * Math.sqrt(reach / radius), 'G'); } catch (e) { console.error('[beacon wave]', e); } }
       sfx(g, 'light', { volume: 0.8 });
       g.rig?.shake?.(0.08, 0.6);
@@ -730,8 +730,10 @@ export const bellsSystem = {
       this.embers.setOn(T.n - 1, lit);
       this.smoke.setOn(T.n - 1, lit);
       const R = g.restore;
+      if (openMode(g) && T.reach === undefined && R?.regionMap?.length) T.reach = regionReach(R, T); // 불을 붙이는 프레임에 지역 지도(65,536칸)를 훑지 않게 불러올 때 재 둔다. 지도는 바뀌지 않는다
       // 자유 탐험: 불을 붙인 직후와 똑같이 그 지역 전체가 따뜻하다. 이야기 모드는 예전처럼 탑 둘레만 칠한다.
-      if (lit && openMode(g) && R?.setRegion) { try { R.setRegion(T.region, 1, 'G'); } catch (e) { console.error('[beacon region]', e); } } else if (lit && R?.paint) { try { R.paint(T.center.x, T.center.z, BEACON_FULL.radius * (native ? 1 : 0.5), 'G', 1); } catch (e) { console.error('[beacon paint]', e); } }
+      if (lit && openMode(g) && R?.setRegion) { try { R.setRegion(T.region, 1, 'G'); } catch (e) { console.error('[beacon region]', e); } }
+      else if (lit && R?.paint) { try { R.paint(T.center.x, T.center.z, BEACON_FULL.radius * (native ? 1 : 0.5), 'G', 1); } catch (e) { console.error('[beacon paint]', e); } }
     }
   },
 
