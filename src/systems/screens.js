@@ -188,7 +188,8 @@ export const screensSystem = {
       .tw-delta .lead{color:var(--tw-faint);font-size:.78em;margin-right:.15em}
       .tw-delta .tw-chip.up{border-color:#5d6b4a;color:#b9cc9c}
       .tw-row.opt{align-items:flex-start;padding-left:4.75em;flex-direction:column;gap:.1em}
-      .tw-key-row.nokey .nm,.tw-key-row.nokey .btn{color:#e6b4ae}`);
+      .tw-key-row.nokey .nm,.tw-key-row.nokey .btn{color:#e6b4ae}
+      .tw-keynote{margin:.3em 0 .5em;padding:.45em .7em;border-left:2px solid #6b2420;background:rgba(107,36,32,.16);color:#e6b4ae}`);
     this.applyExtraSettings();
     game.sys.settings = { name: 'settings', open: (opts) => this.openSettings(opts) };
 
@@ -444,7 +445,12 @@ export const screensSystem = {
       ref.close = this._open(el, { pause: false, onClose: resolve });
     });
   },
-  _msg(text) { this.game.ui.toast(text, '', 2600); },
+  /** 짧은 알림. 알림 층은 창보다 아래에 깔려 있어서, 자유 탐험에서는 창이 열려 있는 동안 위로 올린다(이야기 모드는 예전 그대로). */
+  _msg(text) {
+    const ui = this.game.ui;
+    if (ui.toasts?.style && isOpen(this.game)) ui.toasts.style.zIndex = ui.modalOpen ? '1' : '';
+    ui.toast(text, '', 2600);
+  },
 
   // ------------------------------------------------------------------ pause
   openPause() {
@@ -1237,6 +1243,7 @@ export const screensSystem = {
     return new Promise((resolve) => {
       const ref = {};
       const st = { tab: opts.tab || this._setTab || 'gfx' };
+      this._keyNote = '';
       const tabsEl = h('div.tw-tabs');
       const body = h('div.tw-body');
       const render = () => {
@@ -1248,7 +1255,7 @@ export const screensSystem = {
         else this._setA11y(body, render);
       };
       for (const [k, label] of [['gfx', '화면'], ['sound', '소리'], ['ctrl', '조작'], ['a11y', '접근성 · 난이도']]) {
-        tabsEl.appendChild(h('button.tw-tab', { 'data-k': k, onclick: () => { sfx(game, 'ui'); this._cancelCapture(); st.tab = k; render(); } }, label));
+        tabsEl.appendChild(h('button.tw-tab', { 'data-k': k, onclick: () => { sfx(game, 'ui'); this._cancelCapture(); this._keyNote = ''; st.tab = k; render(); } }, label));
       }
       const el = h('div.panel.tw.tw-settings', {},
         head('설정', '바꾸는 즉시 적용되고 저장된다.', ref), tabsEl, body,
@@ -1261,6 +1268,7 @@ export const screensSystem = {
             delete game.settings.bindings;
             game.input.bindings = structuredClone(this._defaultBindings);
             game.saveSettings(); this.applyExtraSettings();
+            this._keyNote = '';
             render();
           } }, '처음 값으로')));
       ref.close = this._open(el, { onClose: () => { this._cancelCapture(); this._setTab = st.tab; game.saveSettings(); resolve(); } });
@@ -1347,7 +1355,9 @@ export const screensSystem = {
       const btn = h('button.btn.sm.ghost', { onclick: () => this._startCapture(action, btn, render) }, codes.map(keyLabel).join(' / ') || '없음');
       list.appendChild(h('div.tw-key-row' + (codes.length ? '' : '.nokey'), {}, h('span.nm', {}, label), btn));
     }
-    body.append(h('div.tw-sub', {}, '항목을 누르고 새 키를 누른다. Esc로 취소.'), list,
+    body.append(h('div.tw-sub', {}, '항목을 누르고 새 키를 누른다. Esc로 취소.'));
+    if (this._keyNote) body.appendChild(h('div.tw-row.bad.tw-keynote', {}, this._keyNote));
+    body.append(list,
       h('div.tw-fine', {}, `게임패드: RB 약공격, RT 강공격, LB 막기, B 구르기·달리기, A 점프·상호작용, X 병, Y 퀵아이템, LT+X/Y 계약${isOpen(game) ? '' : ', LT+B 마름 스킬'}.`));
   },
   _cancelCapture() {
@@ -1360,8 +1370,9 @@ export const screensSystem = {
     const done = (code) => {
       this._cancelCapture();
       const lost = code ? this._bindKey(action, code) : [];
+      // 알림(toast)은 창 뒤에 깔려 보이지 않는다. 창 안에 적고, 다음 키를 바꾸거나 다른 탭으로 갈 때까지 남긴다.
+      this._keyNote = lost.length ? this._lostKeyText(code, lost) : '';
       render();
-      if (lost.length) this._msg(this._lostKeyText(code, lost));
     };
     this._capture = (e) => { e.preventDefault(); e.stopPropagation(); done(e.code === 'Escape' ? null : e.code); };
     this._captureM = (e) => { if (e.target === btn) return; e.preventDefault(); e.stopPropagation(); done('Mouse' + e.button); };

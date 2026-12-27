@@ -355,6 +355,19 @@ await t('settings: goal, tips and glide rows exist and work; a stolen key names 
   const msg = SC._lostKeyText('Space', ['dodge']); assert.ok(msg.includes("'구르기'") && msg.includes('Space') && msg.includes('키가 없다'), msg);
   assert.deepEqual(SC._bindKey('dodge', 'KeyB'), [], '남의 키가 아니면 알릴 것이 없다');
   assert.deepEqual(SC._bindKey('dodge', 'Digit1'), ['hotbar1']); assert.ok(SC._lostKeyText('Digit1', ['hotbar1']).includes('퀵아이템 1'));
+  // 실제 조작 탭: 단추를 누르고 키를 누르면, 무엇에서 가져왔는지가 창 안에 남는다(알림은 창 뒤에 깔려 보이지 않는다)
+  if (!globalThis.window) globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  for (const mode of ['open', 'story']) {
+    openGame(mode); const k = body(), draw = () => { k.innerHTML = ''; SC._setCtrl(k, draw); }; SC._keyNote = ''; draw();
+    const press = (name, code) => { k.all().find((e) => e.has('tw-key-row') && e.textContent.startsWith(name)).all().find((e) => e.tagName === 'button').click(); SC._capture({ code, preventDefault() {}, stopPropagation() {} }); };
+    press('점프', 'Space');
+    const note = k.all().find((e) => e.has('tw-keynote')); assert.ok(note && note.textContent.includes("'구르기'"), mode + ': ' + k.textContent.slice(0, 120));
+    assert.ok(k.all().some((e) => e.has('nokey') && e.textContent.startsWith('구르기')));
+    press('구르기', 'KeyB'); assert.ok(!k.all().some((e) => e.has('tw-keynote') || (e.has('nokey') && e.textContent.startsWith('구르기'))), '키를 다시 주면 사라진다');
+  }
+  // 창이 열려 있을 때의 알림은 창 위로 올라온다(자유 탐험만)
+  { const o = openGame(); o.ui.toasts = { style: {} }; o.ui.modalOpen = true; SC._msg('x'); assert.equal(o.ui.toasts.style.zIndex, '1'); o.ui.modalOpen = false; SC._msg('x'); assert.equal(o.ui.toasts.style.zIndex, '');
+    const y = openGame('story'); y.ui.toasts = { style: {} }; y.ui.modalOpen = true; SC._msg('x'); assert.equal(y.ui.toasts.style.zIndex, undefined); }
   openGame('story'); b = body(); SC._setGfx(b, () => {}); assert.ok(!row(b, '다음 목표 표시'), '이야기 모드에는 목표 줄 설정이 없다');
   delete SC.applyExtraSettings;
 });
