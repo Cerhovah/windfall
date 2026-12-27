@@ -286,7 +286,9 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
       }
     }
   }
-  const NOISE = 0.05; // 봇의 가운뎃값은 같은 조건에서도 이만큼 흔들린다
+  // 봇의 가운뎃값은 같은 조건에서도 이만큼 흔들린다. 그래서 아래의 한계는 목표보다 5% 느슨하다(60% → 57%, 45초 → 42.8초).
+  // 이 여유가 가리는 것: 저울을 가장 좋은 장비로 잡으면 목표 60%에 못 미친다. 121판의 가운뎃값이 80.5초 = 59.6%(95% 구간 58.0~60.8%), 121판 중 65판이 60% 아래.
+  const NOISE = 0.05, SHARE = 0.6 * (1 - NOISE);
   const rows = {};
   for (const id of BOSS_ORDER) {
     const R = REF[id], G = obtainable(R.level, R.bosses), W = WEAPONS[BEST[id].weapon];
@@ -299,16 +301,17 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
     const share = q.best.t / INTENDED[id];
     console.log(`  ${BOSSES[id].open.name}, 레벨 ${R.level}: ${R.weapon}+${R.lv} ${clock(q.ref.t)} (붙어서만 ${clock(q.full.t)}) · 레벨 -3 ${clock(q.low.t)}, +3 ${clock(q.high.t)} · 그동안 맞은 피해는 제 체력의 ${(q.ref.hurt / q.ref.hpMax).toFixed(1)}배`);
     console.log(`    가장 좋은 장비 ${W.id}+${best.lv} ${best.charms.join('+')}: ${clock(q.best.t)} = 의도한 ${clock(INTENDED[id])}의 ${(share * 100).toFixed(0)}% (붙어서만 ${clock(q.bestFull.t)}) · 내려찍기 한 번 ${Math.round(q.dive.plunge)} / ${q.dive.hp0}`);
-    ok(share >= 0.6 * (1 - NOISE), `${id}: 가장 좋은 장비로도 의도한 시간의 60% (${(share * 100).toFixed(0)}%)`);
+    if (share < 0.6) console.log(`    주의: 목표 60%에 못 미친다(${(share * 100).toFixed(0)}%). 검사는 ${(SHARE * 100).toFixed(0)}%부터 떨어진다`);
+    ok(share >= SHARE, `${id}: 가장 좋은 장비로도 의도한 시간의 ${(SHARE * 100).toFixed(0)}% (목표 60%, 지금 ${(share * 100).toFixed(0)}%)`);
     ok(q.low.t >= q.high.t * (1 - NOISE), `${id}: 세 레벨 아래가 세 레벨 위보다 빠르지 않다 (${clock(q.low.t)} / ${clock(q.high.t)})`);
-    ok(q.low.t <= 360 && q.high.t >= 0.6 * INTENDED[id] * (1 - NOISE), `${id}: ±3 레벨에서도 벽이나 한 방이 되지 않는다`);
+    ok(q.low.t <= 360 && q.high.t >= SHARE * INTENDED[id], `${id}: ±3 레벨에서도 벽이나 한 방이 되지 않는다`);
     const inside = !!physicsInterior(id);
     ok(inside ? q.dive.plunge === 0 : q.dive.plunge > 0 && q.dive.plunge <= q.dive.hp0 * 0.12 + 1, `${id}: 내려찍기 한 번은 최대 체력의 12%까지, 실내에서는 없다 (${Math.round(q.dive.plunge)} / ${q.dive.hp0})`);
   }
   // 첫 보스: 약공격만, 기술과 약공격, 강공격만 쓰는 세 사람의 가운뎃값(bosses.check와 같은 정의, 여기서는 실제 능력치와 기술 배율까지)
   const T = med(['light', 'skill', 'heavy'].flatMap((use) => Array.from({ length: 5 }, () => fight('scale', usual('scale'), { ...FULL, use }).t)));
   console.log(`  저울, 레벨 5, 붙어서만(세 가지 싸움법): ${T.toFixed(1)}초`);
-  ok(T >= 45 * (1 - NOISE) && T <= 75, `저울, 레벨 5, 붙어서만: ${T.toFixed(1)}초 (45~75)`);
+  ok(T >= 45 * (1 - NOISE) && T <= 75, `저울, 레벨 5, 붙어서만: ${T.toFixed(1)}초 (목표 45~75, 검사는 ${(45 * (1 - NOISE)).toFixed(1)}초부터)`);
   const bare = runs('root', { ...usual('root'), lv: 0 }, SLOW, 3);
   console.log(`  뿌리, 레벨 17, 강화 없는 mace: ${clock(bare.t)}`);
   ok(rows.root.ref.t <= 360 && bare.t <= 360, `뿌리: ${clock(rows.root.ref.t)}, 강화 없이 ${clock(bare.t)} (6:00 안)`);
