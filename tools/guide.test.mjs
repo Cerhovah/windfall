@@ -448,6 +448,8 @@ const know = (x, z) => { place(x, z); PR._spotL = null; PR._way.flush(p.pos, PR.
   { const B0 = game.input.bindings.map; game.input.bindings.map = ['KeyN']; ok(/지도\(N\)에서/.test(know(470, 640).text), 'the key follows rebinding'); game.input.bindings.map = B0; }
   G = know(PID.chest01.x, PID.chest01.z); ok(G.id === 'scale' && !G.travel && !/지도/.test(G.text), 'close by: nothing about the map — ' + show(G));
   { const V = PID.vista07, near = PR._howTo(PR._goalCtx(game), PR._goalPoi(V)); place(V.x, V.z); const up = PR._howTo(PR._goalCtx(game), PR._goalPoi(V)); ok(/높은 곳$|돌아가는 길$|가깝다$/.test(near.text) && !/높은 곳|돌아가는/.test(up.text), 'a high place says so from below, not from the top: ' + near.text); }
+  // a vista he has been to without looking around is a travel point itself: not 'look around at X, X brings you near'
+  { const V = PID.vista06; st().pois.vista06 = { d: 1 }; know(-280, 345); const t = PR._howTo(PR._goalCtx(game), PR._goalPoi({ ...V, discovered: true })); ok(PR._spots(game).some((q) => q.id === 'vista06') && t.travel?.id === 'vista06' && /지도\(M\)에서 누르면 바로 간다$/.test(t.text), 'the vista itself is the travel point: ' + t.text); delete st().pois.vista06; PR._spotL = null; }
   // the words do not flicker at the edge
   { fresh(5); const C = PR._goalCtx(game), G0 = PR._mk('boss', 'x', 'x', '보스', { x: p.pos.x + 200, z: p.pos.z }); const fake = (foot) => ({ ...C, to: () => ({ d: foot, s: 200, foot, spot: null, via: Infinity, air: false }) });
     PR._tail = null; const seq = [310, 330, 310, 300, 330, 270, 310].map((f) => (/돌아가는 길$/.test(PR._howTo(fake(f), G0).text) ? 1 : 0)).join(''); ok(seq === '0111100', 'said at 1.6 times the straight line, kept down to 1.28 times: ' + seq); }

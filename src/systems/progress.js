@@ -596,7 +596,7 @@ export const progressSystem = {
     else if (R.air) { how = 'glide'; text = GLIDE_TAIL; }
     else if (R.spot && walk > ROUTE.far * k('map') && walk - R.via > ROUTE.save * k('map') && (R.via < walk * 0.5 / k('map') || walk - R.via > ROUTE.long * k('map'))) {
       how = 'map'; travel = { id: R.spot.id, vista: R.spot.vista };
-      text = `${this._mapWord()} ${josa(R.spot.name, '으로', '로')} 가면 가깝다`;
+      text = R.spot.id === G.id ? `${this._mapWord()} 누르면 바로 간다` : `${this._mapWord()} ${josa(R.spot.name, '으로', '로')} 가면 가깝다`; // 와 보기만 하고 둘러보지 않은 전망 지점은 그곳이 곧 이동 자리다
     } else if (walk < Infinity && walk > R.s * ROUTE.round * k('round') && walk - R.s > ROUTE.more * k('round')) { how = 'round'; text = '돌아가는 길'; }
     else if (y - C.p.y > ROUTE.up * k('high')) { how = 'high'; text = '높은 곳'; }
     this._tail = { id, how };
