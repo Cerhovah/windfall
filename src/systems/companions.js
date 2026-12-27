@@ -1076,9 +1076,9 @@ export const companionsSystem = {
     s.id = 'cmp-css';
     s.textContent = `
       .cmp-hud{position:absolute;left:18px;top:auto;bottom:calc(62% + 10px);display:flex;flex-direction:column;gap:6px;pointer-events:none;
-        font:12px/1.2 "Pretendard","Noto Sans KR",sans-serif;color:#c9c3b8;text-shadow:0 1px 2px #000;opacity:.88;transition:opacity .3s}
+        font:max(12px, calc(12px * var(--ts, 1)))/1.2 "Pretendard","Noto Sans KR",sans-serif;color:#c9c3b8;text-shadow:0 1px 2px #000;opacity:.88;transition:opacity .3s}
       .cmp-hud.hide{opacity:0}
-      .cmp-row{display:flex;flex-direction:column;gap:2px;width:110px}
+      .cmp-row{display:flex;flex-direction:column;gap:2px;width:calc(110px * max(1, var(--ts, 1)))}
       .cmp-name{letter-spacing:.02em}
       .cmp-bar{height:3px;background:rgba(20,18,16,.7);border:1px solid rgba(120,112,100,.35)}
       .cmp-fill{height:100%;background:#8e8a80;width:100%;transition:width .2s}

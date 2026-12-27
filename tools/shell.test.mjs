@@ -428,13 +428,39 @@ section('HUD: key chips, cue, text size');
   }
   ok(sized >= 40 && !bad.length, `${sized} HUD text sizes, all scaled with a 12 px floor` + (bad.length ? ': ' + bad.join(' | ') : ''));
   // text that other files put on the screen with a style of their own: a rule here gives it the same scale (their colours and places stay theirs)
-  const injected = { 'progress.js': ['.ow-row', '.ow-hint'], 'combat.js': ['.wf-dmg', '.wf-cue', '.wf-combo'], 'cutscenes.js': ['.qx-timer', '.qx-skip', '.qx-tut .hd', '.qx-tut .row', '.qx-meter .lb'], 'npcs.js': ['.tori-bub'], 'collect.js': ['.ks-card'] };
+  const injected = { 'progress.js': ['.ow-row', '.ow-hint'], 'combat.js': ['.wf-dmg', '.wf-cue', '.wf-combo'], 'cutscenes.js': ['.qx-timer', '.qx-skip', '.qx-tut .hd', '.qx-tut .row', '.qx-meter .lb'], 'npcs.js': ['.tori-bub', '.tori-bub .tn'], 'collect.js': ['.ks-card'] };
   for (const [f, sels] of Object.entries(injected)) {
     const src = readFileSync(new URL('../src/systems/' + f, import.meta.url), 'utf8');
     for (const q of sels) ok(src.includes(q.split(' ')[0].slice(1)) && [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].some((m) => m[1].split(',').some((x) => (x.trim().startsWith('#ui ') || x.trim().startsWith('body #')) && x.trim().endsWith(q)) && /font-size:\s*max\(12px/.test(m[2])), `${f} ${q}: follows the text size`);
   }
   ok(/\.hud-hurt:not\(\.on\)\s*\{[^}]*animation-play-state:\s*paused[^}]*visibility:\s*hidden/.test(css), 'and it rests and is not painted the rest of the time');
   ok(/--ts:\s*1;/.test(css), '--ts has a value before the settings are read');
+}
+
+section('HUD: combat lines and the boss bar, companion names');
+{
+  const read = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = read('ui/style.css'), fx = read('systems/combat.js').match(/st\.textContent = `([\s\S]*?)`/)[1];
+  const rule = (src, sel) => { let out = null; for (const m of src.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (m[1].split(',').some((x) => x.trim() === sel)) out = { ...out, ...Object.fromEntries(m[2].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()])) }; return out; };
+  // a CSS length in px on a screen H px high at text size ts
+  const px = (v, H, ts) => new Function('max', 'min', 'return ' + v.replace(/calc/g, '').replace(/var\(--tb\)/g, Math.max(1, ts)).replace(/var\(--ts(?:, 1)?\)/g, ts).replace(/([\d.]+)%/g, (_, n) => (n / 100) * H).replace(/px/g, ''))(Math.max, Math.min);
+  const hud = '#wf-combat-fx .wf-cue', boss = '#ui:has(.hud-boss.on) ~ ';
+  const base = { cue: rule(fx, hud), warn: { ...rule(fx, hud), ...rule(fx, hud + '.warn') } };
+  const inFight = { cue: { ...base.cue, ...rule(fx, boss + hud) }, warn: { ...base.warn, ...rule(fx, boss + hud + '.warn') } };
+  const size = { cue: rule(css, 'body ' + hud)['font-size'], warn: rule(css, 'body ' + hud + '.warn')['font-size'] };
+  ok(/^112px$/.test(rule(css, '.hud-boss').bottom), 'the boss bar ends 112 px above the bottom');
+  for (const H of [720, 1080]) for (const ts of [0.8, 1, 1.4]) {
+    // the bar with its phase line and second gauge is 88, 93 and 114 px high (browser)
+    const bar = [H - 112 - (ts === 1.4 ? 114 : ts === 1 ? 93 : 88), H - 112];
+    const box = (o, k) => { const t = px(o[k].top, H, ts); return [t, t + px(size[k], H, ts)]; };
+    const c = box(inFight, 'cue'), w = box(inFight, 'warn'), hit = (p, q) => p[0] < q[1] && q[0] < p[1];
+    ok(!hit(c, bar) && !hit(w, bar) && !hit(c, w) && Math.max(c[1], w[1]) < H - 24, `${H} px high, text ${ts * 100} %: line ${c.map(Math.round)}, hint ${w.map(Math.round)}, boss bar ${bar.map(Math.round)}`);
+    // the bottom-left block starts 104 px above the bottom, at large text its skill slots 88 px: the long hint reaches over them and must end above
+    ok(w[1] <= H - (ts > 1 ? 24 + 46 * ts : 24 + 62), `${H} px, ${ts * 100} %: the long hint stays above the skill slots (${Math.round(H - w[1])} px from the bottom)`);
+    ok(base.cue.top === '76%' && base.warn.top === '82%', 'without a boss both lines keep their place');
+  }
+  const cmp = read('systems/companions.js'), font = cmp.match(/\.cmp-hud\{[^}]*?font:(max\(.*?\))\/1\.2/);
+  ok(font && [0.8, 1, 1.4].map((ts) => px(font[1], 720, ts)).map((v) => +v.toFixed(1)).join() === '12,12,16.8', 'companion names follow the text size, 12 px at least: ' + font?.[1]);
 }
 
 console.error = origErr;

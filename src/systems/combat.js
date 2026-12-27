@@ -155,6 +155,9 @@ function cssOnce() {
     #wf-combat-fx .wf-flash.just { box-shadow: inset 0 0 90px rgba(214,220,228,0.42); }
     #wf-combat-fx .wf-cue { position: absolute; left: 50%; top: 76%; transform: translate(-50%, 0); font: 600 20px/1 serif; letter-spacing: 0.32em; color: #e8e2d6; text-shadow: 0 1px 3px #000, 0 0 12px rgba(0,0,0,0.85); opacity: 0; white-space: nowrap; }
     #wf-combat-fx .wf-cue.warn { top: 82%; font-size: 15px; letter-spacing: 0.2em; color: #a89f8e; }
+    /* 보스 체력 막대가 떠 있는 동안: 막대 아래의 빈 띠로 내려간다(위쪽은 누르기 안내와 자막 자리). 긴 기술 안내는 왼쪽 아래 기술 칸보다 위에 있어야 해서 첫 줄이다 */
+    #ui:has(.hud-boss.on) ~ #wf-combat-fx .wf-cue { top: calc(100% - 102px + 15px * var(--tb)); }
+    #ui:has(.hud-boss.on) ~ #wf-combat-fx .wf-cue.warn { top: calc(100% - 110px); }
     #wf-combat-fx .wf-combo { position: absolute; right: max(500px, 31%); top: 44%; text-align: right; font: 600 14px/1.2 serif; letter-spacing: 0.14em; color: #a89f8e; text-shadow: 0 1px 3px #000, 0 0 10px rgba(0,0,0,0.85); opacity: 0; white-space: nowrap; transform-origin: 100% 50%; }
     #wf-combat-fx .wf-combo b { display: block; font-size: 30px; letter-spacing: 0.04em; color: #e8e2d6; font-weight: 600; }
     #wf-combat-fx .wf-combo.hot b { color: #c98a2e; }
