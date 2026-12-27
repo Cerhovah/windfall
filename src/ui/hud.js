@@ -182,7 +182,7 @@ export const hudSystem = {
     const tx = h('div'); tx.innerHTML = text || '';
     // '다음: …' 줄: 토막 사이의 가운뎃점은 CSS가 그린다. 줄이 바뀌는 자리의 점은 보이지 않는다(줄 끝이나 줄 앞에 점만 남지 않는다).
     const nx = tx.querySelector?.('.ow-next');
-    if (nx && nx.children.length) nx.replaceChildren(h('span', {}, nx.firstChild.textContent.replace(/ · $/, '')), ...nx.children);
+    if (nx && nx.children.length) { nx.classList.add('parts'); nx.replaceChildren(h('span', {}, nx.firstChild.textContent.replace(/ · $/, '')), ...nx.children); }
     this.questEl.append(h('div.qt', {}, title || ''), tx);
   },
   /** 필수 할당 한 줄(daily). null이면 숨긴다. */

@@ -212,9 +212,9 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-quest { background: rgba(10, 10, 12, .62); border-left: 2px solid #5a5853; padding: 8px 12px; font-size: max(12px, calc(14px * var(--ts))); color: var(--bone); word-break: keep-all; overflow-wrap: break-word; }
 .hud-quest:empty { display: none; }
 /* 목표 줄의 토막: 저마다 앞에 점을 달고 왼쪽으로 한 칸 당긴다. 줄 맨 앞에 온 점은 잘려 보이지 않는다. */
-.hud-quest .ow-next { display: flex; flex-wrap: wrap; margin-left: -1em; clip-path: inset(0 0 0 .8em); }
-.hud-quest .ow-next > span { position: relative; padding-left: 1em; }
-.hud-quest .ow-next > span + span::before { content: '·'; position: absolute; left: .36em; }
+.hud-quest .ow-next.parts { display: flex; flex-wrap: wrap; margin-left: -1em; clip-path: inset(0 0 0 .8em); }
+.hud-quest .ow-next.parts > span { position: relative; padding-left: 1em; }
+.hud-quest .ow-next.parts > span + span::before { content: '·'; position: absolute; left: .36em; }
 .hud-quest .qt { font-size: max(12px, calc(12px * var(--ts))); color: var(--bone-soft); letter-spacing: 2px; margin-bottom: 2px; }
 .hud-compass { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: 420px; height: calc(38px * var(--tb)); overflow: hidden;
   background: linear-gradient(90deg, transparent, rgba(10, 10, 12, .6) 18%, rgba(10, 10, 12, .6) 82%, transparent); border-bottom: 1px solid rgba(160, 150, 140, .22); }
@@ -229,7 +229,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-compass .note { position: absolute; left: 0; right: 0; bottom: 0; height: calc(14px * var(--tb)); line-height: calc(14px * var(--tb)); text-align: center; font-size: max(12px, calc(10.5px * var(--ts))); letter-spacing: .5px; color: var(--bone); white-space: nowrap; overflow: hidden; }
 .hud-compass .center { position: absolute; left: 50%; top: calc(19px * var(--tb)); width: 1px; height: calc(5px * var(--tb)); background: var(--bone-soft); }
 /* 좁은 창: 목표 칸이 나침반 오른쪽 끝을 덮지 않게 그 아래로 내린다(목표 칸은 340px, 나침반은 420px까지 넓어진다) */
-@media (max-width: 1160px) { .hud-tr { top: calc(20px + 38px * var(--tb)); } .hud-loot { top: max(36%, calc(140px + 145px * var(--tb))); } #ui .ow-hint { top: calc(32px + 150px * var(--tb)); } #ui:has(.ow-hint.on) #toasts, #ui:has(.ow-hint.on) .hud-loot { top: calc(60px + 215px * var(--tb)); } }
+@media (max-width: 1160px) { .hud-tr { top: calc(20px + 38px * var(--tb)); } .hud-loot { top: max(36%, calc(140px + 145px * var(--tb))); } }
 /* 자유 탐험: 이야기 전용 표시를 가린다 */
 .hud.open .hud-row.sugar, .hud.open .hud-quota { display: none; }
 .hud-lock { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
@@ -369,6 +369,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 #ui .ow-hint { font-size: max(12px, calc(14px * var(--ts))); line-height: 1.5; top: calc(22px + 130px * var(--tb)); width: max-content; }
 #ui:has(.ow-hint.on) #toasts, #ui:has(.ow-hint.on) .hud-loot { top: calc(50px + 195px * var(--tb)); }
 #ui:has(.ow-hint.on) #toasts { left: 44%; flex-flow: row wrap; justify-content: center; }
+@media (max-width: 1160px) { #ui .ow-hint { top: calc(34px + 150px * var(--tb)); } #ui:has(.ow-hint.on) #toasts, #ui:has(.ow-hint.on) .hud-loot { top: calc(62px + 215px * var(--tb)); } } /* 목표 칸이 내려온 만큼 */
 #ui .qx-timer { font-size: max(12px, calc(17px * var(--ts))); top: calc(20px + 38px * var(--tb)); }
 #ui .qx-skip { font-size: max(12px, calc(13px * var(--ts))); }
 #ui .qx-tut .hd, #ui .qx-meter .lb { font-size: max(12px, calc(11px * var(--ts))); }

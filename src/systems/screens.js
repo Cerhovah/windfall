@@ -199,7 +199,7 @@ export const screensSystem = {
       .tw-delta .tw-chip.up{border-color:#5d6b4a;color:#b9cc9c}
       .tw-row.opt{align-items:flex-start;padding-left:4.75em;flex-direction:column;gap:.1em}
       .tw-key-row.nokey .nm,.tw-key-row.nokey .btn{color:#e6b4ae}
-      .tw-body>div:has(>.tw-keynote){position:sticky;top:0;z-index:2}
+      .tw-body>div:has(>.tw-keynote){position:sticky;top:-1em;z-index:2}
       .tw-keynote{margin:.3em 0 .5em;padding:.45em .7em;border-left:2px solid #6b2420;background:#271918;color:#e6b4ae}`);
     this.applyExtraSettings();
     game.sys.settings = { name: 'settings', open: (opts) => this.openSettings(opts) };
@@ -1470,7 +1470,7 @@ export const screensSystem = {
     this._capBtn = { btn, label: btn.textContent };
     btn.textContent = '키를 누른다…';
     btn.classList.add('capture');
-    const cancelled = `'${name}' 키는 그대로 둔다.`;
+    const cancelled = `키 바꾸기를 취소했다. '${name}' 키는 그대로다.`;
     const done = (code) => {
       this._cancelCapture();
       const lost = this._bindKey(action, code);
