@@ -419,11 +419,12 @@ section('거리는 걷는 길로 잰다');
 const know = (x, z) => { place(x, z); PR._spotL = null; PR._way.flush(p.pos, PR._spots(game), PR._points(game)); PR._goal = null; PR._goalT = 0; return PR.nextGoal(); };
 {
   const { Wayfind } = await import('../src/systems/wayfind.js');
-  const FIRST = restSitesSystem.site('first'), Y = new Wayfind(), slices = [];
+  const FIRST = restSitesSystem.site('first'), Y = new Wayfind();
   ok(Y.walk(START.x, START.z, START.x, START.z) === null, 'not measured yet: not known, not a guess');
-  while (!Y.at && slices.length < 1e5) { const t0 = performance.now(); Y.tick(0.1, { x: FIRST.x, z: FIRST.z }, [], null); slices.push(performance.now() - t0); }
-  slices.shift(); slices.sort((a, b) => a - b); // (the first one makes the tables)
-  ok(Y.at && slices.length > 10 && slices[slices.length >> 1] < 2, `measured in small slices: ${slices.length} of ${slices[slices.length >> 1].toFixed(2)} ms (median)`);
+  // processor time, not the clock on the wall: other programs on the machine must not turn this red. (the first slice makes the tables)
+  Y.tick(0.1, { x: FIRST.x, z: FIRST.z }, [], null); const c0 = process.cpuUsage(); let slices = 0;
+  while (!Y.at && slices < 1e5) { Y.tick(0.1, { x: FIRST.x, z: FIRST.z }, [], null); slices++; }
+  const cu = process.cpuUsage(c0), each = (cu.user + cu.system) / 1000 / slices; ok(Y.at && slices > 10 && each < 2.5, `measured in small slices: ${slices} of ${each.toFixed(2)} ms processor time`);
   const far = POIS.map((P) => ({ P, s: Math.hypot(P.x - FIRST.x, P.z - FIRST.z), w: Y.walk(FIRST.x, FIRST.z, P.x, P.z) }));
   ok(far.every((q) => q.w >= q.s) && far.filter((q) => q.w === Infinity).every((q) => q.P.glide) && far.filter((q) => q.w === Infinity).length < 6, 'never shorter than the straight line, and every place without a way on foot is a gliding place: ' + far.filter((q) => q.w === Infinity).map((q) => q.P.id).join());
   ok([2, 5].every((n) => { const b = BEACONS.find((q) => q.n === n); return Y.walk(FIRST.x, FIRST.z, b.x, b.z) === Infinity; }), 'beacons 2 and 5 cannot be walked to');
