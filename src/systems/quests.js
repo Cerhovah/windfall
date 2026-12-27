@@ -140,6 +140,7 @@ export const questsSystem = {
     for (const w of this.keyWaiters) w.res(false);
     this.waiters = []; this.keyWaiters = [];
     this.scriptCount = 0; this.skippable = false; this._skip = false;
+    this._finishing = 0; // finished quests whose last talk is still running
     this.trackId = null;
     this._joined.clear();
     this._ending = false;
@@ -331,8 +332,12 @@ export const questsSystem = {
     return o;
   },
 
-  /** True while any quest onStart is still running (its completion var is not written yet). */
-  storyBusy() { return Object.values(this.rt).some((rt) => rt && rt.onStartRunning); },
+  /**
+   * True while somebody is talking at the start, in the middle or at the end of a quest. What the talk has changed so far is only half of it, and
+   * the rest would not be said again after a load: game.js writes no unasked save meanwhile (tab hidden or closed, the 60 s autosave).
+   * A step that is one long script is not meant: it starts over when it is loaded, and some of them run for as long as the player explores.
+   */
+  storyBusy() { return this._finishing > 0 || Object.values(this.rt).some((rt) => rt && (rt.onStartRunning || (rt.busy && !rt.step?.script))); },
 
   _disposeStep(rt) {
     if (!rt) return;
@@ -355,6 +360,9 @@ export const questsSystem = {
     if (next >= rt.def.steps.length) { await this._finish(rt); return; }
     g.state.quests[rt.id].s = next;
     if (rt.def.main) this.trackId = rt.id;
+    // A boss is beaten: stored at once, before the next talk or scene begins (the save of bosses.js, 2.5 s later, is dropped inside a scene).
+    // Each step that follows a boss starts over when it is loaded.
+    if (rt.step.ctrl === 'boss' && g.mode === 'play') g.save();
     g.events.emit('quest:step', { id: rt.id, step: next });
     this._enterStep(rt.id, next, false);
   },
@@ -382,8 +390,10 @@ export const questsSystem = {
     this._refreshHud(true);
     this._markT = 1;
     const ep = this.epoch;
+    this._finishing++;
     try { await def.onDone?.(ctx); } catch (e) { if (e !== ABORT) console.error('[quest onDone]', def.id, e); }
     if (ep !== this.epoch) return;
+    this._finishing--;
     if (g.mode === 'play') g.save();
     this._pollAvailability();
   },
