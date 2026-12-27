@@ -670,8 +670,9 @@ export const poisSystem = {
     // 야영지의 적은 체력만 더 준다(피해·경험치는 그대로): 권장 레벨에서 한 번의 싸움이 되도록
     const tough = (e, k) => { if (e && k > 1) { e.hpMax = Math.round(e.hpMax * k); e.hp = e.hpMax; } return e; };
     const campHp = P.type === 'camp' ? (POI_RULES.campHp || 1) : 1;
-    flat.forEach((kind, i) => tough(put(kind, i, flat.length, ring[0], ring[1], { noBurrow: stand }), campHp));
+    // 정예가 먼저 자리를 얻는다: 무리와 같은 종류면(풀 하나를 나눠 쓴다) 들판의 적이 자리를 채웠을 때 정예가 빠지지 않고 무리에서 하나가 준다
     if (P.elite) tough(put(P.elite[0], 0, 1, 1.5, 2.5, { affixes: P.elite[1], levelMul: 1.25, leader: true }), campHp * (P.type === 'camp' ? (POI_RULES.campEliteHp || 1) : 1));
+    flat.forEach((kind, i) => tough(put(kind, i, flat.length, ring[0], ring[1], { noBurrow: stand }), campHp));
     if (P.boss) {
       const B = P.boss;
       const e = put(B.kind, 0, 1, 0, 0.5, { affixes: B.affixes, levelMul: B.mul, scale: B.scale, leader: true, noBurrow: true, reserved: true, signature: P.id });

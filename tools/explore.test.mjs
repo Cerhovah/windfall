@@ -274,6 +274,15 @@ section('숨은 우두머리: signature');
     ok(G && spawned.filter((s) => s.opts.signature === P.id).length === 1 && spawned.find((s) => s.opts.signature)?.kind === P.boss.kind, `${P.id}: 우두머리에게만 서명을 넘긴다`);
     S._dropGroup(G, true);
   }
+  // 야영지: 들판의 적이 그 종류의 자리를 거의 다 차지했어도(한 자리만 남았다) 정예는 반드시 나온다
+  const E = game.sys.enemies, spawn = E.spawn;
+  for (const P of POIS.filter((q) => q.type === 'camp')) {
+    spawned.length = 0; at(P.x, P.z); let left = 1;
+    E.spawn = function (kind, ...a) { if (kind === P.elite[0] && left-- <= 0) return null; return spawn.call(this, kind, ...a); };
+    const G = S._spawnGroup(P); E.spawn = spawn;
+    ok(G && spawned.filter((s) => s.opts.leader && s.kind === P.elite[0] && s.opts.affixes === P.elite[1]).length === 1, `${P.id}: 자리가 모자라도 정예가 선다`);
+    if (G) S._dropGroup(G, true);
+  }
 }
 
 // ---------------------------------------------------------------- 크기
