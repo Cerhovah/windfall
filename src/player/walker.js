@@ -15,6 +15,9 @@ import { lineOfSight } from '../systems/steer.js';
 const D2R = Math.PI / 180;
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _d = new THREE.Vector3();
 
+/** States in which a flask press is kept for the next free moment (not in the air, in the water, while drinking, held or dead). */
+const FLASK_WAIT = new Set(['idle', 'move', 'guard', 'attack', 'dodge', 'hitstun', 'knockdown']);
+
 function angDiff(a, b) { let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI; if (d < -Math.PI) d += Math.PI * 2; return d; }
 
 export class Walker {
@@ -245,6 +248,9 @@ export class Walker {
 
     // input buffer
     // (attack / heavy / weapon skill / dodge / parry all wait here until the current action can be cancelled)
+    // the flask waits too, and only while something else is going on: a press during the drink itself is not saved for a second one.
+    // It needs a free moment (idle / move / guard) like before; a later press of any other action replaces it, as with every buffered input.
+    if (inp.flaskPressed && FLASK_WAIT.has(this.state)) this.buffer = { type: 'flask', t: C.flaskBuffer };
     if (inp.attackLPressed) this.buffer = { type: 'light', t: C.inputBuffer };
     // guard + heavy is the skill chord (pad LB+RT): pressed on the same step it must not turn into a parry press
     const hasSkill = !!this.skill;
@@ -262,7 +268,7 @@ export class Walker {
     if (this.buffer) {
       // (Space in the air opens the wings, which needs no stamina: no refusal cue for it)
       const wings = this.buffer.type === 'dodge' && this.state === 'air' && this.abilities.cloak && this.airTime > 0.15;
-      if (this.exhaustT > 0 && this.buffer.t === C.inputBuffer && this.buffer.type !== 'guard' && !wings) this._noStamina(this.buffer.type);
+      if (this.exhaustT > 0 && this.buffer.t === C.inputBuffer && this.buffer.type !== 'guard' && this.buffer.type !== 'flask' && !wings) this._noStamina(this.buffer.type);
       this.buffer.t -= dt; if (this.buffer.t <= 0) this.buffer = null;
     }
 
@@ -390,15 +396,15 @@ export class Walker {
       } else if (this.state === 'dodge' && this.dodge) {
         if (isAtk && canAct && this.dodge.t >= this.dodge.dur - C.dodge.recovery) this._startAttack(b.type, true);
       } else if (free) {
-        if (b.type === 'guard') this._startGuard();
+        if (b.type === 'flask') { this.buffer = null; this._startFlask(); }
+        else if (b.type === 'guard') this._startGuard();
         else if (canAct) { if (b.type === 'dodge') this._startDodge(); else this._startAttack(b.type); }
       }
     }
     if (this.state === 'idle' || this.state === 'move' || this.state === 'guard') {
-      if (inp.flaskPressed) this._startFlask();
-      else if (inp.interactPressed && this._tryExecute()) { /* executing (a failed execute falls through to the jump: pad A is both) */ }
-      // 자유 탐험: 미끄러지는 비탈(blockSlopeDeg 초과)에서는 뛰어오를 수 없다(연달아 뛰어 59~61° 비탈을 오르던 문제)
-      else if ((inp.jumpPressed || this.jumpBufT > 0) && this.exhaustT <= 0 && !(this.steepT > 0)) { this._jump(); return; }
+      if (inp.interactPressed && this._tryExecute()) { /* executing (a failed execute falls through to the jump: pad A is both) */ }
+      // 자유 탐험: 미끄러지는 비탈(blockSlopeDeg 초과)에서는 뛰어오를 수 없다(연달아 뛰어 59~61° 비탈을 오르던 문제). 벽 밑의 걸을 수 있는 땅에서는 뛴다
+      else if ((inp.jumpPressed || this.jumpBufT > 0) && this.exhaustT <= 0 && (!(this.steepT > 0) || this._atFoot())) { this._jump(); return; }
     }
 
     // guard: a held button without a fresh press (after a stagger, a skill...) raises the guard with no parry window and no cost
@@ -488,6 +494,16 @@ export class Walker {
     return 0;
   }
 
+  /**
+   * Standing at the foot of a wall? The slope is measured over 1.5 m, so the last bit of ground in front of a wall already counts as the wall
+   * (steepT) and somebody who pushes against it could never jump. True only within a step of the last walkable spot the player stood on (_foot):
+   * landing higher up the wall does not move that spot, so a wall cannot be climbed by jumping again and again.
+   */
+  _atFoot() {
+    const f = this._foot, p = this.pos;
+    return Math.abs(p.y - f.y) <= 0.3 && Math.hypot(p.x - f.x, p.z - f.z) <= 0.6;
+  }
+
   _integrateGround(dt, g, noSlopeBlock = false) {
     const W = TUNING.walk;
     let nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
@@ -522,7 +538,9 @@ export class Walker {
     if (!g2.platform && n.y < 0.55) { this.vel.x += n.x * 9 * dt; this.vel.z += n.z * 9 * dt; }
     // 자유 탐험: blockSlopeDeg보다 가파른 땅에서는 서 있지 못하고 아래로 밀린다(그동안 뛰기 불가). 이야기 모드는 그대로.
     if (this.steepT > 0) this.steepT -= dt;
-    if (!g2.platform && !noSlopeBlock && this.game?.state?.mode === 'open' && n.y < Math.cos((W.blockSlopeDeg ?? 55) * D2R)) {
+    const steep = !g2.platform && n.y < Math.cos((W.blockSlopeDeg ?? 55) * D2R);
+    if (!steep) this._foot.copy(this.pos);
+    if (steep && !noSlopeBlock && this.game?.state?.mode === 'open') {
       const hl = Math.hypot(n.x, n.z);
       if (hl > 1e-4) {
         this.steepT = 0.35;

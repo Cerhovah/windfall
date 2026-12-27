@@ -53,7 +53,7 @@ TUNING.combat = {
   parryWindow: 0.14, parrySpamWindow: 0.06, parrySpamGap: 0.4, parryPoise: 40, parryCounter: 0.6, counterMul: 1.3,
   blockReduce: 0.7, blockStaminaMul: 1.2, guardBreakStun: 0.8,
   hitstun: 0.45, knockdown: 1.1, getupInvuln: 0.5, hitstunGuard: 0.3,
-  inputBuffer: 0.25,
+  inputBuffer: 0.25, flaskBuffer: 0.4, // the flask key waits a little longer: it is pressed during a stagger (0.45 s)
   lock: { range: 22, coneDeg: 60, lose: 30, loseBlocked: 1.5 },
   hitstop: { light: 50, heavy: 90, parry: 80, execute: 160, hurt: 70, bossHeavy: 110 },
   flask: { dur: 0.8, heal: 0.4, moveMul: 0.4 },
