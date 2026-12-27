@@ -238,7 +238,7 @@ section('prompt: a broken enemy with nothing else in reach');
   g.input.bindings.interact = ['KeyH']; g._interactables();
   ok(/class="key">H</.test(log.prompt.at(-1)), 'the prompt names the key that is bound');
   g.player.state = 'execute'; g._interactables(); ok(log.prompt.at(-1) === null, 'not while the blow is already running');
-  g.player.state = 'dead'; g._interactables(); ok(log.prompt.at(-1) === null, 'not when dead');
+  for (const st of ['dead', 'locked', 'glide', 'swim']) { g.player.state = st; g._interactables(); ok(log.prompt.at(-1) === null, `not while ${st}: E does no blow there`); }
   g.player.state = 'ground'; g.sys.enemies.findExecutable = () => null; g._interactables(); ok(log.prompt.at(-1) === null, 'no broken enemy: no prompt');
   // next to a chest the blow still comes first, and E does not open the chest
   let opened = 0;
@@ -246,6 +246,7 @@ section('prompt: a broken enemy with nothing else in reach');
   g.input.bindings.interact = ['KeyE']; g.input.pressedThisFrame.add('KeyE');
   g.sys.enemies.findExecutable = () => ({ broken: true }); g._interactables();
   ok(/마무리 일격/.test(log.prompt.at(-1)) && opened === 0, 'beside a chest: the blow first');
+  g.player.state = 'locked'; g._interactables(); ok(opened === 0, 'also for the moment the player cannot move: E does not slip through to the chest'); g.player.state = 'ground';
   g.sys.enemies.findExecutable = () => null; g._interactables();
   ok(/상자를 연다/.test(log.prompt.at(-1)) && opened === 1, 'then the chest');
 }
@@ -286,11 +287,11 @@ section('prewarm leaves everything as it was');
     const sky = mesh('sky.dome');
     sc.add(terrain, abyss, inst, lamp, auto, sky);
     sc.fog = new THREE.Fog(0x112233, 5, 90);
-    const seen = [];
-    g.renderer = { vp: new THREE.Vector4(0, 0, 1280, 720), shadowMap: { autoUpdate: true }, getViewport(v) { return v.copy(this.vp); }, setViewport(x, y, w, h) { if (x.isVector4) this.vp.copy(x); else this.vp.set(x, y, w, h); }, compile() {},
-      render(s) { seen.push({ fog: s.fog?.isFogExp2 ? 'exp2' : s.fog?.isFog ? 'linear' : 'none', abyss: abyss.visible, halo: auto.visible, inst: inst.count, sky: sky.visible, lamp: lamp.visible, w: this.vp.z }); } };
+    const seen = [], queued = [];
+    g.renderer = { vp: new THREE.Vector4(0, 0, 1280, 720), shadowMap: { autoUpdate: true }, getViewport(v) { return v.copy(this.vp); }, setViewport(x, y, w, h) { if (x.isVector4) this.vp.copy(x); else this.vp.set(x, y, w, h); }, compile(s) { queued.push(`${s.fog?.isFogExp2 ? 'exp2' : 'linear'}:${s.children.map((c) => c.name).filter(Boolean).join()}`); },
+      render(s) { const on = (o) => s.children.includes(o) && o.visible; seen.push({ fog: s.fog?.isFogExp2 ? 'exp2' : s.fog?.isFog ? 'linear' : 'none', abyss: on(abyss), halo: on(auto), inst: s.children.includes(inst) && inst.count, sky: on(sky), lamp: lamp.visible, lampIn: s.children.includes(lamp), w: this.vp.z }); } };
     const snap = () => { const o = []; sc.traverse((x) => o.push([x.name, x.type, x.visible, x.frustumCulled, x.count ?? null, typeof Object.getOwnPropertyDescriptor(x, 'visible')?.get])); return JSON.stringify({ o, n: sc.children.length, fog: [sc.fog.type, sc.fog.color.getHex(), sc.fog.near, sc.fog.far], vp: g.renderer.vp.toArray(), sm: g.renderer.shadowMap.autoUpdate, state: g.state, mode: g.mode, fogId: sc.fog.uuid ?? 0 }); };
-    return { ...S, seen, snap, sc, abyss, auto };
+    return { ...S, seen, queued, snap, sc, abyss, auto };
   };
   let W = build(), before = W.snap(), fog = W.sc.fog;
   let undone = 0;
@@ -299,9 +300,10 @@ section('prewarm leaves everything as it was');
   ok(W.snap() === before, 'state, scene flags, fog, viewport and shadow switch are the same after');
   ok(W.sc.fog === fog && undone === 1, 'the same fog object is back, the system undid its part once');
   ok(W.seen.length === 2 && W.seen[0].fog === 'linear' && W.seen[1].fog === 'exp2', 'two frames: outdoor fog, dungeon fog — ' + JSON.stringify(W.seen.map((s) => s.fog)));
-  ok(W.seen.every((s) => s.abyss && s.halo && s.inst === 1 && s.w === 16), 'hidden groups, empty instanced meshes and self-hiding meshes were drawn, in a small corner');
-  ok(W.seen.every((s) => s.lamp === false), 'a light that is off stays off (the light count is part of every program)');
-  ok(W.seen[0].sky === true && W.seen[1].sky === false, 'the sky is not drawn under the ground');
+  ok(W.seen.every((s) => s.halo && s.inst === 1 && s.w === 16) && W.seen[1].abyss, 'hidden groups, empty instanced meshes and self-hiding meshes were drawn, in a small corner');
+  ok(W.seen.every((s) => s.lamp === false && s.lampIn), 'a light that is off stays off, and none is left out (the light count is part of every program)');
+  ok(W.seen[0].sky === true && W.seen[1].sky === false && W.seen[0].abyss === false, 'the sky is not drawn under the ground, nor the dungeon rooms under the open sky');
+  ok(W.queued.length === 2 && W.queued[0] === 'linear:terrain,enemies,halo,sky.dome' && W.queued[1] === 'exp2:abyss,enemies,halo', 'and the programs are queued the same way, before the first frame: ' + W.queued.join(' | '));
 
   for (const when of [1, 2]) {
     W = build(); before = W.snap(); let n = 0; const draw = W.g.renderer.render; W.g.renderer.render = function (s) { if (++n === when) throw new Error('lost'); draw.call(this, s); };
@@ -323,13 +325,18 @@ section('starting to play: the programs of materials a mode swapped in, under bo
 {
   const { g } = shell(); const sc = g.scene, fog = sc.fog = new THREE.Fog(0x112233, 5, 90), calls = [];
   const mesh = (name) => Object.assign(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()), { name });
-  sc.add(mesh('hearth'), mesh('sky.dome'), new THREE.PointLight());
-  Object.assign(g, { rig: { snap() {} }, events: { emit() {} }, requestLock() {}, renderer: { compile(o) { calls.push(`${o.name || o.type}:${sc.fog.type || (sc.fog.isFogExp2 ? 'exp2' : 'linear')}`); } } });
+  sc.add(mesh('hearth'), mesh('sky.dome'), mesh('abyss'), new THREE.PointLight());
+  const all = [...sc.children];
+  const note = (s) => calls.push(`${s.fog.isFogExp2 ? 'exp2' : 'linear'}:${s.children.map((c) => c.name || c.type).join()}`);
+  Object.assign(g, { rig: { snap() {} }, events: { emit() {} }, requestLock() {}, renderer: { compile: note } });
   g.ui.setScreen = () => {}; g.mode = 'title'; g.startPlay();
-  ok(g.mode === 'play' && calls.length === 2 && /^Scene:/.test(calls[0]) && /^hearth:/.test(calls[1]) && calls[0].split(':')[1] !== calls[1].split(':')[1], 'the whole scene outdoors, then what is seen below ground under its own fog: ' + calls.join(', '));
-  ok(sc.fog === fog, 'the outdoor fog is back');
-  g.renderer.compile = () => { if (sc.fog !== fog) throw new Error('lost'); }; g.startPlay(); ok(sc.fog === fog, 'also when compiling fails');
-  sc.fog = new THREE.FogExp2(1, 0.05); calls.length = 0; g.renderer.compile = (o) => calls.push(o.type); g.startPlay(); ok(calls.length === 1, 'loading below ground: once is enough');
+  const BOTH = 'linear:hearth,sky.dome,PointLight | exp2:hearth,abyss,PointLight';
+  const same = () => sc.children.length === all.length && all.every((o, i) => sc.children[i] === o);
+  ok(g.mode === 'play' && calls.join(' | ') === BOTH, 'the world under its fog, then what is seen below ground under its own: ' + calls.join(' | '));
+  ok(sc.fog === fog && same(), 'the outdoor fog and every scene child are back');
+  for (const when of [1, 2]) { let n = 0; g.renderer.compile = () => { if (++n === when) throw new Error('lost'); }; g.startPlay(); ok(sc.fog === fog && same() && n === when, `also when compile ${when} fails`); }
+  const deep = sc.fog = new THREE.FogExp2(1, 0.05); calls.length = 0; g.renderer.compile = note; g.startPlay();
+  ok(calls.join(' | ') === BOTH && sc.fog === deep && same(), 'loading below ground: the same two sets, and its own fog back');
 }
 
 section('context loss');
@@ -339,9 +346,15 @@ section('context loss');
   g._bindContextLoss();
   const e = canvas.fire('webglcontextlost');
   ok(e.prevented && g.glLost && typeof log.notice.at(-1) === 'string' && log.notice.at(-1).length > 5 && log.saves === 1, 'lost: default stopped, a message, a save');
-  g.input.down.add('KeyW');
+  // keys and mouse while the picture is gone: no frame runs, so nothing takes them away
+  doc.pointerLockElement = canvas; doc.fire('pointerlockchange');
+  for (const c of ['KeyW', 'Space', 'Escape']) win.fire('keydown', { code: c, target: doc.body });
+  for (let i = 0; i < 50; i++) win.fire('mousemove', { movementX: 40, movementY: -10 });
   canvas.fire('webglcontextrestored');
   ok(!g.glLost && warmed === 1 && log.notice.at(-1) === null && g.input.down.size === 0, 'restored: warmed again, message gone, no key stuck');
+  g.input.beginFrame();
+  ok(!g.input.pressed('dodge') && !g.input.pressed('pause') && g.input.lookDelta().x === 0 && g.input.lookDelta().y === 0, 'and what was pressed or moved at the black screen does not happen all at once');
+  doc.pointerLockElement = null; doc.fire('pointerlockchange');
 }
 
 // ================================================================ notices, settings, words, HUD

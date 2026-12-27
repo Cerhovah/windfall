@@ -129,17 +129,14 @@ export class Game {
       undo.push(revealAll(scene));
       if (r.getViewport && r.setViewport) { const vp = r.getViewport(new THREE.Vector4()); undo.push(() => r.setViewport(vp)); r.setViewport(0, 0, 16, 9); }
       // compile first: every program is queued before the first one is waited for, so the driver links them side by side
-      if (!fog?.isFog) scene.fog = new THREE.Fog(0x9a978d, 18, 175);
-      r.compile?.(scene, cam);
-      r.render(scene, cam);
-      // below ground: the outdoor world never draws there, so it needs no second set of programs
-      this._compileBelow();
-      for (const o of scene.children) if (!o.isLight && OUTDOOR_ONLY.test(o.name)) { const v = o.visible; o.visible = false; undo.push(() => { o.visible = v; }); }
+      this._queuePrograms();
+      if (!fog?.isFog) scene.fog = outdoorFog();
+      withOnly(scene, INDOOR_ONLY, () => r.render(scene, cam));
       // the shadow pass does not read the fog: once was enough
       const sm = r.shadowMap;
       if (sm) { const auto = sm.autoUpdate; sm.autoUpdate = false; undo.push(() => { sm.autoUpdate = auto; }); }
-      scene.fog = new THREE.FogExp2(0x16151b, 0.045);
-      r.render(scene, cam);
+      scene.fog = dungeonFog();
+      withOnly(scene, OUTDOOR_ONLY, () => r.render(scene, cam));
       return true;
     } catch (e) { console.error('[prewarm]', e); return false; }
     finally {
@@ -148,12 +145,19 @@ export class Game {
     }
   }
 
-  /** Queue the dungeon's programs: the same materials under its fog, without what is only ever drawn outdoors. The scene's own fog is back afterwards. */
-  _compileBelow() {
-    const scene = this.scene, fog = scene.fog;
-    if (!this.renderer?.compile || fog?.isFogExp2) return; // already below ground: the plain compile did it
-    scene.fog = new THREE.FogExp2(0x16151b, 0.045);
-    try { for (const o of scene.children) if (!o.isLight && !OUTDOOR_ONLY.test(o.name)) this.renderer.compile(o, this.camera, scene); } finally { scene.fog = fog; }
+  /**
+   * Queue the programs of every material, each under the fog it is drawn with: the outdoor world without the dungeon rooms, then below ground
+   * without what is only ever drawn outdoors. Programs that exist already cost nothing. The scene's own fog is back afterwards.
+   */
+  _queuePrograms() {
+    const r = this.renderer, scene = this.scene, fog = scene.fog;
+    if (!r?.compile) return;
+    try {
+      if (!fog?.isFog) scene.fog = outdoorFog();
+      withOnly(scene, INDOOR_ONLY, () => r.compile(scene, this.camera));
+      scene.fog = fog?.isFogExp2 ? fog : dungeonFog();
+      withOnly(scene, OUTDOOR_ONLY, () => r.compile(scene, this.camera));
+    } finally { scene.fog = fog; }
   }
 
   /** The graphics driver can take the context away (sleep, driver update, too many tabs): wait with a message instead of a black screen. */
@@ -169,6 +173,7 @@ export class Game {
       this.glLost = false;
       if (this.mode !== 'loading') this.prewarm();
       this.input.down.clear();
+      this.input.endFrame(); // no frame ran meanwhile: what was pressed or moved at the black screen must not all happen at once now
       this.ui?.notice?.(null);
     });
   }
@@ -252,7 +257,7 @@ export class Game {
     // Pooled effects (elite name tags and markers, drop pillars, weapon-skill sparks...) sit invisible in the scene until first used;
     // without this each first use links its shader program on that frame (a one-off 10-50 ms hitch in the middle of a fight).
     // Both fogs again: a mode may swap materials after the loading screen (the open world's hearths), and those were not there to be prewarmed.
-    try { this.renderer.compile(this.scene, this.camera); this._compileBelow(); } catch (_) { /* no GL context (tests) */ }
+    try { this._queuePrograms(); } catch (_) { /* no GL context (tests) */ }
     this.requestLock();
   }
 
@@ -581,7 +586,8 @@ export class Game {
     if (!best) best = low;
     // E executes first: while an execute runs or a broken enemy is in reach, the interactable (e.g. corpse burn) waits
     let exec = p.state === 'execute';
-    if (!exec && this.mode === 'play' && !this.ui.modalOpen && p.state !== 'dead' && p.state !== 'locked') {
+    const free = this.mode === 'play' && !this.ui.modalOpen && p.state !== 'dead' && p.state !== 'locked' && p.state !== 'glide' && p.state !== 'swim';
+    if (!exec && (best || free)) {
       try { exec = !!this.sys.enemies?.findExecutable?.(p.pos, p.yaw, TUNING.combat.executeRange); } catch (_) { exec = false; }
     }
     if (best) {
@@ -598,7 +604,7 @@ export class Game {
         if (!best.low) this._lastHiT = this.time;
         this.audio.sfx('ui'); best.onInteract(this);
       }
-    } else if (exec && p.state !== 'execute') {
+    } else if (exec && free && p.state !== 'execute') {
       // a broken enemy in the open: nothing else is in reach, but E still finishes it (the walker does the blow)
       this.ui.prompt(`<span class="key">${this.keyLabel('interact')}</span> 마무리 일격`);
     } else this.ui.prompt(null);
@@ -614,8 +620,18 @@ export class Game {
   groundHeight(x, z) { return height(x, z); }
 }
 
-/** Scene children that are hidden while the player is in an interior (nature, villages and pois react to 'interior'). */
-const OUTDOOR_ONLY = /^(?:sky\.|terrain$|water\.sea$|nature|villages\.|poi-|throat$)/;
+/** Scene children that are hidden while the player is in an interior (their systems react to 'interior'), and those that are drawn only there. */
+const OUTDOOR_ONLY = /^(?:sky\.|terrain$|water\.sea$|nature|villages\.|poi-|collect\.|neulbom$|throat$)/;
+const INDOOR_ONLY = /^(?:abyss|echoRoom)$/;
+const outdoorFog = () => new THREE.Fog(0x9a978d, 18, 175);
+const dungeonFog = () => new THREE.FogExp2(0x16151b, 0.045);
+
+/** Run fn while the scene lacks the children whose name matches `skip`. Lights always stay: their number is part of every program key. */
+function withOnly(scene, skip, fn) {
+  const all = scene.children;
+  scene.children = all.filter((o) => o.isLight || !skip.test(o.name));
+  try { fn(); } finally { scene.children = all; }
+}
 
 /**
  * Make every object under `root` draw on the next render; returns the function that puts everything back.
