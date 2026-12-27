@@ -445,7 +445,7 @@ export const poisSystem = {
     const bp = bg.attributes.position, col = new Float32Array(bp.count * 4);
     for (let i = 0; i < bp.count; i++) { const k = Math.pow(1 - bp.getY(i), 1.6); col[i * 4] = col[i * 4 + 1] = col[i * 4 + 2] = 1; col[i * 4 + 3] = k; }
     bg.setAttribute('color', new THREE.BufferAttribute(col, 4));
-    const bmat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false });
+    const bmat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false, toneMapped: false }); // 앞뒤 색이 같아 한 번에 그려도 똑같다
     // 기둥마다 짙기가 다르다(멀거나 아직 모르는 곳은 흐리게): 인스턴스 속성 aK 를 투명도에 곱한다
     this._beamA = new THREE.InstancedBufferAttribute(new Float32Array(POIS.length), 1);
     this._beamA.setUsage(THREE.DynamicDrawUsage);

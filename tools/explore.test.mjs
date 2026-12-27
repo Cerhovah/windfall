@@ -143,6 +143,8 @@ section('빛기둥: 색은 난이도, 모르는 곳은 가까이에서만');
   level = 9; S._refreshBeams(false);
   ok(S.beams.instanceColor.version > c0, '레벨이 오르면 색을 고친다');
   ok(S.drawCalls() <= 12, `그리기 ${S.drawCalls()}회 ≤ 12`);
+  { const twice = []; let n = 0; S.beams.parent.traverse((o) => { if (!/^poi-/.test(o.name)) return; n++; const m = o.material; if (m?.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass) twice.push(o.name); }); // three 는 반투명 양면을 두 번 그린다
+    ok(n >= 11 && !twice.length, `그리기 횟수와 실제가 같다(두 번 그리는 것 없음: ${twice.join(', ')})`); }
 }
 
 // ---------------------------------------------------------------- 보상 안내·확정 조각
