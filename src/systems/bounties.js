@@ -318,7 +318,8 @@ export const bountiesSystem = {
     try { story = !!game.sys.quests?._trackedRt?.(); } catch (_) { story = false; }
     let text = null;
     if (b && !story) { const D = this.describe(b); text = `${D.text}${D.progress ? ` (${D.progress})` : ''}`; }
-    this._marker(b && !story ? (b.poi ? (b.kind !== 'vista' ? POI_BY_ID[b.poi] : null) : this._hunt(b)) : null);
+    // 깊은목 안에서는 바깥 자리를 가리켜도 쓸모가 없다: 표식을 내린다
+    this._marker(b && !story && !game.physics?.interior ? (b.poi ? (b.kind !== 'vista' ? POI_BY_ID[b.poi] : null) : this._hunt(b)) : null);
     const empty = hud.questEl ? hud.questEl.childElementCount === 0 : false;
     // 추적 칸의 글은 progress가 주 목표와 함께 쓴다(의뢰 3개까지). progress가 없을 때만 여기서 쓴다.
     if (game.sys.progress?._tracker) { this._hudText = text; return; }

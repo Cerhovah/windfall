@@ -6,7 +6,9 @@
 // - 종류: 정예 사냥(hunt, 정예 하나와 졸개. 정예를 쓰러뜨리면 끝), 보급 꾸러미(supply, 하늘에서 떨어진 꾸러미를 지키는 무리. 꾸러미를 주우면 끝),
 //   거둠이의 꾸러미(reaper, 밤에만. 거둠이가 지키는 꾸러미를 주우면 끝: 싸우든 몰래 집든 좋다).
 // - 시작할 때 연출가를 30초 붙잡는다(director.hold): 사건과 매복이 겹치지 않는다.
-// - 화면: 제 표식 하나와 한 줄 신호만 쓴다. '다음' 안내(progress.nextGoal)는 건드리지 않는다. 빛기둥은 메시 하나(그리기 1회), 꾸러미는 전리품 풀의 빛 조각이다.
+//   그동안 쉬거나 쓰러져 적이 모두 거둬지면, 아직 쓰러뜨리지 않은 것만 다시 다가갈 때 선다.
+// - 화면: 제 표식 하나와 한 줄 신호만 쓴다. '다음' 안내(progress.nextGoal)는 건드리지 않는다. 실내에서는 표식을 내린다.
+//   빛기둥과 꾸러미는 메시 하나다(그리기 1회). 전리품 풀은 쓰지 않는다: 풀이 비어 있을 때 켜면 그리기가 셋 더 든다.
 // - 이벤트: worldEvent:start {kind, x, z, region}, worldEvent:done {kind, region}, worldEvent:expire {kind}
 // API (game.sys.worldEvents): current() → {kind, name, x, z, region, left} | null, start(kind?) (검사용: 조건을 따지지 않는다), enabled()
 import * as THREE from 'three';
@@ -16,17 +18,17 @@ import { POI_RULES, REGION_LEVEL } from '../data/pois.js';
 import { CHARMS, charmRankable, itemName } from '../data/items.js';
 import { charmsFrom } from '../data/loot.js';
 import { isOpen } from './progress.js';
-import { placeBlocked, spawnPack } from './roadside.js';
+import { placeBlocked, spawnPack, wakeDist } from './roadside.js';
 
 export const WORLD_EVENTS = {
   every: [360, 540],     // 다음 사건까지 들판에서 보내는 시간(초)
-  life: 300, grace: 60,  // 사라지기까지(초). 그 자리에서 싸우는 중이면 이만큼 더 기다린다
+  life: 300, grace: 60,  // 사라지기까지(초). 그 자리에서 싸우는 중이거나 이미 손을 댔으면 이만큼 더 기다린다
   dist: [150, 350], level: 3, ambushGap: 30, hold: 30,
   spawnR: 90, despawnR: 170, reach: 2.6, retry: 3, tries: 28, levelAhead: 2, roadGap: 60,
   fall: 7,               // 보급 꾸러미가 내려앉는 시간(초)
 };
 export const EVENT_KINDS = {
-  hunt: { name: '정예 사냥', color: '#e0a86a' },
+  hunt: { name: '정예 사냥', color: '#f0e6cf' }, // 호박색과 붉은색은 쓰지 않는다: 장소 빛기둥에서 '아직 버겁다'는 뜻이다(BEAM_TINT)
   supply: { name: '보급 꾸러미', color: '#8fd3c9' },
   reaper: { name: '거둠이가 지키는 꾸러미', color: '#c3a4e6', night: true },
 };
@@ -42,6 +44,8 @@ export const HUNTS = [
 export const GUARDS = [
   [['unripe', 1], ['shell', 1]], [['crab', 2]], [['mole', 1], ['shell', 1]], [['pilgrim', 2]], [['wolf', 3]], [['shell', 1], ['pilgrim', 1]],
 ];
+/** 꾸러미 모양: 반지름, 떠 있는 높이, 떨어지기 시작하는 높이, 떨어지는 동안 커 보이는 배수(멀리서도 보이게), 곁의 가는 빛줄기 높이 */
+const GEM = { r: 0.32, y: 0.75, lift: 70, big: 8, pole: 7 };
 /** 꾸러미에 든 것 */
 const PARCEL = { supply: [['tonic', 1], ['whetstone', 1]], reaper: [['iceShard', 2], ['scrap', 3], ['tonic', 1]] };
 
@@ -87,6 +91,7 @@ export const worldEventsSystem = {
     ev.on('enemy:dead', (p) => this._onDead(p?.enemy));
     ev.on('player:revive', () => { this._dropFoes(); this._sweep(null, true); });
     ev.on('interior', (p) => { if (p?.on) { this._dropFoes(); this._sweep(null, true); } });
+    ev.on('title:enter', () => this._reset()); // 타이틀 뒤의 들판에 빛기둥이 남지 않게
   },
   enabled() { return isOpen(this.game); },
   onNewGame() { this._reset(); },
@@ -147,12 +152,11 @@ export const worldEventsSystem = {
     if (!S) return null;
     const k = EVENT_KINDS[kind] ? kind : this._pick(), region = regionOf(S.x, S.z), n = ++this._seq;
     const E = this.ev = {
-      id: `we${n}`, kind: k, x: S.x, z: S.z, y: height(S.x, S.z), region, yaw: this.rng() * 6.28, left: WORLD_EVENTS.life, late: 0, t: 0,
-      hunt: HUNTS[region][Math.floor(this.rng() * HUNTS[region].length) % HUNTS[region].length], down: {}, foes: null, drop: null, fall: k === 'supply' ? WORLD_EVENTS.fall : 0, min: -1,
+      id: `we${n}`, kind: k, x: S.x, z: S.z, y: height(S.x, S.z), region, yaw: this.rng() * 6.28, left: WORLD_EVENTS.life, wake: Math.min(WORLD_EVENTS.spawnR, wakeDist(S.x, S.z)), // 쉼터에 서 있는 동안에는 곁에 적을 세우지 않는다
+      hunt: HUNTS[region][Math.floor(this.rng() * HUNTS[region].length) % HUNTS[region].length], down: {}, foes: null, fall: k === 'supply' ? WORLD_EVENTS.fall : 0, h: k === 'supply' ? GEM.lift : 0, min: -1,
     };
     this._last = k;
     g.sys.director?.hold?.(WORLD_EVENTS.hold);
-    if (k !== 'hunt') this._parcel(E);
     this._beam(E);
     this._mark(E);
     const d = Math.round(Math.hypot(S.x - g.player.pos.x, S.z - g.player.pos.z) / 10) * 10;
@@ -165,7 +169,6 @@ export const worldEventsSystem = {
     const E = this.ev;
     if (!E) return;
     this._dropFoes();
-    if (E.drop && E.drop.on && E.drop.cache === E.id) { E.drop.on = false; E.drop.cache = null; }
     this.ev = null;
     if (this.beam) this.beam.visible = false;
     this.game.sys.hud?.setMarker?.('worldEvent', null);
@@ -195,7 +198,7 @@ export const worldEventsSystem = {
   _expire() {
     const E = this.ev, g = this.game;
     this._close();
-    g.sys.hud?.cue?.(`${EVENT_KINDS[E.kind].name}: 때를 놓쳤다`, { sec: 2.6, key: 'worldEvent.end' });
+    if (!this._inside()) g.sys.hud?.cue?.(`${EVENT_KINDS[E.kind].name}: 때를 놓쳤다`, { sec: 2.6, key: 'worldEvent.end' });
     g.events.emit('worldEvent:expire', { kind: E.kind });
   },
 
@@ -250,33 +253,71 @@ export const worldEventsSystem = {
     });
   },
   _fighting(E) { return !!E.foes?.some((r) => r.e && r.e.inUse && r.e.id === r.id && r.e.alive && r.e.aggro); },
+  /**
+   * 우리가 거두지 않았는데 없어진 적을 목록에서 뺀다(쉬기, 층 이동, 연출이 적을 모두 거둔 경우). 남은 것이 없거나 사냥감이 없어졌으면 처음부터 다시 세운다.
+   * 이것이 없으면 쉬고 돌아온 자리에 적이 없고, 정예 사냥은 끝낼 수가 없다.
+   */
+  _recount(E) {
+    if (!E.foes?.length) return;
+    const L = E.foes.filter((r) => r.e && r.e.inUse && r.e.id === r.id && r.e.alive);
+    if (L.length === E.foes.length) return;
+    E.foes = L;
+    if (!L.length || (E.kind === 'hunt' && !L.some((r) => r.slot === 0))) { this._dropFoes(); E.foes = null; }
+  },
+  _inside() { const g = this.game; return !!(g.interior || g.physics?.interior); },
 
   // ---------------------------------------------------------------- 꾸러미·빛기둥·표식
-  _parcel(E) {
-    // 전리품 풀의 빛 조각(새 메시 없음). cache 표시가 있으면 멀어져도 저절로 주워지지 않고 저장되지도 않는다.
-    try { E.drop = this.game.sys.loot?._spawn?.({ kind: 'cache', id: E.id, n: 1, tier: E.kind === 'reaper' ? 'epic' : 'rare', cache: E.id }, E.x, E.y + 0.7 + (E.fall > 0 ? 70 : 0), E.z, true) || null; } catch (_) { E.drop = null; }
-  },
-  /** 빛기둥: 장소 빛기둥(pois)의 모양과 재질을 빌린 인스턴스 하나. 셰이더도 같으므로 새로 엮는 프로그램이 없다. */
-  _beam(E) {
-    const src = this.game.sys.pois?.beams;
-    if (!this.beam && src?.geometry?.attributes?.aK && this.game.scene) {
-      const G = new THREE.BufferGeometry();
-      for (const k of ['position', 'normal', 'uv', 'color']) if (src.geometry.attributes[k]) G.setAttribute(k, src.geometry.attributes[k]);
-      G.setIndex(src.geometry.index);
-      this._k = new THREE.InstancedBufferAttribute(new Float32Array([1]), 1);
-      G.setAttribute('aK', this._k);
-      this.beam = new THREE.InstancedMesh(G, src.material, 1);
-      this.beam.name = 'poi-worldEvent'; // 바깥 전용 이름(game.js OUTDOOR_ONLY)
-      this.beam.castShadow = this.beam.receiveShadow = false; this.beam.renderOrder = 3; this.beam.frustumCulled = true;
-      this.beam.setColorAt(0, new THREE.Color('#ffffff'));
-      this.game.scene.add(this.beam);
+  /**
+   * 빛기둥, 꾸러미, 꾸러미 곁의 가는 빛줄기를 한 메시로 만든다: 장소 빛기둥(pois)의 재질을 빌리므로 새로 엮는 셰이더가 없고 그리기는 1회다.
+   * aK(짙기)는 pois에서는 인스턴스마다, 여기서는 꼭짓점마다 다르다. 그래서 빛기둥만 흐려지고 꾸러미는 또렷하다.
+   */
+  _build() {
+    const src = this.game.sys.pois?.beams, A = src?.geometry?.attributes;
+    if (this.beam || !A?.aK || !A.color || !this.game.scene) return;
+    const n = A.position.count, gem = new THREE.OctahedronGeometry(GEM.r, 0).attributes.position, m = gem.count, N = n * 2 + m;
+    const P = new Float32Array(N * 3), C = new Float32Array(N * 4).fill(1), K = new Float32Array(N).fill(1 / (src.material.opacity || 1));
+    const part = [], I = src.geometry.index ? Array.from(src.geometry.index.array) : Array.from({ length: n }, (_, i) => i);
+    for (let i = 0; i < n; i++) {
+      const x = A.position.getX(i), y = A.position.getY(i), z = A.position.getZ(i);
+      P[i * 3] = x * 1.5; P[i * 3 + 1] = y * 46 - 1; P[i * 3 + 2] = z * 1.5;
+      part.push([x * 0.06, y * GEM.pole, z * 0.06]);
+      C[i * 4 + 3] = C[(n + i) * 4 + 3] = A.color.getW(i);
     }
-    if (!this.beam) return;
-    this.beam.setMatrixAt(0, new THREE.Matrix4().compose(new THREE.Vector3(E.x, E.y - 1, E.z), new THREE.Quaternion(), new THREE.Vector3(1.5, 46, 1.5)));
-    this.beam.setColorAt(0, new THREE.Color(EVENT_KINDS[E.kind].color));
-    this.beam.instanceMatrix.needsUpdate = this.beam.instanceColor.needsUpdate = true;
-    this.beam.computeBoundingSphere();
-    this.beam.visible = true;
+    for (let i = 0; i < m; i++) part.push([gem.getX(i), gem.getY(i) * 1.25, gem.getZ(i)]);
+    const G = new THREE.BufferGeometry();
+    G.setAttribute('position', new THREE.BufferAttribute(P, 3)); G.setAttribute('color', new THREE.BufferAttribute(C, 4)); G.setAttribute('aK', new THREE.BufferAttribute(K, 1));
+    G.setIndex([...I, ...I.map((i) => i + n), ...Array.from({ length: m }, (_, i) => n * 2 + i)]);
+    this._part = { n, list: part };
+    const M = this.beam = new THREE.InstancedMesh(G, src.material, 1);
+    M.name = 'poi-worldEvent'; // 바깥 전용 이름(game.js OUTDOOR_ONLY)
+    M.castShadow = M.receiveShadow = false; M.renderOrder = 3; M.visible = false;
+    M.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 32, 0), 52); // 떨어지는 꾸러미까지 담는다
+    M.setMatrixAt(0, new THREE.Matrix4()); M.setColorAt(0, new THREE.Color('#ffffff'));
+    this.game.scene.add(M);
+  },
+  /** 꾸러미를 땅 위 h에 k배 크기로 놓는다(k = 0이면 접어 둔다) */
+  _parcel(h, k) {
+    const B = this.beam;
+    if (!B) return;
+    const { n, list } = this._part, A = B.geometry.attributes.position;
+    list.forEach((q, i) => A.setXYZ(n + i, q[0] * k, h + (i < n ? q[1] * Math.min(k, 1) : q[1] * k), q[2] * k));
+    A.needsUpdate = true;
+  },
+  _beam(E) {
+    this._build();
+    const B = this.beam;
+    if (!B) return;
+    B.position.set(E.x, E.y, E.z); B.rotation.y = 0;
+    B.setColorAt(0, new THREE.Color(EVENT_KINDS[E.kind].color)); B.instanceColor.needsUpdate = true;
+    this._parcel(GEM.y + E.h, E.kind === 'hunt' ? 0 : E.fall > 0 ? GEM.big : 1);
+    this._fade(1);
+    B.visible = !this._inside();
+  },
+  /** 빛기둥의 짙기. 꾸러미와 그 빛줄기는 그대로다. */
+  _fade(k) {
+    const A = this.beam.geometry.attributes.aK;
+    if (Math.abs(A.array[0] - k) <= 0.02) return;
+    A.array.fill(k, 0, this._part.n); A.needsUpdate = true;
   },
   _mark(E) {
     const m = Math.max(1, Math.ceil(E.left / 60));
@@ -302,34 +343,33 @@ export const worldEventsSystem = {
     }
     // ---- 벌어지는 중: 다음 사건의 때도 함께 흐른다
     if (this.wait > W.retry && this._afield()) this.wait -= dt;
-    E.left -= dt; E.t += dt;
-    const inside = !!(game.interior || game.physics?.interior);
+    E.left -= dt;
+    const inside = this._inside();
     const d = p ? Math.hypot(E.x - p.pos.x, E.z - p.pos.z) : Infinity;
-    if (this.beam) {
-      this.beam.visible = !inside;
-      const k = 0.12 + 0.88 * Math.min(1, Math.max(0, (d - 15) / 45)); // 가까이서는 옅게: 싸우는 적을 가리지 않는다
-      if (this._k && Math.abs(this._k.array[0] - k) > 0.02) { this._k.array[0] = k; this._k.needsUpdate = true; }
-    }
     if (E.fall > 0) { // 보급은 하늘에서 내려앉는다
       E.fall = Math.max(0, E.fall - dt);
-      const D = E.drop, u = E.fall / W.fall;
-      if (D && D.on && D.cache === E.id) { D.ty = E.y + 0.7 + 70 * u * u; if (E.fall <= 0) { D.ty = E.y + 0.7; if (d < 60) sfx(game, 'groundSlam', { volume: 0.35 }); } }
+      const u = E.fall / W.fall;
+      E.h = GEM.lift * u * u;
+      this._parcel(GEM.y + E.h, 1 + (GEM.big - 1) * u);
+      if (E.fall <= 0 && d < 60 && !inside) sfx(game, 'groundSlam', { volume: 0.35 });
     }
-    // 꾸러미 줍기(전리품 풀이 먼저 거뒀어도 곁에 있었으면 주운 것이다)
-    if (E.kind !== 'hunt' && p && p.state !== 'dead' && !inside) {
-      const gone = !E.drop || !E.drop.on || E.drop.cache !== E.id;
-      if (E.fall <= 0 && Math.abs(p.pos.y - E.y) < 3 && d < (gone ? W.reach + 1.4 : W.reach)) { this._done(); return; }
-      if (gone && d > 8) this._parcel(E);
+    if (this.beam) {
+      this.beam.visible = !inside;
+      if (E.kind !== 'hunt') this.beam.rotation.y += dt * 1.9; // 꾸러미가 천천히 돈다(빛기둥은 돌아도 티가 나지 않는다)
+      this._fade(0.12 + 0.88 * Math.min(1, Math.max(0, (d - 15) / 45))); // 가까이서는 옅게: 싸우는 적을 가리지 않는다
     }
+    if (E.kind !== 'hunt' && E.fall <= 0 && p && p.state !== 'dead' && !inside && d < W.reach && Math.abs(p.pos.y - E.y) < 3) { sfx(game, 'pickup', { volume: 0.7 }); this._done(); return; }
     this._t -= dt;
     if (this._t > 0) return;
     this._t = 0.5;
     if (E.left <= 0) {
-      const busy = d < 60 && this._fighting(E) && !inside;
+      const busy = d < 60 && !inside && (this._fighting(E) || Object.keys(E.down).length > 0); // 지키던 것을 쓰러뜨리고 꾸러미로 가는 중일 수도 있다
       if (!busy || E.left <= -W.grace) { this._expire(); return; }
-    } else this._mark(E);
+    } else if (!inside) this._mark(E);
+    if (inside && E.min >= 0) { E.min = -1; game.sys.hud?.setMarker?.('worldEvent', null); } // 나오면 다시 세운다
     if (inside || !p) return;
+    this._recount(E);
     if (E.foes) { if (d > W.despawnR && !this._fighting(E)) this._dropFoes(); }
-    else if (d < W.spawnR && d > 12 && p.state !== 'dead' && !game.sys.bosses?.active) this._spawnFoes(E);
+    else if (d < E.wake && d > 12 && p.state !== 'dead' && !game.sys.bosses?.active) this._spawnFoes(E);
   },
 };

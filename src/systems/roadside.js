@@ -141,13 +141,19 @@ export function roadsidePoints() {
   return out;
 }
 
+/** 들판에서 늘 혼자 나오는 센 종류가 한 길목에 서는 수: 사냥꾼 셋이면 체력만 1,200이 넘는다(그 지역의 다른 무리는 400~500) */
+const HUNT_MAX = { hunter: 1, deer: 2 };
 /**
  * 의뢰가 찾는 적에 맞춘 무리(systems/bounties.js wants). 수는 그대로 두고 종류만 바꾼다. 찾는 것이 없거나 그 지역에 살지 않으면 null.
+ * HUNT_MAX가 있는 종류는 거기까지만 서고 나머지 자리는 본래 무리가 채운다.
  * 쭉정이는 들판 어디에나 있으므로 바꾸지 않는다. 거꾸로 걷는 것은 길목에 서지 않는다(regions가 비어 있다).
  */
 export function huntFoes(P, want) {
   if (P.what !== 'pack' || !want?.enemy || want.enemy === 'chaff' || !(ENEMIES[want.enemy]?.regions || []).includes(P.region)) return null;
-  return [[want.enemy, P.foes.reduce((a, f) => a + f[1], 0)]];
+  const all = P.foes.reduce((a, f) => a + f[1], 0), n = Math.min(all, HUNT_MAX[want.enemy] ?? all), out = [[want.enemy, n]];
+  let rest = all - n;
+  for (const [kind, c] of P.foes) { const m = kind === want.enemy ? 0 : Math.min(c, rest); if (m > 0) { out.push([kind, m]); rest -= m; } }
+  return out;
 }
 
 /**

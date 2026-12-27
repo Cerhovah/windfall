@@ -29,6 +29,12 @@ const native = (k, r) => (ENEMIES[k]?.regions || []).includes(r) || (ENEMIES[k]?
 const regionOf = (x, z) => (Math.hypot(x, z) < 215 ? 5 : regionAt(x, z));
 const inVillage = (x, z, pad = 20) => VILLAGE_FALLBACK.some((v) => Math.hypot(x - v.x, z - v.z) < v.r + pad);
 
+/** 장소 빛기둥(pois)과 같은 모양의 재료: 사건의 빛기둥이 이것을 빌린다 */
+function beams() {
+  const G = new THREE.CylinderGeometry(0.55, 1, 1, 6, 8, true); G.translate(0, 0.5, 0);
+  G.setAttribute('color', new THREE.BufferAttribute(new Float32Array(G.attributes.position.count * 4).fill(1), 4)); G.setAttribute('aK', new THREE.InstancedBufferAttribute(new Float32Array(47), 1));
+  return new THREE.InstancedMesh(G, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.62, forceSinglePass: true, side: THREE.DoubleSide }), 47);
+}
 /** 화면 없는 들판 하나. 적·전리품·HUD는 부른 것만 적어 둔다. */
 function field(mode = 'open', level = 8) {
   const events = new EventBus(), log = { cue: [], marker: [], hold: [], spawn: [], loot: [], items: [], coin: 0, xp: 0 };
@@ -47,13 +53,14 @@ function field(mode = 'open', level = 8) {
       spawn(kind, x, z, o) { const e = { id: ++n, kind, inUse: true, alive: true, aggro: false, isElite: !!o.elite, pos: { x, y: 0, z }, o }; ents.push(e); log.spawn.push({ t: g.time, kind, x, z, o }); return e; },
       despawn(e) { e.inUse = false; e.alive = false; const i = ents.indexOf(e); if (i >= 0) ents.splice(i, 1); },
       kill(e) { e.alive = false; e.inUse = false; const i = ents.indexOf(e); if (i >= 0) ents.splice(i, 1); events.emit('enemy:dead', { enemy: e, kind: e.kind, elite: e.isElite, pos: e.pos }); },
+      wipe() { for (const e of ents) { e.inUse = false; e.alive = false; } ents.length = 0; }, // 쉬기: 적 시스템이 모든 적을 말없이 거둔다
       sites: [],
     },
     loot: { drops: [], _spawn(d, x, y, z) { const o = { on: true, cache: d.cache || null, x, y, z, tx: x, ty: y, tz: z, tier: d.tier }; this.drops.push(o); return o; } },
     hud: { markers: new Map(), setMarker(id, m) { log.marker.push([id, m]); if (m) this.markers.set(id, m); else this.markers.delete(id); }, cue(t, o) { log.cue.push([t, o]); }, loot(o) { log.loot.push(o); } },
     stats: { addEssence(v) { log.xp += v; }, addSalt(v) { log.coin += v; } },
     items: { addItem(id, k) { log.items.push([id, k]); g.state.items[id] = (g.state.items[id] || 0) + k; return true; }, addCharmShard: () => ({ ok: true }) },
-    pois: { trial: null },
+    pois: { trial: null, beams: beams() },
   };
   return g;
 }
@@ -137,7 +144,8 @@ section('들판의 사건: 들판에서 열 시간');
   ok(!('worldEvents' in A.g.state) && !JSON.stringify(A.g.state).includes('worldEvent') && Object.keys(A.g.state).sort().join() === 'flags,items,mode,ripen', '저장할 상태에 아무것도 남기지 않는다');
   ok(A.g.log.marker.every(([id]) => id === 'worldEvent') && A.g.log.cue.length > 0, "제 표식만 쓴다('다음' 안내의 표식은 건드리지 않는다)");
   const names = A.g.scene.children.filter((c) => c.name === 'poi-worldEvent');
-  ok(names.length <= 1 && A.g.scene.children.length === names.length, `그리는 것은 많아야 하나 (${names.length})`);
+  ok(names.length === 1 && A.g.scene.children.length === 1 && names[0].count === 1 && names[0].material === A.g.sys.pois.beams.material && names[0].material.forceSinglePass, `그리는 것은 메시 하나, 재질은 장소 빛기둥의 것 (${A.g.scene.children.length})`);
+  ok(A.g.sys.loot.drops.length === 0, '전리품 풀은 쓰지 않는다(빈 풀을 켜면 그리기가 셋 더 든다)');
   // 관문
   const story = wander('story', 14, 2, 72); ok(story.starts.length === 0 && story.g.log.marker.length === 0 && story.g.log.spawn.length === 0, '이야기 모드에서는 아무 일도 없다');
   const low = wander('open', 2, 2, 73); ok(low.starts.length === 0, '레벨 3 전에는 없다');
@@ -158,9 +166,10 @@ section('들판의 사건: 들판에서 열 시간');
     ok(g.sys.enemies.ents.length === L.length - 2 || g.sys.enemies.ents.length === 0, '남은 졸개는 들판에 남는다'); put(g, E, 300); tick(3); ok(g.sys.enemies.ents.length === 0, '남은 졸개도 멀어지면 거둔다');
   });
   run('supply', (g, S, E, tick) => {
-    ok(g.sys.loot.drops[0].ty > E.y + 50, '보급은 하늘에서 내려온다'); put(g, E, 1); tick(1); ok(S.ev === E, '내려앉기 전에는 줍지 못한다');
-    put(g, E, 60); tick(8); ok(Math.abs(g.sys.loot.drops[0].ty - E.y - 0.7) < 0.01, '땅에 내려앉는다'); put(g, E, 2); tick(0.2);
-    ok(!S.ev && g.log.items.length === 2 && !g.sys.loot.drops[0].on, `주우면 끝난다 (${g.log.items.map((q) => q.join(' ')).join(', ')})`);
+    const top = () => { const P = S.beam.geometry.attributes.position; return P.getY(P.count - 1); }; // 꾸러미의 꼭짓점 하나
+    ok(E.h > 50 && top() > 50, '보급은 하늘에서 내려온다'); put(g, E, 1); tick(1); ok(S.ev === E, '내려앉기 전에는 줍지 못한다');
+    put(g, E, 60); tick(8); ok(E.h === 0 && top() > 0 && top() < 1.3 && S.beam.visible, '땅에 내려앉는다'); put(g, E, 2); tick(0.2);
+    ok(!S.ev && g.log.items.length === 2 && !S.beam.visible, `주우면 끝난다 (${g.log.items.map((q) => q.join(' ')).join(', ')})`);
   });
   run('reaper', (g, S, E, tick) => {
     put(g, E, 50); tick(1); const e = g.sys.enemies.ents[0]; ok(g.sys.enemies.ents.length === 1 && e.kind === 'reaper', '거둠이 하나가 지킨다');
@@ -170,6 +179,24 @@ section('들판의 사건: 들판에서 열 시간');
     g.sys.enemies.room = (k) => k !== E.hunt[0]; put(g, E, 60); tick(3); ok(g.log.spawn.length === 0, '한 화면의 종류 수가 꽉 찼으면 정예가 설 때까지 기다린다');
     g.sys.enemies.room = () => true; tick(1); ok(g.sys.enemies.ents.some((e) => e.o.elite), '자리가 나면 선다');
     S.onLoad(g.state); ok(!S.ev && g.sys.enemies.ents.length === 0 && g.sys.hud.markers.size === 0 && S.wait >= 360, '불러오면 사건은 사라지고 때를 새로 잰다');
+  });
+  // 가까운 쉼터에서 쉬고 돌아온다: 적 시스템이 적을 모두 거두므로 다시 서야 한다(아니면 정예 사냥을 끝낼 수 없다)
+  for (const kind of ['hunt', 'supply', 'reaper']) run(kind, (g, S, E, tick) => {
+    tick(8); put(g, E, 60); tick(1); const n = g.sys.enemies.ents.length; put(g, E, 110); tick(1); g.sys.enemies.wipe(); g.events.emit('rest', {}); g.events.emit('enemy:respawn', {}); tick(1);
+    ok(S.ev === E && g.sys.enemies.ents.length === 0, `${kind}: 쉰 자리(110 m)에서는 서지 않는다`); put(g, E, 60); tick(1);
+    ok(n > 0 && g.sys.enemies.ents.length === n && (kind !== 'hunt' || g.sys.enemies.ents.some((e) => e.o.elite)), `${kind}: 쉬고 돌아오면 다시 서 있다 (${g.sys.enemies.ents.length} / ${n})`);
+    for (const e of g.sys.enemies.ents.slice()) if (kind !== 'hunt' || !e.o.elite) g.sys.enemies.kill(e);
+    g.sys.enemies.wipe(); tick(1); ok(g.sys.enemies.ents.length === (kind === 'hunt' ? 1 : 0), `${kind}: 쓰러뜨린 것은 쉬어도 돌아오지 않는다`);
+  });
+  // 시간이 다 되었을 때: 손을 댄 사람은 1분 더, 곁에 서 있기만 한 사람은 그대로 끝
+  run('supply', (g, S, E, tick) => { put(g, E, 40); tick(1); for (const e of g.sys.enemies.ents.slice()) g.sys.enemies.kill(e); E.left = 0.5; tick(3); ok(S.ev === E, '지키던 무리를 쓰러뜨리고 꾸러미로 가는 동안에는 사라지지 않는다'); tick(WORLD_EVENTS.grace + 1); ok(!S.ev, '그래도 1분이 지나면 사라진다'); });
+  run('supply', (g, S, E, tick) => { put(g, E, 40); tick(1); E.left = 0.5; tick(2); ok(!S.ev, '손대지 않았으면 5분에 사라진다'); });
+  // 실내와 타이틀
+  run('supply', (g, S, E, tick) => {
+    g.interior = {}; g.events.emit('interior', { on: true }); tick(1); ok(!g.sys.hud.markers.has('worldEvent') && !S.beam.visible && S.ev === E, '실내에서는 표식과 빛기둥을 내린다');
+    const n = g.log.cue.length; g.interior = null; g.events.emit('interior', { on: false }); tick(1); ok(g.sys.hud.markers.has('worldEvent') && S.beam.visible, '나오면 다시 뜬다');
+    g.interior = {}; E.left = 0.2; tick(1); ok(!S.ev && g.log.cue.length === n, '실내에 있는 동안 사라지면 알리지 않는다'); g.interior = null;
+    S.start('supply', { x: E.x, z: E.z }); g.events.emit('title:enter', {}); ok(!S.ev && !S.beam.visible && g.sys.hud.markers.size === 0, '타이틀로 나가면 사건도 빛기둥도 없다');
   });
 }
 
@@ -262,7 +289,13 @@ section('길가 자리의 규칙');
   g.log.spawn.length = 0; at(pack, 60); tick(1); ok(g.log.spawn.length === pack.foes.reduce((a, f) => a + f[1], 0), `무리는 선다 (${g.log.spawn.map((s) => s.kind).join('+')})`);
   for (const e of g.sys.enemies.ents.slice()) g.sys.enemies.kill(e); tick(10); ok(g.sys.enemies.ents.length === 0, '쓰러뜨린 무리는 쉬기 전까지 다시 서지 않는다');
   g.events.emit('rest', {}); g.sys.bounties = { wants: (r) => (r === 2 ? { enemy: 'hunter' } : null) }; g.log.spawn.length = 0; tick(1);
-  ok(g.log.spawn.length > 0 && g.log.spawn.every((s) => s.kind === 'hunter'), `사냥꾼 의뢰를 받은 지역 2의 길목에는 사냥꾼이 선다 (${g.log.spawn.map((s) => s.kind).join('+')})`);
+  ok(g.log.spawn.filter((s) => s.kind === 'hunter').length === 1 && g.log.spawn.length === pack.foes.reduce((a, f) => a + f[1], 0), `사냥꾼 의뢰를 받은 지역 2의 길목에는 사냥꾼 하나가 선다 (${g.log.spawn.map((s) => s.kind).join('+')})`);
+  // 의뢰로 바뀐 무리: 찾는 적이 꼭 있고, 수는 그대로이며, 가장 센 둘은 덜 선다(사슴 둘, 사냥꾼 하나)
+  for (const P of all.filter((q) => q.what === 'pack')) for (const [k] of Object.values(KILL_POOL)[P.region]) {
+    const H = huntFoes(P, { enemy: k }); if (!H) continue;
+    const c = (F, w) => F.reduce((a, f) => a + (!w || f[0] === w ? f[1] : 0), 0);
+    ok(c(H, k) >= 1 && c(H) === c(P.foes) && c(H, k) <= ({ hunter: 1, deer: 2 }[k] ?? 3) && H.every(([q]) => ENEMIES[q].regions.includes(P.region)), `${P.id}: ${k} 의뢰의 무리 ${H.map((f) => f.join('')).join('+')}`);
+  }
   ok(huntFoes(pack, { enemy: 'chaff' }) === null && huntFoes(pack, { enemy: 'backwalker' }) === null && huntFoes(pack, { enemy: 'crab' }) === null && huntFoes(gem, { enemy: 'hunter' }) === null, '쭉정이, 그 지역에 살지 않는 것, 무리가 아닌 자리는 바꾸지 않는다');
 }
 
