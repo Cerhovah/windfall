@@ -43,7 +43,7 @@ export const BELL_SPOTS = {
   1: { x: -760, z: 380, quest: 'M19', name: '들판 봉화탑', native: 'okbun', trust: ['yeommak', 2] },
   2: { x: 930, z: 880, quest: 'M19', name: '바늘바위 봉화탑', native: 'jaehee', trust: ['yeommak', 3] },
   3: { x: 800, z: -420, quest: 'M19', name: '메사 봉화탑', native: 'soemal', trust: ['soeul', 2] },
-  4: { x: -760, z: -460, quest: 'M19', name: '수몰 성소 봉화탑', native: 'iryeong', trust: ['iki', 0], needDone: 'M14' },
+  4: { x: -747, z: -482, quest: 'M19', name: '수몰 성소 봉화탑', native: 'iryeong', trust: ['iki', 0], needDone: 'M14' },
   5: { x: 120, z: -830, quest: 'M17', name: '재눈 봉화탑', native: 'jaehee', trust: ['yeommak', 3] },
 };
 

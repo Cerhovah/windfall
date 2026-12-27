@@ -26,7 +26,7 @@ export const BELL_SITES = [
   { n: 1, key: 'sallang', name: '살랑종', region: 0, village: 'sallang', villageName: '살랑리', x: -760, z: 380, ground: 95, floorY: 135.5, freq: 261.63, note: 'C4' },
   { n: 2, key: 'mulbi', name: '물비늘종', region: 1, village: 'mulbi', villageName: '물비늘포', x: 930, z: 880, ground: 35, floorY: 49.5, freq: 293.66, note: 'D4' },
   { n: 3, key: 'dalgum', name: '달굼종', region: 2, village: 'guriul', villageName: '구리울', x: 800, z: -420, ground: 175, floorY: 175.6, freq: 329.63, note: 'E4' },
-  { n: 4, key: 'bandit', name: '반딧종', region: 3, village: 'mossnest', villageName: '이끼둥지', x: -760, z: -460, ground: 145, floorY: 145.6, freq: 392.0, note: 'G4' },
+  { n: 4, key: 'bandit', name: '반딧종', region: 3, village: 'mossnest', villageName: '이끼둥지', x: -747, z: -482, ground: 145, floorY: 145.6, freq: 392.0, note: 'G4' },
   { n: 5, key: 'seori', name: '서리종', region: 4, village: 'gimseorim', villageName: '김서림', x: 120, z: -830, ground: 360, floorY: 360.6, freq: 440.0, note: 'A4' },
 ];
 export const GREAT_BELL = { n: 6, key: 'daebaram', name: '대바람종', region: 5, x: 0, z: 0, ground: 420, floorY: 421, freq: 130.81, note: 'C3' };
