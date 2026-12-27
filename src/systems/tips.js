@@ -58,7 +58,8 @@ export const TIPS = {
   execute: { text: (k) => `균형이 무너진 적은 바로 앞에서 마무리 일격${k('interact')}을 넣을 수 있다` },
   heavy: { text: (k) => `강공격${k('attackH')}은 누르고 있으면 모아 친다. 무기 기술${k('weaponSkill')}도 함께 써 본다` },
   glide: { text: (k) => `벼랑 끝이다. 점프${k('jump')}하고 공중에서 한 번 더 누르면 활공한다`, ttl: 4 },
-  fly: { text: (k) => `손을 떼면 멀리 난다 · 앞${k('forward')} 빠르게 내려간다 · 뒤${k('back')} 느려진다 · 좌우${k('left')}${k('right')} 돈다`, ttl: 4, now: true },
+  // 설정 '활공 상하 반전'을 켰으면 앞뒤가 바뀐다
+  fly: { text: (k, g) => { const F = `앞${k('forward')}`, B = `뒤${k('back')}`, inv = !!g?.settings?.invertAir; return `손을 떼면 멀리 난다 · ${inv ? B : F} 빠르게 내려간다 · ${inv ? F : B} 느려진다 · 좌우${k('left')}${k('right')} 돈다`; }, ttl: 4, now: true },
   lantern: { text: (k) => `날이 어둡다. 등불${k('lantern')}을 켜면 둘레가 보인다`, ttl: 4 },
   equip: { text: (k) => `새 무기를 얻었다. 무기 교체${k('swap')}로 꺼내 들고, 가방${k('inventory')}에서 장비를 바꾼다` },
   plunge: { text: (k) => `적의 머리 위다. 활공하다가 약공격${k('attackL')}을 누르면 내리찍는다`, ttl: 4, ready: hasPlunge },
@@ -94,7 +95,7 @@ export const tipsSystem = {
     return P.hints;
   },
   seen(id) { return !!this._hints()['tip.' + id]; },
-  text(id) { return TIPS[id]?.text((a) => { const k = keyOf(this.game, a); return k ? `(${k})` : ''; }) || ''; },
+  text(id) { return TIPS[id]?.text((a) => { const k = keyOf(this.game, a); return k ? `(${k})` : ''; }, this.game) || ''; },
   /** 도움말을 줄에 세운다. 이미 보여 줬거나 꺼져 있으면 false. */
   push(id) {
     const T = TIPS[id];

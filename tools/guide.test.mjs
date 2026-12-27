@@ -866,6 +866,7 @@ section('도움말');
   game.keyLabel = (a) => (a === 'dodge' ? '스페이스' : null); ok(keyOf(game, 'dodge') === '스페이스' && keyOf(game, 'guard') === 'F', 'game.keyLabel wins, raw binding otherwise'); delete game.keyLabel;
   game.input.bindings.dodge = ['Space'];
   { const L = game.input.bindings.lantern; game.input.bindings.lantern = []; game.keyLabel = () => '없음'; ok(!/\(/.test(TP.text('lantern')) && /등불을 켜면/.test(TP.text('lantern')), 'nothing bound: no empty key name — ' + TP.text('lantern')); delete game.keyLabel; game.input.bindings.lantern = L; }
+  { const n = TP.text('fly'); game.settings.invertAir = true; const v = TP.text('fly'); delete game.settings.invertAir; ok(/앞\(W\) 빠르게 내려간다 · 뒤\(S\) 느려진다/.test(n) && /뒤\(S\) 빠르게 내려간다 · 앞\(W\) 느려진다/.test(v), "with 'glide up and down reversed' on, the glide line is reversed too: " + v); }
   ok(rawKey('Digit3') === '3' && rawKey('ControlLeft') === 'Ctrl' && rawKey('Mouse1') === '휠 버튼', 'raw key names');
   for (const id in TIPS) { const s = TP.text(id); ok(s.length > 10 && s.length <= 60 && !/undefined|null|\(\)/.test(s), `${id}: ${s}`); }
 }
