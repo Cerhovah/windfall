@@ -92,7 +92,7 @@ export const PLACES = {
   canyonMesa: { x: 800, z: -420, y: 175 }, // 무쇠마름 메사 · 봉화탑 3
   mossnest: { x: -520, z: -200, y: 50, r: 80 }, // 이끼사원
   iki: { x: -520, z: -200, y: 50, r: 80 },
-  kingMushroom: { x: -760, z: -460, y: 60, h: 85 }, // 수몰 왕버섯 · 봉화탑 4
+  kingMushroom: { x: -760, z: -460, y: 60, h: 85 }, // 수몰 왕버섯(봉화탑 4는 그 옆 -747, -482)
   foxSpot: { x: -600, z: -330 },
   forestEdge: { x: -400, z: -250 }, // 순례자 길
   pilgrimPath: { x: -400, z: -250 },

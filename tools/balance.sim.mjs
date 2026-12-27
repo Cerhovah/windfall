@@ -354,7 +354,7 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
   // 저울을 처음 만난 사람: 신호를 보고 0.35초 뒤에 구르고, 다섯 번에 한 번은 신호를 놓치고, 물병은 세 개, 체력은 저절로 차지 않는다.
   // 권장 레벨에서는 넷에 셋은 이긴다. NOVICE=<판수>로 늘린다. 저울의 피해 배율(data/bosses.js open.dmg)마다 150판씩, 레벨 1 / 3 / 5 / 7에서 이긴 비율:
   //   0.6 = 99 / 99 / 100 / 100%, 0.75 = 86 / 99 / 99 / 100%, 0.9 = 57 / 80 / 89 / 98%, 1.05 = 29 / 66 / 83 / 94%
-  // 지금 0.75는 openworld.test가 허용하는 가장 큰 값이다.
+  // 지금은 0.9다: 레벨 1로도 잘 피하면 이기지만 자주 지고, 권장 레벨에서는 열에 아홉이 이긴다(다음 보스 늘봄도 0.9라 그 위로는 올리지 않는다).
   function novice(level, lv) {
     const { g, w, S } = world({ job: 'conv', order: PTS, level, weapon: 'pipe', lv, charms: [], bosses: 0 });
     const K = { react: 0.35, sd: 0.1, miss: 0.2, lead: 0.24 }, gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += Math.random(); return (u - 3) / 0.707; };
@@ -400,7 +400,7 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
       console.log(`    레벨 ${level} pipe+${lv}: ${W.length}/${n}승${W.length ? ` · 이기면 ${clock(med(W.map((r) => r.t)))}, 남은 체력 ${(med(W.map((r) => r.hp)) * 100).toFixed(0)}%, 물병 ${med(W.map((r) => r.flasks))}개` : ''}${L.length ? ` · 지면 ${clock(med(L.map((r) => r.t)))}, 저울 체력 ${(med(L.map((r) => r.left)) * 100).toFixed(0)}% 남음` : ''}`);
     }
     ok(win[5] >= 0.68, `저울: 권장 레벨의 처음 만난 사람은 넷에 셋은 이긴다 (${(win[5] * 100).toFixed(0)}%)`);
-    ok(win[1] < 1, `저울: 레벨 1로 늘 이기지는 못한다 (이긴 것 ${(win[1] * 100).toFixed(0)}%)`); // 40판에서 한 번은 진다: 이긴 비율이 86~90%라 더 좁게 잡으면 난수 순서만 바뀌어도 걸린다
+    ok(win[1] <= 0.85, `저울: 레벨 1로 늘 이기지는 못한다 (이긴 것 ${(win[1] * 100).toFixed(0)}%)`); // 40판에서 한 번은 진다: 150판으로 재면 57% 안팎이다
     ok(win[7] >= win[5] - 0.1 && win[3] >= win[1] - 0.1, '저울: 레벨이 오르면 쉬워진다');
   }
   const bare = runs('root', { ...usual('root'), lv: 0 }, SLOW, 3);

@@ -479,6 +479,7 @@ section('검토 후속: 끝 카드 · 보스 재도전 · 도전 제단');
   const { openText, plain } = await import('../src/data/strings.js');
   ok(openText('진액 +12') === '경험치 +12' && openText('소금 +30') === '은화 +30' && openText('진액이 모자라다.') === '경험치가 모자라다.' && openText('진액 덩이') === '경험치 덩이', 'plain words: essence / salt → 경험치 / 은화');
   ok(openText('소금물 병') === '소금물 병' && openText('소금무덤 해안') === '소금무덤 해안' && openText('소금국') === '소금국', 'plain words leave item and place names alone');
+  ok(openText('숙성 촉진제') === '체력 촉진제' && openText('숙성 3단계') === '레벨 3', 'the +20 HP charm is not called a level charm');
   ok(plain({ state: { mode: 'story' } }, '진액 +12') === '진액 +12' && plain(game, '진액 +12') === '경험치 +12', 'plain() only rewrites in open mode');
 }
 
@@ -551,7 +552,7 @@ section('QA 후속: 보스전 저장 · 균형 · 낱말 · 길가 조우');
   const hpOf = (o) => o.hp ?? (o.phaseHp[0] + o.coreHp * BOSSES.root.cores.count + o.phaseHp[2]);
   ok(O.map((o) => o.level).join() === '5,9,13,17', 'recommended levels 5 / 9 / 13 / 17');
   ok(O.every((o, i) => i === 0 || hpOf(o) > hpOf(O[i - 1])) && O.every((o, i) => i === 0 || o.dmg >= O[i - 1].dmg), 'boss HP and damage rise in order: ' + O.map((o) => `${o.name} ${hpOf(o)} ×${o.dmg}`).join(' · '));
-  ok(BOSSES.scale.open.hp <= BOSSES.scale.hp * 0.75 && BOSSES.scale.open.dmg <= 0.75, '저울 is gentler in open mode (story 2400 HP → ' + BOSSES.scale.open.hp + ', damage ×' + BOSSES.scale.open.dmg + ')');
+  ok(BOSSES.scale.open.hp <= BOSSES.scale.hp * 0.75 && BOSSES.scale.open.dmg <= 0.9, '저울 is gentler in open mode (story 2400 HP → ' + BOSSES.scale.open.hp + ', damage ×' + BOSSES.scale.open.dmg + ')');
   ok(BOSSES.root.open.phaseHp[0] > BOSSES.scale.open.hp * 1.5 && hpOf(BOSSES.root.open) > hpOf(BOSSES.scale.open) * 4, '뿌리 is clearly tougher than 저울');
   // reference player at the recommended level: weapon +lv, half the points in strength; 0.4 landed hits a second
   const ref = [[5, 'pipe', 1], [9, 'mace', 2], [13, 'mace', 3], [17, 'mace', 4]];

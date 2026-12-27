@@ -35,7 +35,7 @@ export const BOSSES = {
     id: 'scale', name: "선별관 '저울'", short: '저울', epithet: '선별장', chapter: 2, quest: 'M03',
     arena: { x: -300, z: 330, r: 28 },
     // 자유 탐험: 첫 쉼터(-280, 345)와 선별장 문(-300, 300)이 안개 벽 안에 들지 않게 고원 서쪽으로 옮긴 작은 자리. mark = 도전 표식(자리 중심 기준).
-    open: { name: '저울', epithet: '낙과 들판', level: 5, hp: 1700, defense: 32, dmg: 0.75, hitCap: 30, fanOnce: true, arena: { x: -310, z: 326, r: 19 }, mark: [11, 7] },
+    open: { name: '저울', epithet: '낙과 들판', level: 5, hp: 1700, defense: 32, dmg: 0.9, hitCap: 30, fanOnce: true, arena: { x: -310, z: 326, r: 19 }, mark: [11, 7] },
     hp: 2400, poiseMax: 220, armor: 25, radius: 1.7, height: 4.4, essence: 600, rewardTrait: 'sorting_survivor', // 특성 '선별 생존자'
     walkSpeed: 1.9, turnRate: 1.6,
     phases: [{ id: 1, at: 1.0 }, { id: 2, at: 0.6 }],

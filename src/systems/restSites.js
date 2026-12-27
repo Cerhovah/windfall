@@ -522,7 +522,8 @@ export const restSitesSystem = {
   _label(S) {
     if (!this.isUnlocked(S)) return S.kind === 'lamp' ? `${S.name} — 꺼진 흰 등` : `${S.name} — 식은 화덕`;
     // 이야기 속 이름(흰 등·화덕)은 그대로 두고, 무엇을 하는 곳인지 한 낱말(쉼터)을 앞에 붙인다
-    return `쉼터 · ${S.name} — ${S.kind === 'lamp' ? '흰 등' : '화덕'}`;
+    const kind = S.kind === 'lamp' ? '흰 등' : '화덕';
+    return `쉼터 · ${S.name}${String(S.name).endsWith(kind) ? '' : ` — ${kind}`}`; // '첫 흰 등 — 흰 등'처럼 겹쳐 쓰지 않는다
   },
   _interact(S) {
     const g = this.game;

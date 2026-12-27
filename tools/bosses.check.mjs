@@ -952,5 +952,20 @@ section('saves: the whale beaten, but stored before it had sunk; leaving to the 
   }
   physics.interior = false;
 }
+section('open mode: out over the closed wall, the fight ends');
+{
+  for (const id of ['scale', 'neulbom', 'minkyu']) {
+    const W0 = world({ mode: 'open' }), A = W0.S.arenaOf(id); W0.enter(id); W0.run(0.5); W0.w.iframe = 99;
+    const at = (d) => { const x = A.x, z = A.z + d; W0.w.teleport(x, physics.groundAt(x, z, 9999).y, z, 0); W0.w.iframe = 99; };
+    at(A.r - 1); W0.run(1.5); const inside = !!W0.S.active && W0.S.walls[id].colliders.length > 0;
+    at(A.r + 4); W0.run(0.6); const still = !!W0.S.active; at(A.r + 4); W0.run(0.8);
+    ok(inside && still && !W0.S.active && !W0.S.walls[id].colliders.length, `${id}: at the edge it goes on, more than a second outside ends it and opens the wall (${inside} ${still} ${!!W0.S.active})`);
+  }
+  // the root's third phase wipes the hint of the second at once
+  const b = world({ mode: 'open' }).S.bosses.root, said = []; const ui = b.game.ui; const old = ui.subtitle; ui.subtitle = (t) => said.push(t);
+  try { b.applyMode?.(); b.openTune = b.openTune || { p2Hint: 'x', letters: 4 }; b._hintT = 5; b.onPhase(3); } finally { ui.subtitle = old; }
+  ok(said[0] === '' && b._hintT === 0, 'root: the hint "break the cores first" leaves with the cores (' + JSON.stringify(said) + ')');
+  physics.interior = false;
+}
 console.log(`\n${checks - fails}/${checks} checks passed`);
 process.exit(fails ? 1 : 0);

@@ -13,10 +13,13 @@ import { REGIONS } from '../data/regions.js';
 import { VILLAGE_DEFS, layoutVillages } from '../data/villages.js';
 import { CHARMS, charmRankable, itemName } from '../data/items.js';
 import { charmsFrom } from '../data/loot.js';
+import { josa } from '../data/npcs.js';
 import { height, regionAt } from '../world/heightfield.js';
 import { h } from '../ui/ui.js';
 
 function sfx(game, name, opts) { try { game?.audio?.sfx?.(name, opts); } catch (_) { /* optional sound */ } }
+/** 따옴표 두른 이름 + 을/를 (이름 끝소리에 맞춘다) */
+const quoted = (name) => `"${name || ''}"${josa(name || '', '을', '를').slice((name || '').length)}`;
 const HUNT_NEAR = 45; // 사냥터 표식을 치우는 거리(m)
 const regionOf = (x, z) => (Math.hypot(x, z) < 215 ? 5 : regionAt(x, z));
 
@@ -40,7 +43,7 @@ export const bountiesSystem = {
         game.addInteractable({
           pos: () => this.boardPos(B.village), radius: 3, priority: 0.3,
           enabled: free,
-          label: () => { const n = this.board(B.village).filter((b) => b.state === 'open').length; return n ? `게시판 본다 · 새 의뢰 ${n}개` : '게시판 본다'; },
+          label: () => { const n = this.board(B.village).filter((b) => b.state === 'open').length; return n ? `게시판을 본다 · 새 의뢰 ${n}개` : '게시판을 본다'; },
           onInteract: () => this.open(B.village),
         });
       }
@@ -184,8 +187,8 @@ export const bountiesSystem = {
     else if (b.kind === 'elite') { title = '정예 처치'; text = `${rn}에서 정예 적 ${b.need}마리를 쓰러뜨린다.`; }
     else if (b.kind === 'worldEvent') { title = '들판의 사건'; text = '들판에서 벌어지는 사건 하나를 끝낸다. 어느 지역이든 좋다.'; }
     else if (b.kind === 'camp') { title = '야영지 소탕'; text = `${rn}의 ${P?.name || '야영지'}에 모인 적을 모두 쓰러뜨린다.`; }
-    else if (b.kind === 'vista') { title = '전망 지점 찾기'; text = `${rn}의 전망 지점 "${P?.name || ''}"을 찾아간다.`; }
-    else if (b.kind === 'boss') { title = '숨은 우두머리 처치'; text = `${rn}의 숨은 우두머리 "${P?.boss?.name || ''}"을 쓰러뜨린다. 권장 레벨 ${P?.level || '?'}.`; }
+    else if (b.kind === 'vista') { title = '전망 지점 찾기'; text = `${rn}의 전망 지점 ${quoted(P?.name)} 찾아간다.`; }
+    else if (b.kind === 'boss') { title = '숨은 우두머리 처치'; text = `${rn}의 숨은 우두머리 ${quoted(P?.boss?.name)} 쓰러뜨린다. 권장 레벨 ${P?.level || '?'}.`; }
     const pay = this._pay(b);
     const parts = [`경험치 ${pay.xp}`, `은화 ${pay.coin}`];
     for (const [id, n] of b.reward.items || []) parts.push(`${itemName(id)} ${n}`);

@@ -2839,6 +2839,8 @@ class RootBoss extends BossBase {
       }
       this.tentT = 1.6;
     } else if (n === 3) {
+      if (this._hintT > 0) this.game.ui?.subtitle?.('', 0); // 핵이 모두 부서졌다: 2단계 안내를 바로 지운다
+      this._hintT = 0;
       for (const c of this.cores) { this.game.sys.enemies?.unregister?.(c); c.group.visible = false; }
       if (this.mumyeongMode === 'ally') this.mumyeong.despawn();
       this.hpMax = Math.round(this._phaseHp(2) * (this.hpMul || 1)); this.hp = this.hpMax;
@@ -3807,8 +3809,11 @@ export const bossesSystem = {
     const b = this.active;
     if (b && b.fighting) {
       const A = this.arenaOf(b.bossId);
-      const far = Math.hypot(p.pos.x - A.x, p.pos.z - A.z) > A.r + 20 || Math.abs(p.pos.y - A.y) > 80;
-      if (far && p.alive) this.abort('left');
+      const d = Math.hypot(p.pos.x - A.x, p.pos.z - A.z);
+      // 자유 탐험: 활공으로 닫힌 벽을 넘어 나가면 다시 들어갈 길이 없다. 1초 넘게 밖이면 싸움을 끝내 벽을 연다(이야기 모드는 cutscenes.js의 boss가 같은 일을 한다)
+      this._outT = isOpen(game) && !A.interior && d > A.r + 1.2 ? (this._outT || 0) + dt : 0;
+      const far = d > A.r + 20 || Math.abs(p.pos.y - A.y) > 80 || this._outT > 1;
+      if (far && p.alive) { this._outT = 0; this.abort('left'); }
     }
   },
   _gates() {
