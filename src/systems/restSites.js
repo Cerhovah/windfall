@@ -508,7 +508,7 @@ export const restSitesSystem = {
     let json;
     try { json = JSON.stringify(g.state); } catch (_) { return; }
     this._memBackup = { slot: g.slot, owner: this._owner(g.state), json };
-    if (!HAS_DOM) return;
+    if (!HAS_DOM || g.slotTaken?.()) return; // another tab plays this slot now: its backup stays
     try { localStorage.setItem(HEARTH_KEY(g.slot), json); } catch (_) { /* memory copy kept */ }
   },
 

@@ -17,7 +17,7 @@ import { CameraRig } from './player/camera.js';
 import { Avatar } from './player/avatar.js';
 import { TUNING } from './player/tuning.js';
 import { UI } from './ui/ui.js';
-import { newState, writeSlot, readSlot, migrate } from './core/save.js';
+import { newState, writeSlot, readSlot, migrate, claimSlot, takenElsewhere } from './core/save.js';
 import { REGIONS } from './data/regions.js';
 
 export class Game {
@@ -46,6 +46,7 @@ export class Game {
     this.hudVisible = true;
     this._autosaveT = 0;
     this._hideSaveAt = -Infinity;
+    this.lastSave = 'ok'; // how the last save() ended: 'ok' | 'blocked' (storage full or closed) | 'taken' (another tab has the slot, see save())
     this.glLost = false; // the browser took the WebGL context away: the loop rests until it is given back
     this.warm = null;    // the warm-up in slices (WarmUp below); made at the end of load()
     this.covered = false; // play was started before the warm-up was done: the loop rests behind the cover until it is
@@ -55,14 +56,14 @@ export class Game {
   // ------------------------------------------------------------ setup
   async load(progress = () => {}) {
     const r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio, 2) * (this.settings.resScale ?? 1));
+    this.renderer = r;
+    this._fitPixelRatio();
     r.setSize(window.innerWidth, window.innerHeight, false);
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.05;
     r.shadowMap.enabled = this.settings.shadows !== false;
     r.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap is deprecated since three r186 (PCF is already soft)
-    this.renderer = r;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 5000);
     this.camera.position.set(-320, 150, 300);
@@ -213,8 +214,14 @@ export class Game {
     return sys;
   }
 
+  /** Canvas pixels per CSS pixel, for the screen the window is on and the browser's zoom right now. */
+  _fitPixelRatio() {
+    this._dpr = window.devicePixelRatio;
+    this.renderer.setPixelRatio(Math.min(this._dpr || 1, 2) * (this.settings.resScale ?? 1));
+  }
   _resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    if (window.devicePixelRatio !== this._dpr) this._fitPixelRatio(); // zoomed, or moved to another screen
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -346,6 +353,8 @@ export class Game {
    */
   newGame(slot, name = '', opts = {}) {
     const mode = opts.mode || (this.mode === 'play' && this.state?.mode ? this.state.mode : 'open');
+    // chosen at the title: the slot is this page's from now on. The next cycle of a running game keeps to the rule of save() instead.
+    if (this.mode !== 'play' || slot !== this.slot) this._takeSlot(slot);
     this.slot = slot;
     this.state = newState(name || (mode === 'open' ? '여행자' : ''), mode);
     this._applyStateToWorld(true);
@@ -359,6 +368,7 @@ export class Game {
   loadSlot(slot) {
     const st = readSlot(slot);
     if (!st) return false;
+    this._takeSlot(slot);
     this.slot = slot;
     this.loadState(st);
     return true;
@@ -393,7 +403,19 @@ export class Game {
     this.applySettings();
   }
 
-  save() {
+  /** The slot belongs to this page from now on, with what is stored in it now (it has just been read, or is meant to be replaced). */
+  _takeSlot(slot) { claimSlot(slot); this.lastSave = 'ok'; this._toldTaken = false; }
+  /** Another tab has written or opened this slot since this page last read or wrote it: nothing of this page may be stored there any more. */
+  slotTaken() { try { return takenElsewhere(this.slot); } catch (_) { return false; } }
+  /** The player decided for this page's game: it replaces what the other tab stored (which stays as the spare copy). */
+  keepThisGame() { this._takeSlot(this.slot); return this.save(); }
+
+  /**
+   * Store the game. Returns false when nothing was stored, lastSave says why. Every save there is comes through here, so this is where the rule
+   * for several tabs sits: a slot another tab has played on is never written, whoever asks. The player hears of it once and decides in the
+   * pause menu (screens.openPause): open the other save, or keep this game. quiet: the caller tells it itself.
+   */
+  save({ quiet = false } = {}) {
     const st = this.state;
     const p = this.player;
     st.player.pos = [p.pos.x, p.pos.y, p.pos.z];
@@ -402,24 +424,47 @@ export class Game {
     st.time = this.sky.hours; st.day = this.sky.day;
     st.saved = Date.now();
     for (const s of this.systems) if (s.onSave) { try { s.onSave(st, this); } catch (e) { console.error('[onSave]', s.name, e); } }
-    const ok = writeSlot(this.slot, st);
-    if (!ok && !this._warnedStorage) { this._warnedStorage = true; this.whenShown(() => this.ui.toast('저장이 막혀 있다. 세이브 코드를 복사해 두어야 한다.', '', 5000)); }
+    const taken = this.slotTaken(), ok = !taken && writeSlot(this.slot, st);
+    this.lastSave = taken ? 'taken' : ok ? 'ok' : 'blocked';
+    if (taken) { if (quiet) this._toldTaken = true; else this._tellTaken(); }
+    else if (ok) this._warnedStorage = false;
+    else if (!this._warnedStorage) { this._warnedStorage = true; this.whenShown(() => this.ui.toast('저장이 막혀 있다. 세이브 코드를 복사해 두어야 한다.', '', 5000)); }
     this.events.emit('game:saved', { ok });
     return ok;
   }
 
-  /** What no unasked save may freeze: the death rewind (it would store the corpse spot with 1 HP) and, in the open world, a boss fight (a reload would start inside the arena). */
+  /** Say once that this tab no longer saves. Not while nobody sees it (hidden tab): then when the player is back (_checkTaken). */
+  _tellTaken() {
+    if (this._toldTaken || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+    this._toldTaken = true;
+    this.whenShown(() => this.ui?.toast?.(`다른 탭에서 이 기록을 이어 했다. 이 탭은 이제 저장하지 않는다. ${this.keyLabel('pause')} 메뉴에서 고를 수 있다.`, '', 9000));
+  }
+  /** The player comes back to this tab: if another one has played on, say so before time is spent here. */
+  _checkTaken() {
+    if ((this.mode !== 'play' && this.mode !== 'paused') || !this.slotTaken()) return;
+    this.lastSave = 'taken';
+    if (!this._toldTaken && this.mode === 'play' && !this.ui.modalOpen && !(this.cutsceneDepth > 0)) this.events.emit('ui:pause', {});
+    const note = this.sys.screens?._pauseNote; // set while the pause menu is open: it shows the choice
+    if (note) { this._toldTaken = true; note(); } else this._tellTaken();
+  }
+
+  /**
+   * What no unasked save may freeze: the death rewind (it would store the corpse spot with 1 HP), in the open world a boss fight (a reload would
+   * start inside the arena), in story mode a talk or scene of a quest (a reload would go on behind it, and the rest of it would never be heard).
+   */
   _saveHolds() {
-    let rewinding = false;
+    let rewinding = false, talk = false;
     try { rewinding = !!this.sys.regression?.isRewinding?.(); } catch (_) { /* ignore */ }
-    return { rewinding, bossFight: this.state?.mode === 'open' && !!this.sys.bosses?.active, dead: this.player.state === 'dead' };
+    const open = this.state?.mode === 'open';
+    try { talk = !open && !!this.sys.quests?.storyBusy?.(); } catch (_) { /* ignore */ }
+    return { rewinding, talk, bossFight: open && !!this.sys.bosses?.active, dead: this.player.state === 'dead' };
   }
 
   /** The tab goes to the background or closes: save now, under the autosave rules and never mid-cutscene or mid-descent. At most once per 5 s. */
   saveOnHide() {
     if (this.mode !== 'play' && this.mode !== 'paused') return false; // 'paused' = a menu over a running game
-    const { rewinding, bossFight, dead } = this._saveHolds();
-    if (rewinding || bossFight || dead || this.cutsceneDepth > 0 || this.sys.abyss?.busy) return false;
+    const { rewinding, talk, bossFight, dead } = this._saveHolds();
+    if (rewinding || talk || bossFight || dead || this.cutsceneDepth > 0 || this.sys.abyss?.busy) return false;
     const now = performance.now();
     if (now - this._hideSaveAt < 5000) return false;
     this._hideSaveAt = now;
@@ -427,7 +472,7 @@ export class Game {
     return true;
   }
   _bindHideSave() {
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.saveOnHide(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.saveOnHide(); else this._checkTaken(); });
     window.addEventListener('pagehide', () => this.saveOnHide());
   }
 
@@ -459,6 +504,7 @@ export class Game {
       requestAnimationFrame(loop);
       let dt = Math.min(0.1, (now - last) / 1000);
       last = now;
+      if (window.devicePixelRatio !== this._dpr) this._resize(); // another screen with the same window size sends no resize event
       if (this.paused || this.glLost || this.covered) return;
       try { this.tick(dt); } catch (e) { console.error('[tick]', e); }
     };
@@ -501,8 +547,8 @@ export class Game {
       this._interactables();
       this._autosaveT += rawDt;
       if (this._autosaveT > 60 && this.mode === 'play') {
-        const { rewinding, bossFight, dead } = this._saveHolds();
-        if (!rewinding && !bossFight && !dead) { this._autosaveT = 0; this.save(); } // held back: it fires right after
+        const { rewinding, talk, bossFight, dead } = this._saveHolds();
+        if (!rewinding && !talk && !bossFight && !dead) { this._autosaveT = 0; this.save(); } // held back: it fires right after
       }
     }
 

@@ -4,6 +4,7 @@
 //   save matrix   : torn write → backup, both broken → damaged, storage full → newer memory copy, old saves byte-identical, delete
 //   keyLabel      : a readable label for every action, following rebinding
 //   prewarm       : state and scene are the same before and after, also when a render or a system throws
+//   two tabs      : a slot another page has played on is never written unasked; broken parts of a save are mended or it is damaged
 //   prompt, save on hide, context loss, device notice, settings defaults, open-mode wording, HUD font sizes
 // Run: node --import ./tools/_nocss.mjs tools/shell.test.mjs
 import './_seed.mjs';
@@ -270,6 +271,154 @@ section('save on hide');
   clock += 1200; win.fire('pagehide'); ok(log.saves === 1, 'closing it right after does not save twice');
   clock += 5000; win.fire('pagehide'); ok(log.saves === 2, 'five seconds later it does');
   doc.visibilityState = 'visible'; performance.now = now;
+}
+
+section('one slot in two tabs');
+{
+  // a second copy of save.js is the second page: its own memory, the same storage
+  const OTHER = await import('../src/core/save.js?page=2');
+  const { newState, readSlot, writeSlot, deleteSlot, claimSlot, takenElsewhere } = SAVE;
+  const K = (s) => `windfall.save.v1.slot${s}`;
+  const make = (salt, saved) => Object.assign(newState('시험', 'open'), { salt, saved });
+  const main = () => JSON.parse(LS.getItem(K(1)));
+  /** A game of this page with the real save(); toasts and the pause event are written down. */
+  const page = () => {
+    const { g } = shell(); delete g.save;
+    const t = { toasts: [], paused: 0 };
+    Object.assign(g, { sky: { hours: 9, day: 1 }, events: { emit: (n) => { if (n === 'ui:pause') t.paused++; } }, whenShown: (f) => f() });
+    g.player.safe = new THREE.Vector3(); g.ui.toast = (s) => t.toasts.push(s); g.loadState = (s) => { g.state = s; };
+    return { g, t };
+  };
+  const begin = () => { deleteSlot(1); OTHER.deleteSlot(1); LS.clear(); writeSlot(1, make(10, 1000)); const p = page(); p.g.loadSlot(1); return p; };
+
+  let { g, t } = begin();
+  g.state.salt = 11; ok(g.save() === true && main().salt === 11 && g.lastSave === 'ok', 'alone: every save is stored');
+  g.state.salt = 12; ok(g.save() === true && main().salt === 12 && !t.toasts.length, 'and the next one too');
+
+  // the other tab continues the slot, plays on and saves
+  OTHER.claimSlot(1);
+  g.state.salt = 13; ok(takenElsewhere(1) && g.save() === false && main().salt === 12, 'the other tab has only begun to play: this one stores nothing any more');
+  OTHER.writeSlot(1, make(99, 9e12));
+  doc.visibilityState = 'hidden'; const now = performance.now; let clock = 1e6; performance.now = () => (clock += 60000);
+  t.toasts.length = 0; g._toldTaken = false;
+  ok(g.saveOnHide() === true && main().salt === 99 && !t.toasts.length, 'hiding or closing this tab leaves the other save alone, and says nothing nobody sees');
+  doc.visibilityState = 'visible'; performance.now = now;
+  g.state.saved = 1e15; for (let i = 0; i < 5; i++) ok(g.save() === false && main().salt === 99, 'no other save gets through either, whatever the clock says');
+  ok(g.lastSave === 'taken' && t.toasts.length === 1 && /다른 탭/.test(t.toasts[0]) && t.toasts[0].includes(g.keyLabel('pause')), 'the player is told once: ' + t.toasts[0]);
+  g.input.bindings.pause = ['KeyP']; g._toldTaken = false; g.save(); ok(t.toasts[1].includes('P 메뉴'), 'with the key he has bound: ' + t.toasts[1]);
+
+  // coming back to this tab
+  ({ g, t } = begin()); OTHER.writeSlot(1, make(99, 2000));
+  g._checkTaken(); ok(t.paused === 1 && g.lastSave === 'taken', 'looking at this tab again opens the pause menu, before time is spent here');
+  let noted = 0; g.sys.screens = { _pauseNote: () => { noted++; } }; g.mode = 'paused'; g._checkTaken();
+  ok(noted === 1 && t.paused === 1, 'an open pause menu is written anew');
+  g.sys = {}; g.mode = 'title'; g._toldTaken = false; g._checkTaken(); ok(t.paused === 1 && noted === 1, 'nothing on the title');
+
+  // the two ways out
+  g.mode = 'paused'; g.state.salt = 14; ok(g.keepThisGame() === true && main().salt === 14 && JSON.parse(LS.getItem(K(1) + '.bak')).salt === 99, 'keep this game: stored, the other one is the spare copy');
+  ok(OTHER.takenElsewhere(1), 'now the other tab is the one that must not save');
+  OTHER.claimSlot(1); OTHER.writeSlot(1, make(50, 5000));
+  ok(g.loadSlot(1) === true && g.state.salt === 50 && g.save() === true && g.lastSave === 'ok', 'open the other save: it is read, and this tab saves again');
+
+  // new games, other slots, emptied slots
+  ({ g, t } = begin()); OTHER.writeSlot(1, make(99, 2000));
+  g.mode = 'title'; g._applyStateToWorld = () => {}; g.setMode = () => {}; g.newGame(1, '새', { mode: 'open' });
+  ok(g.save() === true && main().name === '새', 'a new game chosen on the title replaces the slot');
+  OTHER.claimSlot(1); OTHER.writeSlot(1, make(99, 2000)); g.mode = 'play'; g.newGame(1, '다음', { mode: 'open' });
+  ok(g.save() === false && main().salt === 99, 'the next cycle of a running game does not');
+  ({ g, t } = begin()); OTHER.writeSlot(2, make(1, 1)); ok(g.save() === true, 'another slot does not matter');
+  OTHER.deleteSlot(1); g.state.salt = 21; ok(!takenElsewhere(1) && g.save() === true && main().salt === 21, 'an emptied slot has nothing to lose: saved again');
+  // looking is not playing
+  OTHER.claimSlot(1); OTHER.writeSlot(1, make(99, 2000)); readSlot(1); SAVE.slotSummaries(); SAVE.inspectSlot(1);
+  ok(g.save() === false && main().salt === 99, 'looking at the rows does not make the newer save known to the running game');
+  // a page of the published version leaves no mark of its own: the text alone tells
+  ({ g, t } = begin()); LS.m.set(K(1), JSON.stringify(make(77, 1))); ok(g.save() === false && main().salt === 77, 'told by the text alone too');
+  // full storage is not another tab
+  ({ g, t } = begin()); LS.limit = 10; g.state.salt = 15; ok(g.save() === false && g.lastSave === 'blocked' && t.toasts.length === 1, 'full storage: blocked, told');
+  ok(g.save() === false && t.toasts.length === 1 && g.lastSave === 'blocked', 'the reason is there every time, the message once');
+  LS.limit = Infinity; ok(g.save() === true && g.lastSave === 'ok' && main().salt === 15, 'room again: saved');
+  LS.limit = 10; g.save(); ok(t.toasts.length === 2, 'full a second time: told again');
+  LS.limit = Infinity; deleteSlot(1); LS.clear();
+
+  // the copies beside the save: the ledger mirror and the hearth backup
+  const { regressionSystem } = await import('../src/systems/regression.js'); const { restSitesSystem } = await import('../src/systems/restSites.js');
+  for (const [key, run] of [['ledger', (G) => regressionSystem._writeMirror.call({ game: G, _owner: () => 'o' }, { deaths: 1 })], ['hearth', (G) => restSitesSystem._backupHearth.call({ game: G, _owner: () => 'o' })]]) {
+    const at = `windfall.${key}.v1.slot1`;
+    ({ g, t } = begin()); run(g); const mine = LS.getItem(at); LS.m.set(at, 'other'); OTHER.writeSlot(1, make(99, 2000)); run(g);
+    ok(mine?.length > 5 && LS.getItem(at) === 'other', `the ${key} copy: written while the slot is this page's, not over the other tab's`);
+  }
+}
+
+section('a save with broken parts');
+{
+  const { newState, inspectSlot, readSlot, readSpare, writeSlot, deleteSlot, slotSummaries } = SAVE;
+  const K = 'windfall.save.v1.slot1';
+  const put = (edit, withBak = false) => { deleteSlot(1); LS.clear(); if (withBak) LS.m.set(K + '.bak', JSON.stringify(Object.assign(newState('앞', 'open'), { salt: 5 }))); const s = Object.assign(newState('시험', 'open'), { salt: 7 }); edit(s); LS.m.set(K, JSON.stringify(s)); };
+  const safe = [12, 34, 56];
+  for (const [n, edit] of Object.entries({ 'player null': (s) => { s.player = null; }, 'no player': (s) => { delete s.player; }, 'player a list': (s) => { s.player = [1]; }, 'no pos': (s) => { delete s.player.pos; }, 'pos too short': (s) => { s.player.pos = [1, 2]; }, 'pos of nulls (NaN)': (s) => { s.player.pos = [NaN, 1, NaN]; }, 'pos text': (s) => { s.player.pos = 'here'; }, 'no cosmetic': (s) => { s.player.cosmetic = null; }, 'time null': (s) => { s.time = null; s.day = null; s.playTime = null; } })) {
+    put(edit); const r = inspectSlot(1), s = r.state;
+    ok(s && r.from === 'main' && s.salt === 7 && s.player.pos.length === 3 && s.player.pos.every(Number.isFinite) && s.player.cosmetic && Number.isFinite(s.time) && Number.isFinite(s.day) && Number.isFinite(s.playTime), `${n}: mended, the rest of the save is kept`);
+    ok(!slotSummaries()[0].damaged && !slotSummaries()[0].empty, `${n}: the row can be opened`);
+  }
+  put((s) => { s.player.safe = safe; s.player.pos = null; }); ok(readSlot(1).player.pos.join() === safe.join(), 'where he stood is unknown: the last safe place');
+  put((s) => { s.player.pos = [1, 2, 3]; s.player.safe = 'x'; }); ok(readSlot(1).player.safe.join() === '1,2,3', 'no safe place: where he stands');
+  put((s) => { s.flags = null; }, true); ok(inspectSlot(1).from === 'bak' && readSlot(1).salt === 5, 'the progress itself is gone: the save before it');
+  put((s) => { s.flags = 'x'; }); ok(inspectSlot(1).damaged && slotSummaries()[0].damaged && typeof inspectSlot(1).raw === 'string', 'and without one: damaged, the text can be copied');
+  put(() => {}); const whole = LS.getItem(K); ok(JSON.stringify(readSlot(1)) === whole, 'a whole save is read as it is');
+
+  // the title never swallows a failure
+  const { titleSystem } = await import('../src/ui/title.js');
+  const run = (fail, edit = () => {}, withBak = false) => {
+    put(edit, withBak); const { g } = shell(); const seen = { shown: 0, panel: [], played: 0, toast: [] };
+    Object.assign(g, { audio: { start() {} }, whenShown: (f) => f(), startPlay: () => { seen.played++; g.mode = 'play'; }, mode: 'title' });
+    g.ui.toast = (s) => seen.toast.push(s); g.loadState = (s) => { if (fail(s)) { g.mode = 'loading'; throw new Error('cannot open'); } g.state = s; };
+    const T = Object.assign(Object.create(titleSystem), { game: g, show: () => { seen.shown++; }, damagedPanel: (n) => seen.panel.push(n), _leave() {} });
+    errors = []; T.continueSlot(1); return { g, seen };
+  };
+  let r = run(() => false); ok(r.seen.played === 1 && !r.seen.toast.length && !r.seen.panel.length, 'a good save: continued');
+  r = run((s) => s.salt === 7, undefined, true); ok(r.seen.played === 1 && r.g.state.salt === 5 && /바로 앞의 저장/.test(r.seen.toast[0]), 'a save that throws while it is opened: the one before, and it is said');
+  r = run(() => true, undefined, true); ok(!r.seen.played && r.g.mode === 'title' && r.seen.shown === 1 && r.seen.panel.join() === '1', 'both throw: back on the title, with the window of the damaged save');
+  r = run(() => true); ok(!r.seen.played && r.g.mode === 'title' && r.seen.panel.join() === '1', 'no second save: the same');
+  LS.clear(); deleteSlot(1); r = run(() => false, () => {}); LS.clear(); r.g.mode = 'title';
+  { const { g } = shell(); g.audio = { start() {} }; g.mode = 'title'; const said = []; g.ui.toast = (s) => said.push(s); let shown = 0; deleteSlot(1); LS.clear();
+    Object.assign(Object.create(titleSystem), { game: g, show: () => { shown++; }, _leave() {} }).continueSlot(1); ok(shown === 1 && said.length === 1, 'emptied by another tab meanwhile: said, and the rows are written anew'); }
+  errors = []; deleteSlot(1); LS.clear();
+}
+
+section('the code window');
+{
+  const { codesSystem } = await import('../src/systems/codes.js');
+  const { newState, writeSlot, deleteSlot, exportSaveCode } = SAVE;
+  for (let i = 1; i <= 3; i++) deleteSlot(i); LS.clear();
+  const code = await exportSaveCode(Object.assign(newState('코드', 'open'), { salt: 3 }));
+  const all = (el, tag) => [el, ...(el.children || []).flatMap((c) => all(c, tag))].filter((x) => x.tagName === tag);
+  const text = (el) => (el.textContent || el.t || '') + (el.children || []).map(text).join('');
+  const openIt = async (mode, pastes = 1) => {
+    const { g } = shell(); g.mode = mode; g.slot = 2; let el = null; g.ui.openModal = (e) => { el = e; return () => {}; };
+    codesSystem.open.call(Object.assign(Object.create(codesSystem), { game: g }));
+    const input = all(el, 'TEXTAREA')[0]; input.focus = () => {}; input.value = code; for (let i = 0; i < pastes; i++) input.fire('input');
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 2));
+    return { el, input, slots: all(el, 'BUTTON').map(text).filter((s) => /번 칸에 기록/.test(s)) };
+  };
+  let w = await openIt('title', 3); ok(w.slots.join() === '1번 칸에 기록,2번 칸에 기록,3번 칸에 기록', 'one button per slot, also when the text changes while it is read: ' + w.slots.join(' / '));
+  w = await openIt('paused'); ok(w.slots.join() === '1번 칸에 기록,3번 칸에 기록' && /2번 칸/.test(text(w.el)), 'over a running game: not into the slot being played (its next save would undo it)');
+  const typed = (key) => { let stopped = false; w.input.fire('keydown', { key, stopPropagation() { stopped = true; } }); return stopped; };
+  ok(typed('a') && typed('Enter') && !typed('Escape'), 'letters stay in the field, Esc reaches the game and closes the window');
+  await new Promise((r) => setTimeout(r, 60)); LS.clear();
+}
+
+section('pixel ratio');
+{
+  const { g } = shell(); const set = []; const dpr0 = globalThis.devicePixelRatio;
+  g.renderer = { setPixelRatio: (v) => set.push(+v.toFixed(3)), setSize: () => set.push('size') };
+  const at = (dpr, resScale) => { globalThis.devicePixelRatio = dpr; g.settings = { resScale }; set.length = 0; g._resize(); return set.join(); };
+  ok(at(1, 1) === '1,size', 'at the start');
+  ok(at(1, 1) === 'size', 'a window that only changes its size keeps it');
+  ok(at(1.5, 1) === '1.5,size' && at(2, 1) === '2,size' && at(3, 1) === '2,size', 'zoomed in, or on a finer screen: as many pixels as at the start there, at most 2');
+  ok(at(0.5, 0.75) === '0.375,size', 'zoomed out, with the resolution setting');
+  globalThis.devicePixelRatio = 1; g._dpr = 1; let n = 0; g._resize = () => { n++; };
+  ok(/devicePixelRatio !== this\._dpr\) this\._resize\(\)/.test(Game.prototype.start.toString()), 'and the loop notices it without a resize event (another screen)');
+  globalThis.devicePixelRatio = dpr0;
 }
 
 // ================================================================ prewarm

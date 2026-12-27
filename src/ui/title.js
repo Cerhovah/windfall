@@ -4,7 +4,7 @@
 // 늘봄은 whale 시스템이 하늘에 띄워 두면 그쪽을 바라보고, 보이지 않으면 타이틀 전용 실루엣(드로콜 1)을 띄운다.
 import * as THREE from 'three';
 import { h } from './ui.js';
-import { slotSummaries, deleteSlot, inspectSlot } from '../core/save.js';
+import { slotSummaries, deleteSlot, inspectSlot, readSpare } from '../core/save.js';
 import { height } from '../world/heightfield.js';
 import { chapterTitle } from '../data/maleum.js';
 
@@ -48,6 +48,8 @@ export const titleSystem = {
     this._wp = new THREE.Vector3();
     game.events.on('game:ready', () => this.show());
     game.events.on('game:play', () => this._leave());
+    // 다른 탭에서 하다가 돌아왔다: 그 사이의 저장으로 기록 줄을 다시 적는다
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (document.visibilityState !== 'hidden' && game.mode === 'title' && !game.ui.modalOpen) this.show(); });
   },
   _whale() {
     const W = this.game.sys.whale;
@@ -135,18 +137,27 @@ export const titleSystem = {
   continueSlot(slot) {
     const game = this.game;
     game.audio.start();
-    let spare = false;
-    try { spare = inspectSlot(slot).from === 'bak'; } catch (_) { /* ignore */ }
-    if (game.loadSlot(slot)) {
-      this._leave(); game.startPlay();
-      // 미리 데우기가 덜 끝났으면 화면이 잠시 가려진다: 알림은 걷힌 뒤에
-      if (spare) game.whenShown(() => game.ui.toast('마지막 저장이 깨져 있어 바로 앞의 저장으로 이어 한다.', '', 6000));
+    let spare = false, look = null, opened = false;
+    try { look = inspectSlot(slot); spare = look.from === 'bak'; } catch (_) { /* ignore */ }
+    try { opened = game.loadSlot(slot); } catch (e) { console.error('[continue]', e); }
+    // 읽히기는 하지만 열리지 않는 저장: 바로 앞의 저장으로 한 번 더. 그것도 안 되면 손상된 저장으로 다룬다(버튼만 눌리고 아무 일도 없는 일이 없게)
+    if (!opened && look?.state && !spare) {
+      try { const st = readSpare(slot); if (st) { game.loadState(st); opened = spare = true; } } catch (e) { console.error('[continue, spare save]', e); }
     }
+    if (!opened) {
+      game.mode = 'title'; this.show();
+      if (look?.state || look?.damaged) this.damagedPanel(slot);
+      else game.ui.toast('이 칸의 기록은 지워져 있다.', '', 4000); // 다른 탭에서 비웠다
+      return;
+    }
+    this._leave(); game.startPlay();
+    // 미리 데우기가 덜 끝났으면 화면이 잠시 가려진다: 알림은 걷힌 뒤에
+    if (spare) game.whenShown(() => game.ui.toast('마지막 저장이 깨져 있어 바로 앞의 저장으로 이어 한다.', '', 6000));
   },
-  /** 읽을 수 없는 칸: 빈칸처럼 보이지 않게 하고, 남은 글자를 그대로 꺼낼 수 있게 한다. */
+  /** 열 수 없는 칸: 빈칸처럼 보이지 않게 하고, 남은 글자를 그대로 꺼낼 수 있게 한다. */
   damagedPanel(slot) {
-    const game = this.game;
-    const raw = inspectSlot(slot).raw || '';
+    const game = this.game, look = inspectSlot(slot);
+    const raw = look.raw || (look.state ? JSON.stringify(look.state) : '');
     const box = h('textarea.tw-codebox', { readonly: true, rows: 7 });
     box.value = raw;
     const status = h('div.tw-sub', { style: { minHeight: '1.4em' } }, `${raw.length}글자`);
@@ -161,7 +172,7 @@ export const titleSystem = {
       deleteSlot(slot); close(); this.show();
     };
     const panel = h('div.panel.tw.wf-slots', {}, h('h2', { style: { margin: '0 0 .3em', fontFamily: 'var(--serif)', letterSpacing: '.18em' } }, '손상된 저장'),
-      h('div.tw-sub', {}, `${slot}번 칸의 저장을 읽을 수 없다. 저장된 글은 아래에 그대로 남아 있다.`),
+      h('div.tw-sub', {}, `${slot}번 칸의 저장을 열 수 없다. 저장된 글은 아래에 그대로 남아 있다.`),
       box, status,
       h('div.tw-dlg-btns', {}, h('button.btn', { onclick: copy }, '내용 복사'), h('button.btn.danger', { onclick: clear }, '이 칸 비우기'), h('button.btn.ghost', { onclick: () => close() }, '뒤로')));
     close = game.ui.openModal(panel);
