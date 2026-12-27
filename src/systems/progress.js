@@ -107,9 +107,9 @@ export const GOAL = { every: 2, near: 250, far: 500, keepNear: 300, keepFar: 600
  *   셋부터는 어디에 있든
  * 권한다. 둘까지는, 마을로 가는 길이면 돌아서지 않는다(그 마을에도 쉼터가 있다. hold보다 덜 돌면 들른다). 먼 쉼터라도 다음 할 일로 가는 길이 그 곁을 지나면 가까워진 다음에 권한다. 다른 할 일이 없으면 언제나 권한다.
  *   more   켜진 쉼터가 near보다 멀 때, 켜지 않은 쉼터가 이만큼만 더 멀면 그쪽을 고른다. 켜진 것에서 apart보다 멀어야 한다(바로 옆이면 가 볼 뜻이 없다)
- *   hold   이 안에 할 일이 있으면 그것부터 끝낸다    keep 놓아주는 거리의 여유    tail 이보다 멀면 지도에서 바로 가는 법을 함께 적는다
+ *   hold   이 안에 할 일이 있으면 그것부터 끝낸다    keep 놓아주는 거리의 여유    swap 다른 쉼터가 이만큼 더 가까워지면 그쪽으로 바꾼다    tail 이보다 멀면 지도에서 바로 가는 법을 함께 적는다
  */
-export const REST = { near: 150, fresh: 180, detour: 180, busy: 5, more: 60, apart: 120, hold: 80, keep: 70, tail: 100 };
+export const REST = { near: 150, fresh: 180, detour: 180, busy: 5, more: 60, apart: 120, hold: 80, keep: 70, swap: 40, tail: 100 };
 /** 같은 자리에서 거듭 쓰러졌을 때(next goal에서 잠시 뺀다). r: 장소의 둘레(지키는 적의 활동 범위) */
 export const SETBACK = { deaths: 2, sec: 600, r: 60, arena: 15 };
 const LATE_BEACONS = [2, 5];
@@ -229,7 +229,7 @@ export const progressSystem = {
   /** 이 자리는 어느 장소의 둘레인가. 보스전이면 그 보스, 아니면 지금 목표인 장소, 아니면 가장 가까운 장소(끝낸 곳은 빼고). */
   _placeAt(pos) {
     const g = this.game, B = g.sys.bosses, G = this._goal;
-    const id = B?.active?.id || (G?.kind === 'boss' ? G.id : null);
+    const id = B?.active?.bossId || (G?.kind === 'boss' ? G.id : null); // active.id는 'boss.scale' 꼴이라 견줄 수 없다
     if (MAIN_BOSSES.includes(id) && !this.bossDown(id)) {
       let A = null;
       try { A = B?.arenaOf?.(id) || null; } catch (_) { A = null; }
@@ -302,10 +302,7 @@ export const progressSystem = {
    * 권하지 않는 동안에도 HUD의 '쉼터에서 레벨 업' 표시와 한 번 뜨는 알림(_canTick)은 그대로다.
    */
   _restGoal(C, o, rank) {
-    if (!C.ready) return null;
-    const lit = C.sites.find((q) => q.open), nu = C.sites.find((q) => !q.open && this.regionLevel(regionAt(q.x, q.z)) <= C.L + GOAL.villageL);
-    const news = nu && (!lit || nu.d < lit.d || (lit.d > REST.near && nu.d <= lit.d + REST.more && C.sites.every((q) => !q.open || Math.hypot(nu.x - q.x, nu.z - q.z) > REST.apart)));
-    const s = news ? nu : lit;
+    const s = C.ready ? this._restSite(C) : null;
     if (!s) return null;
     if (o) {
       const od = C.dist(o.x, o.z);
@@ -323,6 +320,12 @@ export const progressSystem = {
     this._restFrom = s.d;
     return this._mkRest(C, s);
   },
+  /** 지금 자리에서 레벨을 올리기 좋은 쉼터: 가장 가까운 켜진 쉼터, 또는 더 가깝거나 조금만 더 먼 새 쉼터. 없으면 null. */
+  _restSite(C) {
+    const lit = C.sites.find((q) => q.open), nu = C.sites.find((q) => !q.open && this.regionLevel(regionAt(q.x, q.z)) <= C.L + GOAL.villageL);
+    const news = nu && (!lit || nu.d < lit.d || (lit.d > REST.near && nu.d <= lit.d + REST.more && C.sites.every((q) => !q.open || Math.hypot(nu.x - q.x, nu.z - q.z) > REST.apart)));
+    return (news ? nu : lit) || null;
+  },
   _mkRest(C, s) {
     if (!s.open) {
       const v = MAP_VILLAGES.find((q) => VILLAGE_SITE[q.id] === s.id);
@@ -332,12 +335,12 @@ export const progressSystem = {
     const k = keyOf(this.game, 'map'), go = s.d > REST.tail && typeof this.game.sys.restSites?.fastTravel === 'function';
     return this._mk('rest', s.id, s.name, `쉼터에서 레벨을 올린다 (${s.name})${go ? ` · 지도${k ? `(${k})` : ''}에서 누르면 바로 간다` : ''}`, s);
   },
-  /** 앞 번호부터 훑어 처음 맞는 것 [번호, 목표]. 아무것도 없으면 null(섬에 남은 일이 없다). */
-  _bestGoal(C) {
+  /** 앞 번호부터 훑어 처음 맞는 것 [번호, 목표]. 아무것도 없으면 null(섬에 남은 일이 없다). kept: 지금 따라가고 있는(레벨 업이 아닌) 목표. 그대로 둘 것이면 레벨 업은 그 길을 두고 잰다. */
+  _bestGoal(C, kept = null) {
     let o = this._nextBest(C);
     // 거듭 쓰러져 미뤄 둔 곳뿐이면(남은 것이 없거나 레벨에 벅찬 것뿐이면) 그대로 그곳을 준다
     if (C.off.length && (!o || o[0] >= 10)) o = this._nextBest({ ...C, off: [] }) || o;
-    const r = this._restGoal(C, o && o[1], o && o[0]);
+    const w = kept && !(o && o[0] < kept[0]) ? kept : o, r = this._restGoal(C, w && w[1], w && w[0]);
     return r ? [1, r] : o;
   },
   /** 레벨 업 다음의 것들(번호 2부터). */
@@ -387,8 +390,9 @@ export const progressSystem = {
   /** 지금 목표를 그대로 둘 때의 번호와 새로 쓴 글. 끝났거나 너무 멀어졌으면 null. */
   _keepGoal(C, G) {
     const d = C.dist(G.x, G.z), F = C.g.state.flags || {};
-    if (G.kind === 'rest') { // 등을 돌리고 멀어진 사람을 따라가지 않는다(세 단계부터는 그대로 둔다)
-      const s = C.ready && C.sites.find((q) => q.id === G.id);
+    if (G.kind === 'rest') { // 등을 돌리고 멀어진 사람을 따라가지 않는다(세 단계부터는 그대로 둔다). 걷다가 훨씬 가까운 쉼터가 생기면 그쪽으로 바꾼다
+      const s = C.ready && C.sites.find((q) => q.id === G.id), n = s && this._restSite(C);
+      if (n && n.id !== s.id && n.d < s.d - REST.swap) return null;
       return s && (C.ready >= 3 || s.d <= Math.max(s.open ? REST.near : REST.fresh, this._restFrom || 0) + REST.keep) ? [1, this._mkRest(C, s)] : null;
     }
     if (C.off.includes(G.id)) return null;
@@ -407,10 +411,9 @@ export const progressSystem = {
     return null;
   },
   _pickGoal(g) {
-    const C = this._goalCtx(g);
+    const C = this._goalCtx(g), keep = this._goal ? this._keepGoal(C, this._goal) : null;
     let best = null;
-    try { best = this._bestGoal(C); } catch (e) { if (!this._goalErr) { this._goalErr = true; console.error('[progress goal]', e); } }
-    const keep = this._goal ? this._keepGoal(C, this._goal) : null;
+    try { best = this._bestGoal(C, keep && keep[1].kind !== 'rest' ? keep : null); } catch (e) { if (!this._goalErr) { this._goalErr = true; console.error('[progress goal]', e); } }
     if (keep && !(best && best[0] < keep[0])) return keep[1];
     return best ? best[1] : null;
   },
@@ -734,7 +737,8 @@ export const progressSystem = {
     const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
     const head = O.filter((o) => o.id !== 'final');
     const fin = O.find((o) => o.id === 'final');
-    let html = G ? `<div class="ow-obj ow-next">다음: ${esc(G.text)}</div>` : '';
+    // 긴 줄은 ' · '에서 넘긴다: '지도(M)'와 '에서'가 두 줄로 갈라지지 않게
+    let html = G ? `<div class="ow-obj ow-next">다음: ${G.text.split(' · ').map((t, i, L) => (L.length > 1 ? `<span>${esc(t)}</span>` : esc(t))).join(' · ')}</div>` : '';
     html += `<div class="ow-obj">${head.map((o) => `<span class="${o.done ? 'done' : ''}">${esc(o.text)}</span>`).join(' · ')}</div>`;
     if (fin) html += `<div class="ow-obj${fin.done ? ' done' : ''}">${esc(fin.text)}</div>`;
     html += bl.map((t) => `<div class="ow-obj ow-bounty">${esc(t)}</div>`).join('');
@@ -816,6 +820,7 @@ export const progressSystem = {
       .ow-obj{line-height:1.55}
       .ow-obj.done{opacity:.5;text-decoration:line-through}
       .ow-obj.ow-next{color:#ffe2a0;font-weight:600;word-break:keep-all;margin-bottom:3px}
+      .ow-obj.ow-next span{display:inline-block}
       .ow-hint{position:fixed;left:50%;top:158px;transform:translateX(-50%);max-width:min(880px,92vw);padding:10px 16px;background:rgba(12,12,14,.72);border:1px solid rgba(216,207,194,.28);color:#e2dacb;font-size:14px;line-height:1.7;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;word-break:keep-all;z-index:6}
       .ow-hint.on{opacity:1}
       .ow-hint.hid{display:none}

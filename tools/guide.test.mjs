@@ -143,7 +143,7 @@ await tick(3);
   console.log('  ' + show(G));
   ok(G && G.kind === 'poi' && ['chest01', 'vista01'].includes(G.id), 'fresh start: chest01 or vista01 — ' + show(G));
   ok(['kind', 'text', 'x', 'z', 'id'].every((k) => G[k] !== undefined) && Number.isFinite(G.x) && Number.isFinite(G.z), 'shape {kind, text, x, z, id}');
-  ok(hud.quest[0] === '목표' && /^<div class="[^"]*">다음: [^<]+<\/div>/.test(hud.quest[1]), 'first tracker line within 3 s: ' + hud.quest[1].slice(0, 90));
+  ok(hud.quest[0] === '목표' && /^<div class="[^"]*">다음: <span>[^<]+<\/span>( · <span>[^<]+<\/span>)*<\/div>/.test(hud.quest[1]) && hud.quest[1].split('</div>')[0].replace(/<[^>]+>/g, '') === '다음: ' + G.text, 'first tracker line within 3 s: ' + hud.quest[1].slice(0, 90));
   ok(/보스 0\/4/.test(hud.quest[1]) && /봉화 0\/5/.test(hud.quest[1]) && /최종 던전: 보스 3체 필요/.test(hud.quest[1]), 'the main objectives stay below it');
   const M = hud.markers.next;
   ok(M && M.icon === '◇' && M.x === G.x && M.z === G.z && /^다음/.test(M.label), 'one compass marker ◇ on the goal: ' + JSON.stringify(M));
@@ -330,6 +330,15 @@ section('레벨 업 안내: 되돌아가게 하지 않는다');
   // turned their back on it: the goal lets go
   fresh(1); st().essence = levelNeed(1); G = goalAt(START.x + 60, START.z); { const k0 = G.kind; p.pos.set(FIRST.x + REST.near + REST.keep + 25, 5, FIRST.z + 90); PR._goalT = 0; G = PR.nextGoal(); ok(k0 === 'rest' && G.kind !== 'rest', 'walked on instead: back to the other goals — ' + show(G)); }
 
+  // three levels ready and the lamp was the goal, but the player walks on into the village: its rest site takes over (once, 40 m nearer), unlit and lit
+  { fresh(1); done('chest01'); st().essence = many(3); G = goalAt(-330, 420); const k0 = G.id, seq = []; for (let i = 0; i <= 40; i++) { p.pos.set(-330 + (BINUL.x + 330) * i / 40, 5, 420 + (BINUL.z - 420) * i / 40); if (dTo(BINUL) < 28 && !st().rest.visited.includes('binul')) st().rest.visited.push('binul'); PR._goalT = 0; G = PR.nextGoal(); if (seq[seq.length - 1] !== G.id) seq.push(G.id); if (G.id === 'first') ok(dTo(FIRST) <= dTo(BINUL) + REST.swap + 12, `still the lamp ${dTo(FIRST).toFixed(0)} m behind with the village ${dTo(BINUL).toFixed(0)} m ahead`); }
+    ok(k0 === 'first' && seq.join() === 'first,binul' && st().rest.visited.includes('binul') && G.id === 'binul', 'walking away from the lamp into the village: ' + seq.join(' → '));
+    // both lit, walking back: the same the other way round
+    p.pos.set(FIRST.x - 60, 5, FIRST.z + 40); PR._goalT = 0; ok(PR.nextGoal().id === 'first', 'and back at the lamp: the lamp'); }
+  // what a rest is weighed against is the goal the player follows, not the one that would be picked from scratch: 228 m before the village the lamp behind does not call
+  { fresh(2); done('chest01'); p.pos.set(-400, 5, 400); const C0 = PR._goalCtx(game), v = PR._villageOf(C0.region); PR._goal = PR._goalVillage(v, PR._villageSite(C0, v)); st().essence = many(2); PR._goalT = 0; const kept = PR.nextGoal();
+    ok(kept.kind === 'village' && dTo(FIRST) < REST.near && goalAt(-400, 400).kind === 'rest', `on the way to 빈울 with two levels ready, the lamp ${dTo(FIRST).toFixed(0)} m behind: ` + show(kept) + ' (from scratch: ' + show(PR.nextGoal()) + ')'); }
+
   // the last steps to a village: a place further away does not turn the player round
   fresh(2); G = goalAt(BINUL.x + 70, BINUL.z - 40); { const near = POIS.filter((P) => P.level <= 3 && Math.hypot(P.x - p.pos.x, P.z - p.pos.z) <= GOAL.near); ok(near.length > 0 && G.kind === 'village' && G.id === 'binul', `빈울 ${dTo(BINUL).toFixed(0)} m ahead, ${near.length} places further off: the village — ` + show(G)); }
   // levels come faster than the walk to the boss: three levels late he goes before the places around the player, two late he does not
@@ -391,6 +400,9 @@ section('같은 자리에서 두 번 쓰러지면 잠시 미뤄 둔다');
   // a main boss: by its arena
   fresh(5); done(...POIS.filter((P) => P.level <= 6).map((P) => P.id)); st().rest.visited.push('binul'); G = goalAt(START.x, START.z); ok(G.id === 'scale', 'the boss of the region — ' + show(G));
   const A0 = B.arenaOf('scale'); die(A0.x + 3, A0.z); PR.nextGoal(); die(A0.x, A0.z + 6); G = goalAt(START.x, START.z); ok(G && G.id !== 'scale', 'two deaths in its arena: something else — ' + show(G));
+  // killed in the arena while something else was the goal: the fight says whose place it is (instances are named 'boss.scale')
+  { const pk = JSON.stringify(st().pois); fresh(5); PR._goal = null; B.active = B.bosses.scale; ok(B.active.id === 'boss.scale', 'a real boss instance'); die(A0.x + 3, A0.z); die(A0.x, A0.z + 6); B.active = null; ok(st().progress.setbacks?.scale?.n === 2 && Object.keys(st().progress.setbacks).join() === 'scale', 'two deaths in a boss fight count for the boss — ' + JSON.stringify(st().progress.setbacks));
+    st().pois = JSON.parse(pk); st().rest.visited.push('binul'); G = goalAt(START.x, START.z); ok(G && G.id !== 'scale', 'and he waits — ' + show(G)); }
   // saved with the game; a save without it, or with rubbish in it, loads
   const sv = JSON.parse(JSON.stringify(st())); game.loadState(JSON.parse(JSON.stringify(sv))); game.mode = 'play'; ok(goalAt(START.x, START.z).id !== 'scale', 'kept in the save');
   for (const bad of [undefined, null, 7, [], { boss01: null, scale: 3 }]) { const o = JSON.parse(JSON.stringify(sv)); if (bad === undefined) delete o.progress.setbacks; else o.progress.setbacks = bad; game.loadState(o); game.mode = 'play'; ok(goalAt(START.x, START.z)?.id === 'scale' && typeof st().progress.setbacks === 'object', 'a save with setbacks ' + JSON.stringify(bad) + ' loads'); }
