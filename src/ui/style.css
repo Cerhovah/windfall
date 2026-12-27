@@ -132,7 +132,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-tl { position: absolute; left: 26px; top: 22px; display: flex; flex-direction: column; gap: 5px; }
 .hud-name { font-family: var(--serif); font-size: max(12px, calc(17px * var(--ts))); letter-spacing: 3px; color: var(--bone); text-shadow: var(--hud-edge); margin-bottom: 2px; }
 .hud-row { display: flex; align-items: center; gap: 10px; }
-.hud-row.sugar .lbl { font-size: max(12px, calc(11px * var(--ts))); color: #b9a3ff; letter-spacing: 1px; width: 28px; }
+.hud-row.sugar .lbl { font-size: max(12px, calc(11px * var(--ts))); color: #b9a3ff; letter-spacing: 1px; min-width: 28px; white-space: nowrap; }
 .hud-bar { position: relative; height: 9px; width: 220px; background: rgba(10, 10, 12, .72); border: 1px solid rgba(160, 150, 140, .28); overflow: hidden; transition: width .4s; }
 .hud-bar i { position: absolute; top: 0; bottom: 0; left: 0; display: block; }
 .hud-bar.hp .fill { background: linear-gradient(#a8443a, #7a2a24); }
