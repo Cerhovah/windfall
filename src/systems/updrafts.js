@@ -3,16 +3,20 @@
 // - 물리: physics.addUpdraft 로 기둥 12개. 켜는 조건(enabled)을 함께 넘겨 이야기 모드와 실내에서는 힘이 없다.
 //   활공으로 들어가 왼쪽이나 오른쪽을 누르고 있으면 기둥 안을 돌며 15초 안팎에 꼭대기까지 오른다. 가만히 있으면 앞으로 빠져나간다.
 //   땅에서 오르기: 기둥 안에서 뛰면 바람이 밀어 올려 1초쯤 떠 있고(그냥 뛰면 반 초라 활공을 펼 틈이 짧다), 떨어지는 중에 펴도 날개가 수평으로 선다.
+//   높이 뛰는 만큼 비탈 아래로 멀리 가므로, 날개를 펴지 않아도 20 m 아래까지는 바람이 받쳐 줘서 다치지 않는다(fixed).
+// - 도움 설정(assist)은 바람의 반지름을 1.5배로 늘리는데, 이 기둥은 12 m부터 가운데로 끌어당기는 힘에 붙잡혀 나갈 수 없어서 늘리지 않는다.
 // - 그림: 기둥 12개를 InstancedMesh 하나(그리기 1회)로 그린다. 가까운 것이 하나도 없으면 아예 그리지 않는다.
-// API: list() → [{id, x, z, y, top, r, region}], get(id), at(pos) → 그 자리를 품은 바람 | null, sync(on), drawCalls()
+// API: list() → [{id, x, z, y, top, r, region}], get(id), at(pos) → 그 자리를 품은 바람 | null, sync(on), fixed(dt, game), drawCalls()
 import * as THREE from 'three';
 import { VENTS } from '../data/pois.js';
 import { height } from '../world/heightfield.js';
+import { TUNING } from '../player/tuning.js';
 import { isOpen } from './progress.js';
 
 /** 기둥이 보이는 거리(m). 이 밖에서는 껍질이 완전히 투명하다. */
 export const VENT_SHOW_R = 520;
-const LAUNCH_V = 11;              // 기둥 안에서 뛸 때의 솟는 속도(m/s). 활공하지 않고 떨어져도 다치지 않는 높이(2.8 m)
+const LAUNCH_V = 11;              // 기둥 안에서 뛸 때의 솟는 속도(m/s): 2.8 m쯤 떠오른다
+const HOP_SOFT = 20;              // 바람을 타고 뛰었으면 이만큼 아래까지는 떨어져도 다치지 않는다(m). 벼랑은 여전히 벼랑이다
 const OPEN_PITCH = 0.15;          // 기둥 안에서 날개를 펼 때의 가장 낮은 기수(라디안)
 const RIDDEN = 'tip.ventRidden';  // 한 번 타고 올라 봤으면 도움말을 그만 띄운다
 
@@ -93,16 +97,17 @@ export const updrafts = {
   game: null, mesh: null, on: false,
   _vents: null,      // [{...VENTS, y(실제 지면), top, u: 물리에 넣은 기둥 | null}]
   _tipT: null, _seeT: 0,
+  _hopY: null,       // 바람을 타고 뛴 자리의 높이. 날개를 펴거나 내려설 때까지(없으면 null)
 
   init(game) {
-    this.game = game; this.mesh = null; this.on = false;
+    this.game = game; this.mesh = null; this.on = false; this._hopY = null;
     this._tipT = [0, 0]; this._seeT = 0;
     this._vents = VENTS.map((V) => { const y = height(V.x, V.z); return { ...V, y, top: y + V.h, u: null }; });
   },
   /** 기둥 안에서 뛰고 펴는 것을 돕는다. pois 가 events 를 넘겨 한 번만 건다. */
   listen(ev) {
     const here = () => { const p = this.on && !this.game.interior && this.game.player; return p && this.at(p.pos) ? p : null; };
-    ev.on('player:jump', () => { const p = here(); if (p?.vel) p.vel.y = Math.max(p.vel.y, LAUNCH_V); });
+    ev.on('player:jump', () => { const p = here(); if (p?.vel) { p.vel.y = Math.max(p.vel.y, LAUNCH_V); this._hopY = p.pos.y; } });
     ev.on('player:glideOpen', () => { const p = here(); if (p?.wing && p.wing.pitch < OPEN_PITCH) p.wing.pitch = OPEN_PITCH; });
   },
   build(scene) {
@@ -123,11 +128,11 @@ export const updrafts = {
     if (on === this.on) return;
     this.on = on;
     for (const V of this._vents || []) {
-      if (on && !V.u) V.u = ph?.addUpdraft?.({ x: V.x, z: V.z, y0: V.y, height: V.h, radius: V.r, strength: V.s, enabled: () => isOpen(this.game) && !this.game.interior, tag: 'vent' }) || null;
+      if (on && !V.u) V.u = ph?.addUpdraft?.({ x: V.x, z: V.z, y0: V.y, height: V.h, get radius() { return V.r / Math.max(1, ph.updraftRadiusMul || 1); }, strength: V.s, enabled: () => isOpen(this.game) && !this.game.interior, tag: 'vent' }) || null;
       else if (!on && V.u) { ph?.removeUpdraft?.(V.u); V.u = null; }
     }
     if (!on && this.mesh) this.mesh.visible = false;
-    this._seeT = 0;
+    this._seeT = 0; this._hopY = null;
   },
   setVisible(on) { if (this.mesh && !on) this.mesh.visible = false; this._seeT = 0; },
   drawCalls() { return this.mesh ? 1 : 0; },
@@ -139,6 +144,13 @@ export const updrafts = {
     return null;
   },
 
+  /** 바람을 타고 뛴 뒤 날개를 펴지 않았다: 뛴 자리에서 HOP_SOFT m 아래까지는 다칠 만큼 빨라지지 않는다. */
+  fixed(dt, game) {
+    if (this._hopY === null) return;
+    const p = game.player, v = TUNING.walk.fallDmgV - 0.5;
+    if (!this.on || p?.state !== 'air' || p.plunge || p.pos.y < this._hopY - HOP_SOFT) { this._hopY = null; return; } // 내리찍기는 제 속도로 떨어진다
+    if (p.vel.y < -v) p.vel.y = -v;
+  },
   update(dt, game) {
     if (!this.on || !game.player) return;
     const pos = game.player.pos;

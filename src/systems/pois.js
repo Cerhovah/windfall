@@ -246,6 +246,7 @@ export const poisSystem = {
   trial: null,      // 진행 중인 도전 제단
   _owner: null,     // 적 id → 무리
   _scanT: 0, _hudT: 0, _markT: 0, _beamT: 0,
+  _landDue: false,  // 실내에서 바깥 기록을 불러왔다: 나온 뒤 _landLoaded
   _bossGroup: null,
   updrafts,
 
@@ -267,7 +268,11 @@ export const poisSystem = {
       else if (this.trial.goal === 'braziers') this._snuff();
     });
     ev.on('player:death', () => { if (this.trial) this._failTrial('쓰러졌다', true); });
-    ev.on('interior', (p) => { if (p?.on) { if (this.trial) this._failTrial('자리를 떠났다', true); this._setVisible(false); } else this._setVisible(this.enabled()); });
+    ev.on('interior', (p) => {
+      if (p?.on) { this._landDue = false; if (this.trial) this._failTrial('자리를 떠났다', true); this._setVisible(false); return; }
+      this._setVisible(this.enabled());
+      if (this._landDue) { this._landDue = false; this._landLoaded(); }
+    });
     this._interactables(game);
     this._syncMode();
   },
@@ -297,12 +302,13 @@ export const poisSystem = {
     const s = this.state(P.id);
     return s.c ? Math.max(0, (R.shrineRearmRests ?? R.campRearmRests) - (s.r | 0)) : 0;
   },
-  onNewGame(state) { this._all(state); this._syncMode(); this._resetLive(); },
+  onNewGame(state) { this._landDue = false; this._all(state); this._syncMode(); this._resetLive(); },
   onLoad(state) { this._all(state); this._syncMode(); this._resetLive(); this._landLoaded(); },
   /** 활공하던 중에 저장된 기록: 그 높이에서 깨어나면 떨어져 죽으니 바로 아래 땅에 내려놓는다. 아래가 물이면 마지막으로 딛은 자리로. */
   _landLoaded() {
     const g = this.game, p = g?.player, ph = g?.physics;
-    if (!this.enabled() || g.interior || !p?.teleport || !ph?.groundAt) return;
+    this._landDue = this.enabled() && !!(g.interior || ph?.interior); // 실내에서 불러왔다: 바깥으로 나온 뒤에 땅을 찾는다('interior')
+    if (!this.enabled() || this._landDue || !p?.teleport || !ph?.groundAt) return;
     const { x, y, z } = p.pos, at = ph.groundAt(x, z, y + 1), safe = p.safe?.clone?.();
     if (!(y - Math.max(at.y, 0) > 5)) return;
     if (at.platform || at.y > 0) p.teleport(x, at.y + 0.02, z);
@@ -892,12 +898,12 @@ export const poisSystem = {
     M.instanceMatrix.needsUpdate = true;
     if (M.instanceColor) M.instanceColor.needsUpdate = true;
   },
-  /** 나침반에 다음에 갈 자리를 띄운다(고리 시험). */
-  _trialMarker(p) {
-    const hud = this.game.sys?.hud, key = p ? `${p.x},${p.z}` : null;
-    if (!hud?.setMarker || (this._tmk ?? null) === key) return;
-    this._tmk = key;
-    hud.setMarker('poiTrial', p ? { x: p.x, z: p.z, icon: '◎', color: '#ffc45a', label: p.label } : null);
+  /** 나침반에 다음에 갈 자리를 띄운다(고리 시험). q: 고리 [x, y, z], n: 몇 번째인가 */
+  _trialMarker(q, n = 0) {
+    const hud = this.game.sys?.hud;
+    if (!hud?.setMarker || (this._tmk ?? null) === q) return;
+    this._tmk = q;
+    hud.setMarker('poiTrial', q ? { x: q[0], z: q[2], icon: '◎', color: '#ffc45a', label: `고리 ${n}` } : null);
   },
   /** 고리 시험: 다음 고리 가운데를 지나면 넘어간다. 땅에 내려도 시간이 남아 있으면 다시 떠오르면 된다. */
   _tickRings(T, pos) {
@@ -916,8 +922,7 @@ export const poisSystem = {
       this._refreshMarks();
       this._hudT = 0;
     }
-    const n = L[T.ring];
-    this._trialMarker({ x: n[0], z: n[2], label: `고리 ${T.ring + 1}` });
+    this._trialMarker(L[T.ring], T.ring + 1);
     return false;
   },
   /** 화로 시험: 넷이 모두 타는 동안 hold 초를 센다. */
@@ -1043,6 +1048,7 @@ export const poisSystem = {
   },
 
   // ---------------------------------------------------------------- 매 프레임
+  fixed(dt, game) { updrafts.fixed(dt, game); },
   update(dt, game) {
     if (game.mode !== 'play' || !game.player) return;
     if (!this.enabled()) return; // 이야기 모드: 장소 층 전체가 꺼져 있다

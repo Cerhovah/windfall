@@ -36,7 +36,7 @@ const section = (t) => console.log('== ' + t);
 const { POIS, POI_RULES: R, POI_BY_ID, VENTS, SIGNPOSTS, POI_PAD } = D;
 
 // ---------------------------------------------------------------- 헤드리스 놀이
-const flags = {}, toasts = [], cues = [], spawned = [], dismissed = [], ways = [], log = [];
+const flags = {}, toasts = [], cues = [], spawned = [], dismissed = [], ways = [], marks = [], log = [];
 let level = 1, salt = 0, nextId = 1;
 const freshState = (mode) => ({ mode, trust: {}, ledger: { clock: 7 }, ripen: 1, pois: {}, items: {}, flags, gear: { weapons: [], charms: [], owned: { armor: [], charms: [] }, shards: {} } });
 const game = {
@@ -54,7 +54,7 @@ player.pos.set(-300, 136, 330);
 villagesSystem.init(game); game.sys.villages = villagesSystem;
 natureSystem.init(game);
 Object.assign(game.sys, {
-  hud: { loot: (e) => toasts.push(e), cue: (t, o) => cues.push({ t, ...o }), setBoss() {}, setMarker() {} },
+  hud: { loot: (e) => toasts.push(e), cue: (t, o) => cues.push({ t, ...o }), setBoss() {}, setMarker: (id, m) => marks.push([id, m]) },
   progress: { level: () => level, tier: () => 1 },
   stats: { addEssence() {}, addSalt(n) { salt += n; } },
   items: {
@@ -316,7 +316,7 @@ function fly(p, steer, stop, max = 90, tick = null, press = 0.2, run = false) {
     if (p.state === 'idle' || p.state === 'move') { if (launched && t > 1.5) break; if (t > (run ? 0.3 : 0.1) && !launched) { I.jumpPressed = true; launched = true; } }
     if (p.state === 'air' && p.airTime > press) I.jumpPressed = true;
     if (p.state === 'glide') I.move.x = steer(p, t);
-    p.step(DT);
+    p.step(DT); S.fixed(DT, game);
     tick?.(DT);
     if (stop(p, t)) break;
   }
@@ -352,12 +352,49 @@ section('솟는 바람: 땅에서 꼭대기까지, 그리고 내려앉기까지'
   }
   // 활공하지 않고 떨어져도 다치지 않는다
   { const V = VENTS[0], p = mkWalker(V.x, V.z), hp = p.hp; let hi = 0; fly(p, () => 0, (w) => { hi = Math.max(hi, w.pos.y - height(V.x, V.z)); return false; }, 4, null, 99); ok(hi > 2 && hi < 4 && p.hp === hp && p.state !== 'hitstun', `기둥 안의 뜀은 ${hi.toFixed(1)} m, 내려앉아도 다치지 않는다`); }
+  // 어느 쪽으로 달리다 뛰든(비탈 아래로도) 날개를 펴지 않은 뜀은 다치지 않는다. 더 높이 뜬 만큼 그냥 뛸 때보다 멀리 떨어지기 때문이다. 20 m가 넘는 벼랑은 그대로다.
+  { let hurt = 0, hops = 0, deep = 0, low = 0;
+    for (const V of VENTS) for (const off of [0, 5]) for (let i = 0; i < 8; i++) {
+      const a = i / 8 * TAU, p = mkWalker(V.x + Math.sin(a + 1) * off, V.z + Math.cos(a + 1) * off); p.hp = p.hpMax; p.input.camYaw = a;
+      let y0 = null, y1 = 0;
+      for (let t = 0; t < 6; t += DT) {
+        p.input.move.x = 0; p.input.move.y = 1; p.input.sprint = true; p.input.jumpPressed = false;
+        if (t > 0.3 && y0 === null && (p.state === 'idle' || p.state === 'move')) { p.input.jumpPressed = true; y0 = p.pos.y; }
+        p.step(DT); S.fixed(DT, game); y1 = p.pos.y;
+        if (y0 !== null && t > 0.6 && p.state !== 'air') break;
+      }
+      p.input.sprint = false;
+      if (y0 - y1 > 19) { deep++; continue; }
+      hops++; low = Math.max(low, y0 - y1); if (p.hp < p.hpMax) hurt++;
+    }
+    ok(hops > 150 && low > 6 && hurt === 0, `바람을 타고 뛴 뒤 그대로 내려서도 다치지 않는다 (${hops}번 가운데 ${hurt}번, 가장 낮은 곳 ${low.toFixed(0)} m 아래, 벼랑 ${deep}번)`);
+    // 벼랑에서까지 봐주지는 않고, 내리찍기는 늦추지 않는다
+    const V = VENTS[0], p = mkWalker(V.x, V.z), hop = () => { p.teleport(V.x, V.y, V.z); p.input.jumpPressed = true; p.step(DT); p.input.jumpPressed = false; p.vel.y = -20; };
+    hop(); S.fixed(DT, game); ok(p.state === 'air' && p.vel.y > -14, '바람을 타고 뛰면 떨어지는 속도가 줄어든다');
+    hop(); p.pos.y = V.y - 25; S.fixed(DT, game); ok(p.vel.y === -20, '20 m 아래로는 그냥 떨어진다');
+    hop(); p.plunge = {}; S.fixed(DT, game); ok(p.vel.y === -20, '내리찍기는 늦추지 않는다'); p.plunge = null;
+    p.teleport(V.x + 60, height(V.x + 60, V.z), V.z); p.input.jumpPressed = true; p.step(DT); p.input.jumpPressed = false; p.vel.y = -20; S.fixed(DT, game); ok(p.vel.y === -20, '바람 밖에서 뛴 것은 그대로다'); }
+  // 도움 설정(assist)은 바람 반지름을 1.5배로 한다: 이 기둥까지 늘리면 가운데로 끌려 붙잡힌다
+  { physics.updraftRadiusMul = 1.5; const old = game.player.assist; game.player.assist = { autoLevelMul: 2, stallMinus: 2, aimCone: 10 };
+    let slow = 0;
+    for (const V of [VENTS[0], VENTS[4]]) for (let i = 0; i < 8; i++) {
+      const p = mkWalker(V.x, V.z), tx = V.x + Math.sin(i / 8 * TAU) * 600, tz = V.z + Math.cos(i / 8 * TAU) * 600, y0 = height(V.x, V.z);
+      let up = -1, out = 99;
+      fly(p, (w, t) => { if (up < 0 && w.pos.y - y0 > V.h - 14) up = t; return up < 0 ? 1 : toward(w, tx, tz); }, (w, t) => { if (up >= 0 && Math.hypot(w.pos.x - V.x, w.pos.z - V.z) > V.r + 2) { out = t - up; return true; } return up >= 0 && t - up > 20; }, 80);
+      slow = Math.max(slow, out);
+    }
+    ok(slow <= 8, `도움 설정에서도 기둥에 붙잡히지 않는다 (${slow.toFixed(1)}초)`);
+    physics.updraftRadiusMul = 1; game.player.assist = old; }
   // 활공하던 중에 저장된 기록을 불러와도 떨어져 죽지 않는다
   { const V = VENTS[0], p = game.player, safe = [V.x + 30, height(V.x + 30, V.z), V.z], from = (x, y, z, mode = 'open') => { game.state.mode = mode; p.teleport(x, y, z); p.safe.set(...safe); S.onLoad(game.state); };
     from(V.x, V.y + 90, V.z); ok(Math.abs(p.pos.y - height(V.x, V.z)) < 1 && p.safe.x === safe[0], '공중에서 저장된 기록: 아래 땅에서 깨어난다');
     let wx = V.x, wz = V.z; for (let r = 40; r < 900 && height(wx, wz) > -3; r += 20) for (let k = 0; k < 16 && height(wx, wz) > -3; k++) { wx = V.x + Math.sin(k / 16 * 6.283) * r; wz = V.z + Math.cos(k / 16 * 6.283) * r; }
     ok(height(wx, wz) < -3, '물 위 자리를 찾는다');
     from(wx, 80, wz); ok(Math.hypot(p.pos.x - safe[0], p.pos.z - safe[2]) < 1, '물 위에서 저장된 기록: 마지막으로 딛은 자리에서 깨어난다');
+    // 실내에서 불러왔으면(그때는 땅을 볼 수 없다) 밖으로 나온 뒤에 내려놓는다
+    game.interior = { kind: 'abyss' }; physics.interior = true; from(V.x, V.y + 90, V.z); ok(p.pos.y > V.y + 80, '실내에서 불러온 기록: 아직 그대로');
+    game.interior = null; physics.interior = false; game.events.emit('interior', { on: false }); ok(Math.abs(p.pos.y - height(V.x, V.z)) < 1, '밖으로 나오면 아래 땅에서 깨어난다');
+    p.teleport(V.x, V.y + 90, V.z); game.events.emit('interior', { on: false }); ok(p.pos.y > V.y + 80, '그 뒤로는 옮기지 않는다');
     from(V.x, V.y + 0.02, V.z); ok(p.pos.x === V.x && Math.abs(p.pos.y - V.y) < 1, '땅에서 저장된 기록은 그 자리');
     from(V.x, V.y + 90, V.z, 'story'); ok(p.pos.y > V.y + 80, '이야기 모드는 저장된 자리 그대로'); game.state.mode = 'open'; S.onLoad(game.state); }
   // 나가고 싶을 때 나갈 수 있다: 꼭대기에서 어느 쪽으로든 방향을 잡으면 곧 기둥을 벗어난다(넓은 기둥은 가운데로 끌어당겨 붙잡는다)
@@ -466,7 +503,7 @@ section('도전 제단: 고리 · 화로 · 물결');
   for (const [x, y, z] of L) ok(y > height(x, z) + 8 && y < 430, `고리 (${x}, ${z}): 땅 위 ${(y - height(x, z)).toFixed(0)} m`);
   const p = game.player; p.teleport(P5.x, physics.groundAt(P5.x, P5.z, 999).y, P5.z, 0);
   ok(/고리/.test(S._trialLine(P5)), '안내 글이 고리 시험이라고 말한다');
-  S._startTrial(P5);
+  S._startTrial(P5); marks.length = 0;
   ok(S.marks.visible && S.trial.goal === 'rings', '고리가 보인다');
   let t = 0;
   for (; t < 40 && Math.hypot(p.pos.x - V.x, p.pos.z - V.z) > 5; t += DT) { p.input.move.x = 0; p.input.move.y = 1; p.input.camYaw = Math.atan2(V.x - p.pos.x, V.z - p.pos.z); p.step(DT); S.update(DT, game); }
@@ -477,6 +514,7 @@ section('도전 제단: 고리 · 화로 · 물결');
   ok(last('done') === 1 && S.state('shrine05').c === 1, `고리 ${L.length}개를 지나 통과한다 (${t.toFixed(0)}초 / ${P5.trial.time}초)`);
   ok(t < P5.trial.time * 0.8, `제한 시간에 20% 넘게 여유가 있다 (${t.toFixed(0)}초)`);
   ok(!S.marks.visible && spawned.every((q) => q.opts.source !== 'poi' || !q.opts.aggro), '끝나면 고리가 사라지고, 고리 시험에는 적이 나오지 않는다');
+  { const M = marks.filter((m) => m[0] === 'poiTrial'); ok(M.length === L.length + 1 && M.slice(0, -1).every((m, i) => m[1].x === L[i][0] && m[1].z === L[i][2]) && M[L.length][1] === null, `나침반 표식은 고리가 넘어갈 때만 바꾸고 끝나면 지운다 (${M.length}번)`); }
   console.log(`  고리 시험 ${t.toFixed(0)}초`);
   // 실패: 시간이 다 되거나 너무 멀어지면
   reset(); at(P5.x, P5.z); S._startTrial(P5); run(P5.trial.time - 1); ok(S.trial, '시간이 남아 있으면 이어진다');
