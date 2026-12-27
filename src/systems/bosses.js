@@ -506,14 +506,20 @@ function fogMaterial(low = 0.2) {
   });
 }
 
+/**
+ * 자유 탐험의 한밤에 그 싸움터의 안개 벽 색에 곱하는 값. 저울과 탁민규는 몸이 밝아 벽이 어두울수록 잘 보인다(1.1~2.1배 → 2~4배).
+ * 없는 보스는 1: 늘봄은 몸이 어두워 흰 벽 앞에서 가장 잘 보인다. tools/world.check.mjs 가 잰다.
+ */
+export const FOG_WALL_NIGHT = { scale: 0.4, minkyu: 0.4 };
+
 class FogWall {
-  constructor(sys, arena) {
-    this.sys = sys; this.arena = arena;
+  constructor(sys, arena, night = 1) {
+    this.sys = sys; this.arena = arena; this.night = night;
     this.colliders = [];
     this.alpha = 0; this.target = 0;
     // sample the ring to fit the cylinder over uneven ground
-    // 자유 탐험의 내부 싸움터(뿌리): 벽은 바깥을 걷는 동안 처음 만들어지는데, 그때 재면 깊은목 위쪽 산의 높이가 나와 벽이 땅 위에 선다. 바닥 높이를 그대로 쓴다
-    const flat = arena.interior && isOpen(sys.game);
+    // 내부 싸움터(뿌리): 벽은 바깥을 걷는 동안 처음 만들어지는데, 그때 재면 깊은목 위쪽 산의 높이가 나와 벽이 땅 위에 선다. 바닥 높이를 그대로 쓴다(두 모드 모두)
+    const flat = arena.interior;
     let mn = Infinity, mx = -Infinity;
     for (let i = 0; i < 48; i++) {
       const a = (i / 48) * TAU;
@@ -527,6 +533,7 @@ class FogWall {
     this.mesh = new THREE.Mesh(geo, this.mat);
     this.mesh.position.set(arena.x, this.base + this.h / 2, arena.z);
     this.mesh.visible = false; this.mesh.renderOrder = 3;
+    this.color = this.mat.uniforms.uColor.value.clone(); this.dim = 1;
     sys.game.scene.add(this.mesh);
   }
   get closed() { return this.colliders.length > 0; }
@@ -552,6 +559,9 @@ class FogWall {
     this.alpha += (this.target - this.alpha) * Math.min(1, dt * (this.target > this.alpha ? 2.5 : 0.8));
     this.mat.uniforms.uTime.value = time;
     this.mat.uniforms.uAlpha.value = this.alpha * 0.85;
+    // 자유 탐험의 밤: 빛을 받지 않는 흰 벽이 낮 그대로 밝으면 앞에 선 밝은 보스가 묻힌다. 어두운 만큼 벽도 어둡게(실내 싸움터와 이야기 모드는 그대로)
+    const g = this.sys.game, dim = isOpen(g) && !this.arena.interior ? 1 - (1 - this.night) * Math.min(1, Math.max(0, g.sky?.nightness || 0)) : 1;
+    if (dim !== this.dim) { this.dim = dim; this.mat.uniforms.uColor.value.copy(this.color).multiplyScalar(dim); }
     this.mesh.visible = near && this.alpha > 0.01;
   }
 }
@@ -2963,6 +2973,9 @@ const BAR_CSS = `
 .wf-bossbar .sub .bar{height:5px}
 .wf-bossbar .sub .t{font-size:12px;margin-bottom:3px}`;
 
+/** 도전 표식의 불빛. 자유 탐험에서 붉은 기둥은 "지금은 버거운 곳"(data/pois.js BEAM_TINT)이라는 뜻이라, 첫 쉼터 곁의 이 표식은 따뜻한 흰 금빛으로 둔다. */
+export const MARK_TINT = { open: '#ffe9b8', story: '#ff5a3c' };
+
 export const bossesSystem = {
   name: 'bosses',
   active: null,
@@ -3117,13 +3130,15 @@ export const bossesSystem = {
     if (this.isDead(id)) return this.rematch(id);
     return this.start(id);
   },
-  /** 도전 표식(돌기둥 + 붉은 불빛): 보스가 기다리는 동안 자리 가까이에서만 보인다. */
+  /** 도전 표식(돌기둥 + 불빛, MARK_TINT): 보스가 기다리는 동안 자리 가까이에서만 보인다. */
   _markUpdate(id, show, time) {
     let m = this._marks[id];
     if (!show) { if (m) m.visible = false; return; }
     const c = this.challengePos(id);
     if (!c) return;
     if (!m) m = this._buildMark(id);
+    const tint = isOpen(this.game) ? MARK_TINT.open : MARK_TINT.story;
+    if (m.userData.tint !== tint) { m.userData.tint = tint; for (const o of m.userData.lit) o.material.color.set(tint); }
     m.visible = true;
     m.position.set(c.x, c.y, c.z);
     const f = m.userData.flame;
@@ -3133,12 +3148,12 @@ export const bossesSystem = {
     const m = this._marks[id] = new THREE.Group();
     const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.5, 1.5, 6), patchCharacter(lambert('#8a8378'), { rim: 1.0, key: 'boss' }));
     stone.position.y = 0.75;
-    const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), new THREE.MeshBasicMaterial({ color: '#ff5a3c', fog: false }));
+    const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), new THREE.MeshBasicMaterial({ color: MARK_TINT.story, fog: false }));
     flame.position.y = 2.05;
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 9, 5, 1, true), new THREE.MeshBasicMaterial({ color: '#ff5a3c', transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 9, 5, 1, true), new THREE.MeshBasicMaterial({ color: MARK_TINT.story, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
     beam.position.y = 6.6;
     m.add(stone, flame, beam);
-    m.userData.flame = flame;
+    m.userData.flame = flame; m.userData.lit = [flame, beam]; m.userData.tint = MARK_TINT.story;
     this.game.scene.add(m);
     m.visible = false;
     return m;
@@ -3195,8 +3210,8 @@ export const bossesSystem = {
       if (this.bosses.root?._shown) a.final = true;
     } else {
       const th = terrainHeight(d.x, d.z);
-      // 자유 탐험: 깊은목 안에서는 물리 지면이 꺼져 있어(-99999) 땅 높이로 어림하고, 밖으로 나온 뒤에 다시 잰다
-      const guess = mode === 'open' && physics.interior;
+      // 깊은목 안에서는 물리 지면이 꺼져 있어(-99999) 땅 높이로 어림하고, 밖으로 나온 뒤에 다시 잰다(두 모드 모두: 안에서 불러온 기록)
+      const guess = physics.interior;
       const y = guess ? th : physics.groundAt(d.x, d.z, th + 3, 0.5).y;
       a = { x: d.x, y, z: d.z, r: d.r, interior: false };
       if (guess) a.guess = true;
@@ -3239,7 +3254,7 @@ export const bossesSystem = {
 
   // ---------------------------------------------------------------- helpers used by bosses
   wall(id) {
-    if (!this.walls[id]) this.walls[id] = new FogWall(this, this.arenaOf(id));
+    if (!this.walls[id]) this.walls[id] = new FogWall(this, this.arenaOf(id), FOG_WALL_NIGHT[id]);
     return this.walls[id];
   },
   groundY(x, z, yHint) {

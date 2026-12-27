@@ -158,6 +158,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
 
 // ---- open-world look: colour grade, clearer sky, bosses at night. The story keeps every value of 79f175d.
 {
+  const { FOG_WALL_NIGHT } = await import('../src/systems/bosses.js');
   const { openGrade, gradedAlbedo, charLight, landLight, BOSS_RIM, RESTORE_GLSL, GRADE_GLSL, patchCharacter } = await import('../src/world/restore.js');
   const { terrainColor } = await import('../src/world/terrain.js');
   const { natureMaterial } = await import('../src/world/vegetation.js');
@@ -298,7 +299,9 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
   ok(near(bossCh(0.3, 0.7, 1, 1, 30, 0.8, 0), 0.38, 1e-9) && near(bossCh(0.3, 0.7, 1, 1, 130, 0.8, 0.5), 0.7, 1e-9), 'the boss clearing and outline fade out far away');
   const Y = (d) => { const [r, g, b] = d.map((v) => dec(Math.min(1, v))); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const RIM_MEAN = 0.225; // mean over a sphere's visible face of f·(0.35 + 0.65 f), f = 1 - cos(view angle)
-  const WALL = 0.118; // luminance of the arena's fog wall behind a fight at night, measured in the browser (bosses.js FogWall: not lit, so equal day and night)
+  // luminance of the arena's fog wall behind a fight at night, measured in the browser at five values of the night dimming (bosses.js FogWall: the wall is not lit): 0.118 undimmed, 0.028 at x0.4
+  const wallAt = (dim = 1) => dec(0.056 + 0.32 * dim), WALL = wallAt(); // WALL: undimmed (늘봄, the abyss)
+  ok([[1, 0.118], [0.55, 0.044], [0.45, 0.034], [0.4, 0.028], [0.3, 0.02]].every(([dim, y]) => near(wallAt(dim), y, 0.004)), 'wall model matches the browser');
   const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   // front: a flat face turned to the camera in the moon's shade (no outline to help), else the mean over a round body
   const contrast = (hex, d, o, front = false) => {
@@ -307,8 +310,17 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
     const fog = arr(scene.fog.color).map(enc), k = step(scene.fog.near, scene.fog.far, d);
     const f = (Math.sqrt(0.1225 + 2.6 * F) - 0.35) / 1.3; // the view angle whose f·(0.35 + 0.65 f) is F
     const px = Y(body.map((v, i) => bossCh(v, fog[i], k, 1 - f, d, charLight.uBossClear.value, arr(charLight.uBossRim.value)[i])));
-    return { c: ratio(px, Y(fog)), wall: ratio(px, WALL), far: scene.fog.far };
+    return { c: ratio(px, Y(fog)), wall: ratio(px, WALL), y: px, far: scene.fog.far };
   };
+  // the two bosses fought in the open by night: mean body luminance against the wall, for the parts that make up the body (저울: paper, 탁민규: jacket, trousers, skin)
+  for (const [id, name, parts] of [['scale', '저울', ['#e9e4d8', '#cfc9bb']], ['minkyu', '탁민규', ['#a8873f', '#5a544c', '#9c8a7a']]]) for (const d of [6, 11, 15]) {
+    const y = parts.reduce((a, hex) => a + contrast(hex, d, { mode: 'open', fight: true }).y / parts.length, 0), W = wallAt(FOG_WALL_NIGHT[id]);
+    ok(ratio(y, W) >= 1.8, `${name} at ${d} m in front of its fog wall at 23:00: contrast ${ratio(y, W).toFixed(2)} (undimmed ${ratio(y, WALL).toFixed(2)})`);
+  }
+  for (const [id, hex] of [['scale', '#e9e4d8'], ['scale', '#c9c6bb'], ['minkyu', '#a8873f'], ['minkyu', '#9c8a7a']]) for (const d of [15, 30]) {
+    const y = contrast(hex, d, { mode: 'open', fight: true }, true).y, W = wallAt(FOG_WALL_NIGHT[id]);
+    ok(ratio(y, W) >= 1.2, `${id}: a face ${hex} in the shade at ${d} m against its dark wall: ${ratio(y, W).toFixed(2)}`);
+  }
   const FOGS = [['clear', {}], ['forest', { x: -520, z: -200 }], ['dense', { x: -520, z: -200, wf: 2.4, dim: 0.25, tint: '#5f6a6c' }]];
   const row = [];
   for (const [name, f] of FOGS) {
@@ -317,7 +329,7 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
     ok(F.c >= 1.2, `boss at 30 m in a night fight, ${name} fog: contrast ${F.c.toFixed(2)}`);
     ok(D.c >= 1.1, `dormant boss at 30 m at night, ${name} fog: contrast ${D.c.toFixed(2)}`);
     ok(contrast('#3a3640', 30, { mode: 'open', fight: true, ...f }).c >= 1.1, `ink parts at 30 m, ${name} fog`);
-    // in the arena the pale fog wall stands behind the boss: paper, bone and cloth faces must not have its brightness
+    // in the arena the pale fog wall stands behind the boss (undimmed for 늘봄 and in the abyss): paper, bone and cloth faces must not have its brightness
     for (const hex of ['#e9e4d8', '#c9c6bb', '#5a625e']) for (const d of [15, 30]) {
       const q = contrast(hex, d, { mode: 'open', fight: true, ...f }, true);
       ok(q.c >= 1.2 && q.wall >= 1.2, `boss face ${hex} at ${d} m in a night fight, ${name} fog: ${q.c.toFixed(2)} against the fog, ${q.wall.toFixed(2)} against the fog wall`);
@@ -439,6 +451,58 @@ ok(water.uniforms.uDeep.value.getHexString() === '1d2126' && water.uniforms.uRef
     }
     ok(makeBounty(B, 2, 1, {}).kind === 'boss' && makeBounty(B, 2, 1, { cleared: () => true }).kind === 'elite', `board ${B.village}: boss request once, then elite`);
   }
+}
+
+// ---- beacons: the ember colour after a reload equals the colour after lighting (systems/bells.js, world/restore.js)
+{
+  const { bellsSystem: BL } = await import('../src/systems/bells.js');
+  const { EventBus } = await import('../src/core/events.js');
+  const { newState } = await import('../src/core/save.js');
+  RM.build();
+  const g = { scene: new THREE.Scene(), events: new EventBus(), restore: RM, sys: {}, mode: 'play', state: null, camera: new THREE.PerspectiveCamera(60, 1.6, 0.3, 5000), renderer: { domElement: { height: 900 } }, settings: {}, time: 0,
+    sky: { hours: 12, day: 1 }, player: { pos: new THREE.Vector3() }, ui: { subtitle() {} }, physics: { addCollider: (c) => c }, addInteractable: (it) => it, flag(k) { return this.state.flags[k]; }, setFlag(k, v = true) { this.state.flags[k] = v; } };
+  BL.init(g);
+  // what the game does on a load: nature.js clears the last game's mask, then bells paints its own
+  const load = (st) => { g.state = st; RM.resetRun(true); BL.onLoad(); };
+  const ember = () => Uint8Array.from({ length: 256 * 256 }, (_, k) => RM.data[k * 4 + 1]);
+  const light = async (n) => {
+    let steps = 0, cells = 0, last = 0, jump = 0, prev = ember(), done = false, busy = 0, wrote = 0;
+    const write = RM._withWaves; RM._withWaves = function (...a) { wrote++; return write.apply(this, a); };
+    BL.light(n).then(() => { done = true; });
+    for (let i = 0; i < 60 * 60 && !(done && !RM.waves.length); i++) {
+      BL.timeline.update(1 / 60); await null; await null; await null;
+      wrote = 0; const n0 = RM.waves.length; RM.update(1 / 60); steps++;
+      if (RM.waves.length < n0) last = wrote; else cells = Math.max(cells, wrote);
+      if (i % 6 === 0 || !RM.waves.length !== !busy) { const now = ember(); let d = 0; for (let k = 0; k < now.length; k++) if (Math.abs(now[k] - prev[k]) > 128) d++; jump = Math.max(jump, d); prev = now; }
+      busy = RM.waves.length;
+    }
+    delete RM._withWaves;
+    return { sec: steps / 60, cells, last, jump };
+  };
+  for (const mode of ['open', 'story']) for (const n of mode === 'open' ? [1, 2, 3, 4, 5] : [1]) {
+    const st = newState('', mode); st.chapter = 12; for (const v of ['yeommak', 'soeul', 'iki']) if (st.trust) st.trust[v] = 5;
+    load(st);
+    ok(ember().every((v) => v === 0), `${mode} beacon ${n}: cold before`);
+    if (mode === 'story') { st.flags['beacon.open.' + n] = true; st.flags['beacon.' + n + '.companion'] = true; }
+    // the frame that starts the wave must not walk the 65,536 cells of the region map: how far the wave goes and which cells it passes are worked out on the load
+    let scans = 0, built = 0; g.restore = Object.create(RM, { regionMap: { get() { scans++; return RM.regionMap; } } });
+    RM._waveTexels = function (w) { built++; return Object.getPrototypeOf(RM)._waveTexels.call(this, w); };
+    const W = await light(n), after = ember(), T = BL.tower(n);
+    ok(scans === 0 && (mode === 'story' || built === 0), `${mode} beacon ${n}: the region map is not walked while it is lit (${scans} + ${built})`); g.restore = RM; delete RM._waveTexels;
+    ok(g.flag('beacon.' + n) && [...after].every((v, k) => v === (RM.regionMap[k] === T.region ? 255 : 0)), `${mode} beacon ${n}: once the wave is over its whole region is warm and nothing else`);
+    load(JSON.parse(JSON.stringify(st)));
+    const again = ember(); let differ = 0; for (let k = 0; k < again.length; k++) if (again[k] !== after[k]) differ++;
+    if (mode === 'open') {
+      ok(differ === 0, `open beacon ${n}: the same after a reload (${differ} of 65536 cells differ)`);
+      ok(W.jump < 600, `open beacon ${n}: the colour travels to the edge of the region, no large area changes within a tenth of a second (${W.jump} cells)`);
+      // the cost of a step is the number of cells it writes (0.05 ms per thousand in the browser): counted, because a clock measures the load of the machine too
+      ok(W.cells < 4000 && W.last <= 65536 + 4000 && W.sec < 30, `open beacon ${n}: a wave step writes ${W.cells} cells at most, the last one ${W.last}; ${W.sec.toFixed(0)} s`);
+    } else {
+      const tx = (k) => Math.hypot(-1024 + ((k % 256) + 0.5) * 8 - T.center.x, -1024 + (((k / 256) | 0) + 0.5) * 8 - T.center.z);
+      ok([...again].every((v, k) => (tx(k) <= 239 ? v === 255 : tx(k) >= 257 ? v === 0 : true)), 'story: after a reload the 240 m around the tower, as before');
+    }
+  }
+  RM.resetRun(true);
 }
 
 console.log(fails ? `FAILED ${fails}` : 'world check OK');

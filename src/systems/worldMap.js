@@ -30,6 +30,9 @@ export const MAP_BOSSES = Object.values(BOSSES).filter((B) => B.arena).map((B) =
 /** 나침반의 '?': 이 거리 사이(m)의 모르는 장소를 가까운 순서로 UNK_MAX 곳. 권장 레벨이 UNK_HARD 이상 높으면 붉은색. */
 export const UNK_NEAR = 20, UNK_FAR = 250, UNK_MAX = 4, UNK_HARD = 5;
 
+const unkHard = (level, L) => Number.isFinite(level) && level - L >= UNK_HARD;
+const unkColor = (level, L) => (unkHard(level, L) ? '#e0523f' : '#c9c3b8');
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const hex3 = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -189,14 +192,19 @@ export class WorldMap {
     return src.filter((s) => Number.isFinite(s.x) && Number.isFinite(s.z) && !s.interior)
       .map((s) => ({ id: s.id, name: s.name || s.id, kind: s.kind === 'hearth' ? 'hearth' : 'lamp', x: s.x, z: s.z, found: !!(s.visited || s.unlocked), last: !!s.last }));
   }
+  /** 지도의 장소. 둘러본 땅(안개가 걷힌 칸)에 있는데 아직 발견하지 않은 곳은 나침반처럼 '?'로만 알린다: 종류와 보상은 숨기고, 권장 레벨은 색만이 아니라 말풍선 글로도 나온다. 버거운 곳은 이름에도 적고 뒤로 보낸다: 범례는 종류마다 처음 나온 곳의 색과 이름을 쓰므로, 여느 '?'가 있으면 그것이 범례에 오른다. */
   pois() {
-    const P = this.game.sys.pois;
+    const P = this.game.sys.pois, L = this.game.state?.ripen || 1;
     return this._poiList().filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.z)).map((p) => {
+      if (!p.discovered && this.seenAt(p.x, p.z)) {
+        const hard = unkHard(p.level, L);
+        return { id: '?' + p.id, type: 'unknown', hard, name: '?', x: p.x, z: p.z, region: p.region, level: p.level, found: true, cleared: false, glide: false, label: hard ? '모르는 장소(버거움)' : '모르는 장소', icon: '?', color: unkColor(p.level, L), hint: '' };
+      }
       let T = null;
       try { T = P?.typeInfo?.(p.type) || null; } catch (_) { T = null; }
       return { id: p.id, type: p.type, name: p.name || '', x: p.x, z: p.z, region: p.region, level: p.level, found: !!p.discovered, cleared: !!p.cleared, glide: !!p.glide,
         label: T?.label || '장소', icon: T?.icon || '◆', color: T?.color || '#c9c3b8', hint: T?.hint || '' };
-    });
+    }).sort((a, b) => (a.hard ? 1 : 0) - (b.hard ? 1 : 0));
   }
   bosses() {
     const pr = this.game.sys.progress;
@@ -256,7 +264,7 @@ export class WorldMap {
     unk.sort((a, b) => a.d - b.d);
     for (const { P } of unk.slice(0, UNK_MAX)) {
       const lv = Number.isFinite(P.level) ? P.level : null;
-      out.push({ id: 'poi:' + P.id, x: P.x, z: P.z, icon: '?', color: lv != null && lv - L >= UNK_HARD ? '#e0523f' : '#c9c3b8', cls: 'unk', name: lv != null ? `권장 레벨 ${lv}` : '' });
+      out.push({ id: 'poi:' + P.id, x: P.x, z: P.z, icon: '?', color: unkColor(lv, L), cls: 'unk', name: lv != null ? `권장 레벨 ${lv}` : '' });
     }
     return (this._nav = out);
   }

@@ -6,6 +6,32 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// ---- 야영지 비용(따로 띄운 프로세스에서 돈다: 굽지 않은 평지, 이 파일의 콜라이더 없음). openpace.sim 의 싸움에 두 가지를 더한다:
+//   플레이어가 가까운 적에게 걸어 붙고(멀리서 던지는 적이 끝나지 않는다), 튕겨 나간 경직에서 깨어난다. 쓰러지지 않게 체력을 크게 두고 받은 피해를 168(레벨 9)로 나눈다.
+//   쓰러지면 거기서 피해가 끊겨, 빨리 죽는 구성이 싸게 나온다.
+if (process.argv.includes('--camps')) {
+  const { run } = await import('./openpace.sim.mjs');
+  const { enemiesSystem: E } = await import('../src/systems/enemies.js');
+  const { POI_BY_ID: T, POI_RULES: R0 } = await import('../src/data/pois.js');
+  const step = E.update;
+  E.update = function (dt, g) {
+    const p = g.player;
+    if (p.state === 'hitstun' || p.state === 'knockdown') { p.stunT -= dt; if (!(p.stunT > 0)) p.state = 'idle'; }
+    if (p.state === 'idle') {
+      let b = null; for (const e of E.list) if (e.alive && !e.hidden && (!b || e.dist < b.dist)) b = e;
+      if (b && b.dist > 2.6) { const d = Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) || 1; p.pos.x += (b.pos.x - p.pos.x) / d * 5 * dt; p.pos.z += (b.pos.z - p.pos.z) / d * 5 * dt; p.pos.y = g.physics.groundAt(p.pos.x, p.pos.z, p.pos.y + 3).y; }
+    }
+    return step.call(this, dt, g);
+  };
+  const HP = 168, seeds = Array.from({ length: 32 }, (_, i) => 11 + i * 13);
+  const cost = (foes, elite) => { // 레벨 9: 체력 108 + 10 × 6, 0.8초마다 50, 닿는 공격의 35%를 맞는다
+    const rs = seeds.map((s) => run({ mode: 'open', level: 9, foes: [...foes.map(([k, n]) => [k, n, { region: 2 }]), [elite[0], 1, { region: 2, affixes: elite[1], levelMul: 1.25, leader: true, hpx: R0.campEliteHp }]], hpx: R0.campHp, hp: 20000, hit: 0.35, dmg: 28 * 1.78, flasks: 0, max: 240 }, s));
+    return { cost: rs.reduce((a, r) => a + r.taken, 0) / rs.length / HP, hits: rs.reduce((a, r) => a + r.hits, 0) / rs.length, open: rs.filter((r) => r.t > 239).length };
+  };
+  const OLD = { camp06: [[['shell', 3], ['chaff', 2]], ['hunter', ['sturdy']]], camp07: [[['mole', 2], ['shell', 2]], ['shell', ['plate']]] }; // 79f175d 의 구성
+  console.log(JSON.stringify(Object.fromEntries(Object.entries(OLD).map(([id, o]) => [id, { old: cost(...o), now: cost(T[id].foes, T[id].elite) }]))));
+  process.exit(0);
+}
 const ctx = new Proxy({}, {
   get: (t, k) => (k in t ? t[k] : (k === 'createLinearGradient' || k === 'createRadialGradient') ? () => ({ addColorStop() {} }) : () => {}),
   set: (t, k, v) => { t[k] = v; return true; },
@@ -97,6 +123,18 @@ section('장소 표: 생성기와 같은가 · 접사 · 야영지 구성');
     for (const [k, n] of P.foes) xp += n * scaleStats(ENEMIES[k], P.region, 0, 1, 1, true).essence;
     ok(Math.abs(xp / OLD_XP[P.id] - 1) <= 0.05, `${P.id}: 적 경험치 ${OLD_XP[P.id]} → ${xp}`);
   }
+}
+
+// ---------------------------------------------------------------- 야영지 비용
+section('야영지 비용: 고원의 두 야영지가 옛 구성보다 비싸지 않다');
+{
+  const C = JSON.parse(execFileSync(process.execPath, ['--import', path.join(ROOT, 'tools/_nocss.mjs'), fileURLToPath(import.meta.url), '--camps'], { cwd: ROOT, encoding: 'utf8' }).trim().split('\n').pop());
+  const pc = (v) => Math.round(v * 100) + '%';
+  for (const [id, c] of Object.entries(C)) console.log(`  ${id}: 치우는 데 드는 체력(방어 없이) 옛 구성 ${pc(c.old.cost)} → ${pc(c.now.cost)}, 맞은 수 ${c.old.hits.toFixed(1)} → ${c.now.hits.toFixed(1)}`);
+  ok(Object.values(C).every((c) => c.old.open === 0 && c.now.open === 0), '모든 싸움이 끝까지 간다');
+  // 껍데기 병사를 뺀 까닭: 토박이 셋에 병사와 쭉정이 하나씩이면 옛 구성의 88~95%, 병사 대신 쭉정이면 70~75%다(흔들림 ±5%). 0.85는 그 사이에 둔 선이다.
+  ok(C.camp06.now.cost <= C.camp06.old.cost * 0.85, `서쪽 고원 야영지: 옛 구성의 ${pc(C.camp06.now.cost / C.camp06.old.cost)}`);
+  ok(C.camp07.now.cost <= C.camp07.old.cost, `벼랑 위 야영지: 옛 구성의 ${pc(C.camp07.now.cost / C.camp07.old.cost)}`);
 }
 
 // ---------------------------------------------------------------- 빛기둥
@@ -380,6 +418,43 @@ section('솟는 바람: 땅에서 꼭대기까지, 그리고 내려앉기까지'
     hop(); p.pos.y = V.y - 25; S.fixed(DT, game); ok(p.vel.y === -20, '20 m 아래로는 그냥 떨어진다');
     hop(); p.plunge = {}; S.fixed(DT, game); ok(p.vel.y === -20, '내리찍기는 늦추지 않는다'); p.plunge = null;
     p.teleport(V.x + 60, height(V.x + 60, V.z), V.z); p.input.jumpPressed = true; p.step(DT); p.input.jumpPressed = false; p.vel.y = -20; S.fixed(DT, game); ok(p.vel.y === -20, '바람 밖에서 뛴 것은 그대로다'); }
+  // 활공을 모르는 채 바람에서 뛴 사람: 떨어짐은 바람이 솟는 땅에서부터 잰다. 그 땅이나 더 높은 곳에 내려서면 0, 아무리 깊은 벼랑이라도 이 떨어짐 하나로는 죽지 않는다.
+  // (고리 바로 밖이나 아래쪽에서 뛰면 솟구치지 않아, 비탈로 4 m만 내려서도 다치던 것까지 함께 본다)
+  { let hops = 0, dead = 0, level = 0, levelHurt = 0, soft = 0, softHurt = 0, deep = 0, off20 = 0, worst = 0;
+    const hop = (V, off, a, gait, hp) => {
+      const b = a * 3 + off, p = mkWalker(V.x + Math.sin(b) * off, V.z + Math.cos(b) * off); p.hp = hp; p.input.camYaw = a;
+      let up = false, y1 = p.pos.y, ring = false;
+      for (let t = 0; t < 14; t += DT) {
+        p.input.move.x = 0; p.input.move.y = gait ? 1 : 0; p.input.sprint = gait === 2; p.input.jumpPressed = false;
+        if (t > 0.3 && !up && (p.state === 'idle' || p.state === 'move')) { p.input.jumpPressed = up = true; ring = Math.hypot(p.pos.x - V.x, p.pos.z - V.z) <= V.r + 3; }
+        p.step(DT); S.fixed(DT, game); y1 = p.pos.y;
+        if (up && t > 0.6 && p.state !== 'air') break;
+      }
+      p.input.sprint = false; p.input.move.y = 0;
+      const r = { lost: hp - p.hp, dead: p.state === 'dead', below: V.y - y1, ring };
+      if (r.dead) p.revive(V.x, V.y, V.z);
+      return r;
+    };
+    for (const V of VENTS) for (const off of [0, 4, 9]) for (let i = 0; i < 8; i++) for (const gait of [0, 1, 2]) {
+      const r = hop(V, off, i / 8 * TAU, gait, player.hpMax); if (!r.ring) continue;
+      hops++; if (r.dead) dead++;
+      if (r.below <= 0.5) { level++; if (r.lost > 0) levelHurt++; } else if (r.below <= 20) { soft++; if (r.lost > 0) softHurt++; } else { deep++; worst = Math.max(worst, r.lost); if (r.below < 30) off20 = Math.max(off20, r.lost); }
+    }
+    ok(hops >= 200 && dead === 0, `활공 없이 바람에서 ${hops}번 뛰어 ${dead}번 죽었다`);
+    ok(level >= 60 && levelHurt === 0, `바람이 솟는 땅과 같거나 높은 곳에 내려선 ${level}번 가운데 다친 것 ${levelHurt}번`);
+    ok(soft >= 60 && softHurt === 0, `20 m 안쪽 아래에 내려선 ${soft}번 가운데 다친 것 ${softHurt}번`);
+    ok(deep >= 5 && worst > 30 && worst < player.hpMax, `더 깊은 벼랑 ${deep}번: 다치기는 한다(가장 큰 피해 ${worst.toFixed(0)}, 30 m 안쪽 ${off20.toFixed(0)})`);
+    // 체력이 얼마 없어도, 낙하 피해를 두 배로 받는 저주가 있어도 이 떨어짐 하나로는 죽지 않는다
+    const V12 = VENTS.find((v) => v.id === 'vent12'), stats = game.sys.stats;
+    for (const [hp, mul] of [[100, 1], [30, 1], [2, 1], [100, 2], [20, 2]]) { game.sys.stats = { ...stats, derived: { hpMax: 100, fallDmgMul: mul } }; const r = hop(V12, 0, Math.PI * 7 / 4, 2, hp); ok(r.below > 40 && !r.dead && (r.lost > 0 || hp < 5), `벼랑 ${r.below.toFixed(0)} m, 체력 ${hp}, 낙하 피해 ×${mul}: ${r.lost.toFixed(1)} 잃고 산다`); }
+    game.sys.stats = stats;
+    // 기둥 안에서 날개를 접으면 바람이 솟는 땅에서부터 잰다. 기둥 밖에서 접으면 보통 떨어짐이다
+    const V = VENTS[0], fold = (dx, h) => { const p = mkWalker(V.x + dx, V.z); p.hp = p.hpMax; p.teleport(V.x + dx, height(V.x + dx, V.z) + h, V.z, 0); p.setState('air'); S.fixed(DT, game); p.startGlide(); S.fixed(DT, game); p.setState('air'); p.vel.set(0, 0, 0); for (let t = 0; t < 9 && p.state === 'air'; t += DT) { p.step(DT); S.fixed(DT, game); } const r = { lost: p.hpMax - p.hp, dead: p.state === 'dead' }; if (r.dead) p.revive(V.x, V.y, V.z); return r; };
+    { const p = fold(0, 60), q = fold(40, 60); ok(p.lost === 0 && q.dead, `기둥 안 60 m에서 날개를 접으면 피해 ${p.lost}, 기둥 밖에서는 죽는다`); }
+    // 깊이 떨어지다 내리찍어도 마찬가지. 내리찍기의 속도는 그대로다
+    { const p = mkWalker(V.x, V.z); p.input.jumpPressed = true; p.step(DT); p.input.jumpPressed = false; S.fixed(DT, game); p.pos.y = V.y - 30; p.vel.y = -22; S.fixed(DT, game); const f = { fall0: 22 }; p.plunge = f; p.vel.y = -24; S.fixed(DT, game); ok(f.fall0 <= 14 && p.vel.y === -24, '바람에서 떨어지다 내리찍어도 낙하 피해가 없다'); p.plunge = null; }
+    { const p = mkWalker(V.x + 60, V.z); p.setState('air'); S.fixed(DT, game); const f = { fall0: 22 }; p.plunge = f; S.fixed(DT, game); ok(f.fall0 === 22, '바람 밖의 내리찍기 규칙은 그대로다'); p.plunge = null; }
+    mkWalker(V.x, V.z); player.hp = player.hpMax; S.fixed(DT, game); }
   // 도움 설정(assist)은 바람 반지름을 1.5배로 한다: 이 기둥까지 늘리면 가운데로 끌려 붙잡힌다
   { physics.updraftRadiusMul = 1.5; const old = game.player.assist; game.player.assist = { autoLevelMul: 2, stallMinus: 2, aimCone: 10 };
     let slow = 0;

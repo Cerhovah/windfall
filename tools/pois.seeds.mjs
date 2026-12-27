@@ -52,7 +52,7 @@ export const SEEDS = [
   { type: 'ruin', name: '등대지기 초소', at: [788, 344], region: 1, reward: { charm: 'harpoon_tip', items: [['oilCan', 2]] } },
   { type: 'camp', name: '남쪽 곶 야영지', at: [104, 860], region: 1, foes: [['crab', 3], ['unripe', 1], ['chaff', 1]], elite: ['shell', ['command']], reward: { items: [['essenceLump', 1], ['herb', 3]] } },
   // ------------------------------------------------------------------ 2 쇠울음골 (12)
-  { type: 'camp', name: '서쪽 고원 야영지', at: [272, -376], region: 2, foes: [['mole', 3], ['shell', 1], ['chaff', 1]], elite: ['hunter', ['sturdy']], reward: { items: [['scrap', 6], ['coreStone', 1]] } },
+  { type: 'camp', name: '서쪽 고원 야영지', at: [272, -376], region: 2, foes: [['mole', 3], ['chaff', 2]], elite: ['hunter', ['sturdy']], reward: { items: [['scrap', 6], ['coreStone', 1]] } },
   { type: 'camp', name: '벼랑 위 야영지', at: [356, -40], region: 2, foes: [['mole', 3], ['shell', 1], ['chaff', 1]], elite: ['shell', ['volatile']], reward: { items: [['whetstone', 2], ['scrap', 4]] } },
   { type: 'shrine', name: '쇠울음 도전 제단', at: [632, -520], region: 2, trial: { mode: 'waves', time: 110, waves: [[['shell', 3]], [['mole', 2], ['chaff', 3]], [['hunter', 1], ['shell', 2]]] }, reward: { items: [['coreStone', 2], ['whetstone', 1]] } },
   { type: 'ruin', name: '버려진 제련소', at: [236, -256], region: 2, guard: [['shell', 2]], reward: { weapon: 'axe' } },
