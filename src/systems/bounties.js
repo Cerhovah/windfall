@@ -84,11 +84,15 @@ export const bountiesSystem = {
    */
   _refit(village) {
     const S = this._st(), B = BOARD_BY_VILLAGE[village], list = S.list[village] || [];
-    for (let slot = 0; slot < SLOTS; slot++) {
-      const b = list[slot], seq = b?.state === 'open' ? parseInt(String(b.id).split(':')[2], 10) : NaN;
-      if (!(seq >= 0)) continue;
-      const n = makeBounty(B, slot, seq, this._ctx(b));
-      if (n.kind !== b.kind || n.poi !== b.poi || n.enemy !== b.enemy || n.need !== b.need || n.region !== b.region) list[slot] = n;
+    // 한 칸이 바뀌면 다른 칸도 바뀔 수 있다(같은 적을 둘이 찾지 않는다): 더 바뀌지 않을 때까지 맞춘다. 게시판에 보이는 것과 받는 것이 같아야 한다
+    for (let pass = 0, moved = true; moved && pass < 4; pass++) {
+      moved = false;
+      for (let slot = 0; slot < SLOTS; slot++) {
+        const b = list[slot], seq = b?.state === 'open' ? parseInt(String(b.id).split(':')[2], 10) : NaN;
+        if (!(seq >= 0)) continue;
+        const n = makeBounty(B, slot, seq, this._ctx(b));
+        if (n.kind !== b.kind || n.poi !== b.poi || n.enemy !== b.enemy || n.need !== b.need || n.region !== b.region) { list[slot] = n; moved = true; }
+      }
     }
     return list;
   },

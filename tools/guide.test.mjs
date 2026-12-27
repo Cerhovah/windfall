@@ -471,13 +471,28 @@ section('막힌 길');
   ok(turns === 0 && longest > 250, `50 s along the foot of the ridge, up to ${Math.round(longest)} m to walk: one goal, ${turns} changes`); go(0);
   // coming closer resets it, also when only the way on foot gets shorter
   fresh(3); G = know(START.x + 90, START.z + 40); go(1); for (let i = 0; i < 9; i++) { wait(10); p.pos.x += (G.x - p.pos.x) * 0.12; p.pos.z += (G.z - p.pos.z) * 0.12; } ok(!st().progress.setbacks?.[id0], 'slow, but coming closer for 90 s: the goal stays');
+  // at the place itself, but it cannot be finished (a tower whose top cannot be reached): two minutes of trying, then another one
+  fresh(3); G = know(START.x + 90, START.z + 40); { const P = PID[id0], at = (i) => { const x = P.x + 12 + (i % 2) * 3, z = P.z; p.pos.set(x, height(x, z), z); }; at(0); PR._goal = PR._goalPoi(P); go(1); let i = 0; for (; i < 100; i += 2) { at(i / 2); wait(2); } const a = PR.nextGoal()?.id; for (; i < 130; i += 2) { at(i / 2); wait(2); }
+    ok(a === id0 && st().progress.setbacks?.[id0]?.way === 1 && PR.nextGoal()?.id !== id0, '100 s beside the goal it stays, after two minutes of trying in vain another one — ' + show(PR.nextGoal())); go(0); }
+  // no line by the straight line: in the air nothing is measured, the goal stays until he has landed; one that was picked blind is picked again
+  { fresh(9); st().progress.bosses.scale = 1; const C1 = PID.chest01; done(...POIS.filter((P) => P.id !== 'chest01').map((P) => P.id)); st().rest.visited.push('binul'); const g0 = show(know(600, 500)); let turns = 0;
+    for (let i = 0; i < 20; i++) { p.state = 'glide'; p.pos.set(C1.x + 80 - i * 6, C1.y + 60, C1.z); PR.update(0.5, game); if (show(PR.nextGoal()) !== g0) turns++; }
+    ok(PR._way.walk(p.pos.x, p.pos.z, 0, 0) === null && turns === 0, `10 s in the air over land that is not measured yet, past an open chest: the goal stays — ${g0}, now ${show(PR.nextGoal())}`);
+    p.state = 'idle'; p.pos.set(C1.x + 60, C1.y, C1.z); for (let i = 0; i < 12; i++) PR.update(0.5, game); ok(PR.nextGoal().id === 'chest01', 'landed: the place right here — ' + show(PR.nextGoal()));
+    fresh(9); done(...inR(0).map((P) => P.id)); st().rest.visited.push('binul', 'gate'); st().progress.bosses.scale = 1; for (const b of [1, 3]) st().flags['beacon.' + b] = true;
+    place(-592, 225); PR._goal = null; PR._goalT = 0; PR._way.at = null; PR._wayLeft = 0; const b0 = PR._pickGoal(game); PR._goal = b0; const blind = PR._blind; PR._way.flush(p.pos, PR._spots(game), PR._points(game)); const b1 = PR._pickGoal(game);
+    ok(b0.id === 'vista07' && blind && b1.id !== 'vista07', `picked before the way was known: ${show(b0)}; known: ${show(b1)}`); }
   // a pit with no way out: the pit of the gliding chest in the gorge
-  const PIT = PID.chest08, hint = () => cues.filter((c) => c.key === 'stuck');
-  fresh(9); done(...POIS.map((P) => P.id)); know(PIT.x, PIT.z); ok(PR._way.closed === true && PR._way.area < 45000, `chest08 stands in a pit of ${Math.round(PR._way.area)} m2 without a way out`);
+  // (measured as if no wind rose out of any pit: the terrain package may put one there, and then it is no trap)
+  const PIT = PID.chest08, hint = () => cues.filter((c) => c.key === 'stuck'), { VENTS } = await import('../src/data/pois.js'), fin = PR._way._finish;
+  const winds = (list) => { PR._way._finish = function () { const v = VENTS.splice(0); VENTS.push(...list); try { fin.call(this); } finally { VENTS.splice(0); VENTS.push(...v); } }; PR._way.at = null; };
+  winds([]); fresh(9); done(...POIS.map((P) => P.id)); know(PIT.x, PIT.z); ok(PR._way.closed === true && PR._way.area < 45000, `chest08 stands in a pit of ${Math.round(PR._way.area)} m2 without a way out`);
+  winds([{ x: PIT.x, z: PIT.z }]); know(PIT.x, PIT.z); ok(PR._way.closed === false, 'with a rising wind in it, it is not a trap'); winds([]); know(PIT.x, PIT.z);
   const roam = (sec, r = 14) => { for (let t = 0; t < sec; t += 1) { const a = t * 0.6, x = PIT.x + Math.sin(a) * r, z = PIT.z + Math.cos(a) * r; p.pos.set(x, height(x, z), z); wait(1); } };
   cues.length = 0; hud._cue = null; PR._stuck = null; go(1); roam(38); ok(hint().length === 0, 'nothing in the first 40 s'); roam(12);
   ok(hint().length === 1 && /지도\(M\)/.test(hint()[0].text) && /쉼터/.test(hint()[0].text), 'then one line: ' + hint()[0]?.text); roam(150); ok(hint().length === 1, 'not again in the next minutes');
   cues.length = 0; hud._cue = null; PR._stuck = null; delete st().pois.chest08; know(PIT.x, PIT.z); PR._goal = PR._goalPoi(PID.chest08); go(1); roam(70); ok(hint().length === 0 || PR._goal?.id !== 'chest08', 'the goal itself lies in the pit: there is business here');
+  delete PR._way._finish; PR._way.at = null;
   // wedged in a crack, and the open field
   fresh(3); done(...POIS.map((P) => P.id)); know(-456, 640); cues.length = 0; hud._cue = null; PR._stuck = null; ok(!PR._way.closed, 'an ordinary field is not a pit'); go(1); wait(52); ok(hint().length === 1, 'pushing against the same rock for 45 s: the same line');
   PR._stuck = null; cues.length = 0; hud._cue = null; for (let i = 0; i < 70; i++) { p.pos.x += 2; wait(1); } ok(hint().length === 0, 'walking on: nothing');
@@ -497,6 +512,8 @@ section('시험 실패도 센다 · 시험의 적은 한 번만 값을 준다');
   while (st().essence >= PR.xpNeed()) { st().essence -= PR.xpNeed(); st().ripen++; } ok(goalAt(S2.x + 6, S2.z).id === 'shrine02', 'a level later the altar is back');
   // killed in the trial: the death counts, not the failure on top of it
   setup(); goalAt(S2.x + 6, S2.z); events.emit('player:death', { pos: p.pos.clone() }); p.state = 'dead'; events.emit('poi:trial', { id: 'shrine02', state: 'fail', why: '쓰러졌다' }); p.state = 'idle'; ok(st().progress.setbacks.shrine02.n === 1, 'a death in the trial counts once');
+  // no-hit trial, killed by one blow: 'hurt' fails the trial first (he is not dead yet, his health is gone), then he dies
+  setup(); goalAt(S2.x + 6, S2.z); { const hp = p.hp; p.hp = -3; fail(); events.emit('player:death', { pos: p.pos.clone() }); p.hp = hp; } ok(st().progress.setbacks.shrine02?.n === 1, 'a killing blow in a no-hit trial counts once: ' + st().progress.setbacks.shrine02?.n);
   // the farm: only the first time a kill of this trial pays
   setup(); const T = { P: S2, ents: [] }, wave = (n) => { for (let i = 0; i < n; i++) { const e = { alive: true, essence: 40, pos: p.pos.clone() }; T.ents.push({ e, id: undefined, dead: false }); } events.emit('poi:trial', { id: 'shrine02', state: 'wave' }); }, t0 = poisSystem.trial;
   const pay = () => T.ents.reduce((a, r) => a + r.e.essence, 0), kill = (n) => { for (const r of T.ents.filter((q) => !q.dead).slice(0, n)) { events.emit('enemy:dead', { enemy: r.e, kind: 'chaff' }); r.dead = true; } };
@@ -566,6 +583,11 @@ section('글과 게시판');
   // a save from before with two equal ones that nobody took: put right when the board is read
   const S2 = Q._st(); S2.list.binul = [0, 1].map((slot) => ({ id: `binul:${slot}:${4 + slot}`, village: 'binul', slot, kind: 'kill', region: 0, enemy: 'unripe', need: 4, have: 0, state: 'open', reward: { xp: 123, coin: 28 } })).concat(S2.list.binul[2]);
   const now = Q.board('binul').slice(0, 2).map((b) => b.enemy); ok(now[0] !== now[1] && Q.board('binul').slice(0, 2).map((b) => b.enemy).join() === now.join(), 'an old save with two equal hunts: ' + now.join(' + ') + ', and it stays that way');
+  // what the board shows is what is taken: reading it again changes nothing, whatever was taken, finished and cleared before
+  let moved = 0, boards = 0; const sig = (L) => L.map((b) => b.id + b.kind + (b.enemy || b.poi || '')).join();
+  for (let run = 0; run < 60; run++) { const clr = {}, all = rnd() < 0.5; Q.game.state = { mode: 'open', ripen: 1 + Math.floor(rnd() * 20), bounties: {} }; Q.game.sys.pois = { state: (id) => ({ c: !!clr[id], d: !!clr[id] }), armed: (P) => all && !clr[P.id] }; Q._fill();
+    for (let i = 0; i < 60; i++) { for (const Bd of BOARDS) { const L = Q.board(Bd.village), a = sig(L); boards++; if (sig(Q.board(Bd.village)) !== a) moved++; for (const b of L) { const r = rnd(); if (b.state === 'open' && r < 0.35) b.state = 'taken'; else if (b.state === 'taken' && r < 0.35) { b.state = 'done'; if (b.poi) clr[b.poi] = 1; } } } if (rnd() < 0.5) Q._rotate(); if (rnd() < 0.1) Q.game.state.ripen++; } }
+  ok(boards > 1e4 && moved === 0, `${boards} boards read twice: ${moved} showed something else the second time`);
 }
 
 // ================================================================ 4. hysteresis

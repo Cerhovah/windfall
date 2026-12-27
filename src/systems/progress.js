@@ -125,10 +125,10 @@ export const REST = { near: 150, fresh: 180, detour: 180, busy: 5, more: 60, apa
  *   travel 지도를 열어 켜진 쉼터·전망 지점으로 옮겨 가는 품: 이만큼 걷는 셈으로 친다    settle 재고 난 뒤 글이 깜박이지 않게 두는 여유(배)
  *   round·more  걷는 길이 곧은 거리의 round배를 넘고 more보다 더 길면 '돌아가는 길'    up 이보다 높은 곳이면 '높은 곳'
  *   far·save    걷는 길이 far보다 멀고, 켜진 쉼터에서 가면 절반이 안 되고 save 넘게 줄면 지도로 가라고 적는다
- *   try·closer  싸우지 않고 try초를 움직였는데 closer도 가까워지지 않으면 그 목표를 미뤄 둔다(SETBACK). here 안이면 다 온 것이다
+ *   try·closer  싸우지 않고 try초를 움직였는데 closer도 가까워지지 않으면 그 목표를 미뤄 둔다(SETBACK). here 안이면 다 온 것이라 넉넉히 기다린다(linger초)
  *   stuck·pocket·again  빠져나갈 길이 없는 웅덩이, 또는 pocket 안에서 stuck초를 애쓰면 지도로 나갈 수 있다고 알린다. again초에 한 번까지
  */
-export const ROUTE = { travel: 250, settle: 0.8, round: 1.6, more: 90, up: 60, far: 350, save: 150, long: 400, try: 60, closer: 8, here: 40, stuck: 45, pocket: 12, again: 240 };
+export const ROUTE = { travel: 250, settle: 0.8, round: 1.6, more: 90, up: 60, far: 350, save: 150, long: 400, try: 60, closer: 8, here: 40, linger: 120, stuck: 45, pocket: 12, again: 240 };
 /** 마을 안내(_visitGoal): 쉼터에서 이만큼(m) 벗어나면 떠난 것으로 본다 */
 export const VISIT = { leave: 110 };
 /** 같은 자리에서 거듭 쓰러졌을 때(next goal에서 잠시 뺀다). r: 장소의 둘레(지키는 적의 활동 범위) */
@@ -154,7 +154,7 @@ export const progressSystem = {
   hudWidget: true,
   _t: 0, _endT: 0, _hintT: 0, _lastTier: 0, _questKey: null, _wKey: '',
   _goal: null, _goalT: 0, _goalSig: '', _canLv: 0, _restFrom: 0,
-  _way: null, _visit: null, _boards: {}, _try: null, _stuck: null, _tail: null,
+  _way: null, _visit: null, _boards: {}, _try: null, _stuck: null, _tail: null, _blind: false,
 
   init(game) {
     this.game = game;
@@ -295,7 +295,8 @@ export const progressSystem = {
       for (let i = 0; i < E.length && i < n; i++) if (E[i]?.e && !E[i].dead) E[i].e.essence = 0;
       return;
     }
-    if (p.state === 'fail' && g.mode === 'play' && g.player?.state !== 'dead' && !g.interior) this._setback(id);
+    // 한 대에 쓰러지면 '맞았다'(시험 실패)가 먼저, 쓰러진 것이 그다음에 온다: 체력이 없으면 _onDeath가 센다
+    if (p.state === 'fail' && g.mode === 'play' && g.player?.state !== 'dead' && !(g.player?.hp <= 0) && !g.interior) this._setback(id);
   },
   _onTrialKill(p) {
     const T = isOpen(this.game) && this.game.sys.pois?.trial, e = p?.enemy;
@@ -351,7 +352,7 @@ export const progressSystem = {
     this._spotsT = (this._spotsT || 0) - dt;
     try { W.tick(dt, p.grounded || p.state === 'swim' ? p.pos : null, this._spots(g), this._pts || (this._pts = this._points(g))); } catch (e) { if (!this._wayErr) { this._wayErr = true; console.error('[progress way]', e); } }
     const known = W.walk(p.pos.x, p.pos.z, p.pos.x, p.pos.z) !== null;
-    this._wayLeft = known ? 1.5 : (this._wayLeft || 0) - dt;
+    this._wayLeft = known ? 1.5 : (this._wayLeft || 0) - (p.grounded || p.state === 'swim' ? dt : 0); // 나는 동안에는 재지 못한다: 내려설 때까지 목표를 그대로 둔다
     this._wayHold = !known && this._wayLeft > 0;
   },
   /** 불러오는 동안 한 번에 재 둔다: 첫 목표부터 걷는 길로 고른다. */
@@ -575,7 +576,10 @@ export const progressSystem = {
     return null;
   },
   _pickGoal(g) {
-    const C = this._goalCtx(g), keep = this._goal ? this._keepGoal(C, this._goal) : null;
+    // 길을 모른 채 곧은 거리로 고른 목표는, 길을 재고 나면 처음부터 다시 고른다
+    const blind = !!this._way && this._way.walk(g.player.pos.x, g.player.pos.z, g.player.pos.x, g.player.pos.z) === null, was = this._blind;
+    this._blind = blind;
+    const C = this._goalCtx(g), keep = this._goal && !(was && !blind && ['poi', 'village', 'beacon'].includes(this._goal.kind)) ? this._keepGoal(C, this._goal) : null;
     let best = null;
     try { best = this._bestGoal(C, keep && keep[1].kind !== 'rest' ? keep : null); } catch (e) { if (!this._goalErr) { this._goalErr = true; console.error('[progress goal]', e); } }
     const G = keep && !(best && best[0] < keep[0]) ? keep[1] : best ? best[1] : null;
@@ -615,9 +619,10 @@ export const progressSystem = {
     if (!T || T.key !== key) { this._try = { key, s, f, t: 0 }; return; }
     let up = 0;
     try { up = Math.abs(height(G.x, G.z) - p.pos.y); } catch (_) { up = 0; }
-    if (s < T.s - ROUTE.closer || (f !== null && f < (T.f ?? Infinity) - ROUTE.closer) || (s <= ROUTE.here && up < 12)) { T.s = Math.min(T.s, s); if (f !== null) T.f = Math.min(T.f ?? Infinity, f); T.t = 0; return; }
-    if (this._moving(p)) T.t += dt;
-    if (T.t < ROUTE.try) return;
+    const here = s <= ROUTE.here && up < 12;
+    if (s < T.s - ROUTE.closer || (f !== null && f < (T.f ?? Infinity) - ROUTE.closer)) { T.s = Math.min(T.s, s); if (f !== null) T.f = Math.min(T.f ?? Infinity, f); T.t = 0; if (!here) return; }
+    if (this._moving(p)) { if (here) { T.n = (T.n || 0) + dt; T.t = 0; } else T.t += dt; }
+    if (T.t < ROUTE.try && !(T.n >= ROUTE.linger)) return;
     this._try = null;
     const id = (fresh ? 'rest.' : '') + G.id;
     this._setback(id, SETBACK.deaths);
@@ -803,7 +808,7 @@ export const progressSystem = {
     this._syncHudMode();
     tipsSystem.onLoad(state, game);
   },
-  _wayReset() { this._way?.reset(); this._visit = null; this._boards = {}; this._try = null; this._stuck = null; this._tail = null; this._spotL = null; this._pts = null; },
+  _wayReset() { this._way?.reset(); this._visit = null; this._boards = {}; this._try = null; this._stuck = null; this._tail = null; this._spotL = null; this._pts = null; this._blind = false; this._wayHold = false; },
   /** 끝 카드의 조건을 기록에서 다시 읽는다: 뿌리를 쓰러뜨렸는데 아직 끝을 보지 않았으면 타이머를 건다(불러오기·일시정지로 타이머가 사라져도 다시 걸린다). */
   _armEnding() {
     if (this._endT > 0 || !this.isOpenWorld()) return false;
