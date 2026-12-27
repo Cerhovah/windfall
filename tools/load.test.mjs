@@ -7,6 +7,7 @@
 //   linking aside : with KHR_parallel_shader_compile everything is asked for first and nothing drawn before it is linked
 //   early start   : cover at once, the game stands still, the rest is done, a word only after a second, then the cover lifts
 //   context loss  : in the middle of the title and behind the cover (from the beginning), in a running game (all at once)
+//   the save      : health is what it was with every charm read, a new game starts full, a save taken in the air wakes on the ground (both modes)
 // Run: node --import ./tools/_nocss.mjs tools/load.test.mjs
 import './_seed.mjs';
 import * as THREE from 'three';
@@ -270,6 +271,48 @@ section('context loss in the middle');
   cover(); const X = world(); let o2 = 0; X.g.prewarm = () => { o2++; return true; }; X.g._bindContextLoss(); X.g.warm.step(); X.g.startPlay(); await frame(); await frame(); await frame();
   X.canvas.fire('webglcontextlost'); const k = X.drawn.length; await frame(); await frame(); ok(X.drawn.length === k && X.g.covered, 'behind the cover: it waits for the graphics to come back');
   X.canvas.fire('webglcontextrestored'); for (let i = 0; i < 60 && X.g.covered; i++) await frame(); ok(!X.g.covered && o2 === 0 && X.g.warm.done && X.drawn.slice(k).some((x) => x.names.includes('sky.dome')), 'then starts over and finishes');
+}
+
+// ================================================================ the save as it is read: health, and the place a story save wakes up in
+section('health after loading and after a new game');
+{
+  const { EventBus } = await import('../src/core/events.js'), { newState } = await import('../src/core/save.js'), { physics } = await import('../src/world/physicsWorld.js');
+  const { statsSystem } = await import('../src/systems/stats.js'), { itemsSystem } = await import('../src/systems/items.js'), { contractsSystem } = await import('../src/systems/contracts.js'), { Walker } = await import('../src/player/walker.js');
+  const g = Object.create(Game.prototype), events = new EventBus(), player = new Walker(events); player.game = g;
+  Object.assign(g, { THREE, events, player, physics, scene: new THREE.Scene(), settings: {}, slot: 1, mode: 'title', systems: [], sys: {}, sky: { hours: 8, day: 1 }, rig: { shake() {} }, audio: { sfx() {}, setVolumes() {} },
+    ui: { toast() {}, subtitle() {} }, input: { pressed: () => false }, interactables: [], _applyStateToWorld() { this.player.unlock(); } });
+  for (const s of [statsSystem, itemsSystem, contractsSystem]) { g.systems.push(s); g.sys[s.name] = s; } // the order of the game: stats first
+  g.state = newState('시험', 'open'); for (const s of g.systems) s.init(g);
+  const hp = () => [Math.round(player.hp), statsSystem.derived.hpMax];
+  const store = (charms, cur) => { g.mode = 'title'; g.newGame(1, '시험', { mode: 'open' }); const G = g.state.gear; G.owned.charms = [...charms]; G.charms = [charms[0] ?? null, charms[1] ?? null]; itemsSystem._fxDirty = true; statsSystem._recompute(g); player.hp = cur ?? statsSystem.derived.hpMax; statsSystem.onSave(g.state, g); return JSON.parse(JSON.stringify(g.state)); };
+  const plain = store([]), base = plain.hp.cur, full = store(['neulbom_barnacle']), hurt = store(['neulbom_barnacle'], 90), fewer = store(['volatile_pod']);
+  ok(full.hp.cur === base + 30 && fewer.hp.cur === base - 10, `saved with ${full.hp.cur}, ${hurt.hp.cur} and ${fewer.hp.cur} of ${base}`);
+  const frame = () => statsSystem._recompute(g); // what every frame does, also behind the title
+  const load = (s, before = plain) => { g.loadState(JSON.parse(JSON.stringify(before))); frame(); g.loadState(JSON.parse(JSON.stringify(s))); return hp().join('/'); };
+  ok(load(full) === `${base + 30}/${base + 30}`, 'full health with a charm that raises it: still full, whatever was loaded before — ' + hp());
+  ok(load(hurt) === `90/${base + 30}`, 'hurt: as hurt as before — ' + hp());
+  ok(load(fewer, full) === `${base - 10}/${base - 10}` && load(plain, full) === `${base}/${base}`, 'a save with less, after one with more: not over the top');
+  const again = JSON.parse(JSON.stringify(full)); for (let i = 0; i < 5; i++) { g.loadState(again); statsSystem.onSave(g.state, g); } ok(hp()[0] === base + 30, 'nothing is lost by reloading five times');
+  load(full); frame(); g.mode = 'title'; g.newGame(1, '새', { mode: 'open' }); ok(hp().join('/') === `${base}/${base}`, 'a new game after playing that save: full health of its own — ' + hp());
+  load(fewer); frame(); g.mode = 'title'; g.newGame(1, '새', { mode: 'story' }); ok(hp()[0] === hp()[1] && player.stamina === statsSystem.derived.staminaMax, 'also after one with less, and in story mode — ' + hp());
+  ok(errors.length === 0 || !errors.some((e) => /onLoad|onNewGame/.test(e)), 'no system failed: ' + errors.slice(-2));
+}
+
+section('a save taken in the air');
+{
+  const { poisSystem } = await import('../src/systems/pois.js'), { height, bake } = await import('../src/world/heightfield.js'); bake();
+  const spot = [-300, 330], ground = height(...spot);
+  const at = (mode, flags, y, inside = false) => {
+    const p = { pos: new THREE.Vector3(spot[0], y, spot[1]), safe: new THREE.Vector3(1, 2, 3), teleport(x, yy, z) { this.pos.set(x, yy, z); this.moved = true; } };
+    poisSystem._landLoaded.call({ game: { player: p, state: { mode, flags }, interior: inside, physics: { interior: inside, groundAt: (x, z) => ({ y: height(x, z) }) } }, enabled() { return mode === 'open'; } });
+    return p;
+  };
+  for (const [mode, flags] of [['open', {}], ['story', { 'q.M01': 'done' }]]) {
+    let p = at(mode, flags, ground + 80); ok(p.moved && Math.abs(p.pos.y - ground) < 0.5 && p.safe.x === 1, `${mode}: gliding 80 m up: wakes on the ground below, the safe place stays`);
+    p = at(mode, flags, ground + 1); ok(!p.moved, `${mode}: standing: where he stood`);
+    p = at(mode, flags, -900, true); ok(!p.moved, `${mode}: under the ground: where he stood`);
+  }
+  ok(!at('story', { 'q.M01': 'active' }, ground + 80).moved && !at('story', {}, ground + 80).moved, 'story: the fall of the prologue starts over at its own height');
 }
 
 console.log(`\nload: ${checks - fails} ok, ${fails} fail (${made} worlds)`);

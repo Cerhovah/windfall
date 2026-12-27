@@ -304,11 +304,14 @@ export const poisSystem = {
   },
   onNewGame(state) { this._landDue = false; this._all(state); this._syncMode(); this._resetLive(); },
   onLoad(state) { this._all(state); this._syncMode(); this._resetLive(); this._landLoaded(); },
-  /** 활공하던 중에 저장된 기록: 그 높이에서 깨어나면 떨어져 죽으니 바로 아래 땅에 내려놓는다. 아래가 물이면 마지막으로 딛은 자리로. */
+  /**
+   * 활공하던 중에 저장된 기록: 그 높이에서 깨어나면 떨어져 죽으니 바로 아래 땅에 내려놓는다. 아래가 물이면 마지막으로 딛은 자리로. 두 모드 모두.
+   * 이야기 모드는 첫 임무(M01)를 마친 뒤부터: 그 전에는 막차에서 떨어지는 장면이 제 높이에서 다시 시작한다.
+   */
   _landLoaded() {
-    const g = this.game, p = g?.player, ph = g?.physics;
-    this._landDue = this.enabled() && !!(g.interior || ph?.interior); // 실내에서 불러왔다: 바깥으로 나온 뒤에 땅을 찾는다('interior')
-    if (!this.enabled() || this._landDue || !p?.teleport || !ph?.groundAt) return;
+    const g = this.game, p = g?.player, ph = g?.physics, inside = !!(g.interior || ph?.interior);
+    this._landDue = this.enabled() && inside; // 실내에서 불러왔다: 바깥으로 나온 뒤에 땅을 찾는다('interior')
+    if (inside || !p?.teleport || !ph?.groundAt || (!this.enabled() && g.state?.flags?.['q.M01'] !== 'done')) return;
     const { x, y, z } = p.pos, at = ph.groundAt(x, z, y + 1), safe = p.safe?.clone?.();
     if (!(y - Math.max(at.y, 0) > 5)) return;
     if (at.platform || at.y > 0) p.teleport(x, at.y + 0.02, z);
