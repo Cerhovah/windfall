@@ -925,5 +925,23 @@ section('prewarm equivalence');
   }
   console.log(`  ${n} snapshots compared`);
 }
+// ------------------------------------------------------------------ 4. saves and leaving
+section('saves: the whale beaten, but stored before it had sunk; leaving to the title during a fight');
+{
+  const dead = (mode, choice) => { const W0 = world({ mode }); Object.assign(W0.g.state.flags, { 'boss.neulbom.dead': true, 'boss.neulbom.open': true, 'boss.neulbom.rematch': true, ...(choice ? { 'boss.neulbom.choice': choice } : {}) }); const A = W0.S.arenaOf('neulbom'); W0.w.teleport(A.x, physics.groundAt(A.x, A.z - 20, 9999).y, A.z - 20, 0); return W0; };
+  let W0 = dead('open'); W0.S.onLoad(W0.g.state, W0.g);
+  ok(W0.g.flag('boss.neulbom.choice') === 'end' && !W0.S.pendingChoice && W0.S.canRematch('neulbom'), 'open: a save without the choice is healed on load, the whale can be challenged again');
+  ok(!W0.emitted.includes('boss:chosen') && !W0.emitted.includes('boss:dead'), 'open: healing pays and tells nothing');
+  ok(W0.S.challenge('neulbom') === true && W0.S.active?.bossId === 'neulbom', 'open: and the rematch starts');
+  W0 = dead('open', 'sleep'); W0.S.onLoad(W0.g.state, W0.g); ok(W0.g.flag('boss.neulbom.choice') === 'sleep' && !W0.S.pendingChoice, 'open: a stored choice stays');
+  W0 = dead('story'); W0.S.onLoad(W0.g.state, W0.g); ok(W0.g.flag('boss.neulbom.choice') === undefined && W0.S.pendingChoice?.options.length === 2, 'story: the choice is still the player\'s');
+  for (const mode of ['open', 'story']) for (const id of ['scale', 'neulbom', 'minkyu']) {
+    W0 = world({ mode }); if (mode === 'story') W0.g.setFlag(`boss.${id}.open`, true);
+    const b = W0.enter(id); W0.run(0.5); const wall = W0.S.walls[id], seen = () => [!!W0.S.active, !!b._shown && b.state !== 'dormant', !!wall?.mesh.visible, !!W0.S._marks?.[id]?.visible];
+    const before = seen(); W0.g.mode = 'title'; W0.g.events.emit('title:enter', {});
+    ok(before[0] && before[2] && seen().every((v) => !v) && !wall.colliders?.length, `${mode} ${id}: nothing of the fight stands behind the title (${before} → ${seen()})`);
+  }
+  physics.interior = false;
+}
 console.log(`\n${checks - fails}/${checks} checks passed`);
 process.exit(fails ? 1 : 0);

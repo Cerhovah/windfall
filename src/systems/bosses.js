@@ -3125,6 +3125,7 @@ export const bossesSystem = {
     const ev = game.events;
     ev.on('player:death', () => { if (this.active) this._playerDown = true; });
     ev.on('player:revive', () => { this._playerDown = false; if (this.active) this.abort('death'); });
+    ev.on('title:enter', () => this._resetAll()); // 싸우다 타이틀로 나가면 보스와 안개 벽이 뒤의 들판에 남지 않게
     ev.on('rest', () => {
       if (this.active) this.abort('rest');
       // open world: a rest re-arms every defeated boss for a rematch (reduced rewards)
@@ -3916,7 +3917,8 @@ export const bossesSystem = {
       b.reset();
       if (b.root) b.root.visible = false;
       if (id === 'neulbom') { b._removeColliders(); b.choice = null; b.sinkT = 0; }
-      if (this.walls[id]) { this.walls[id].open(0); this.walls[id].alpha = 0; }
+      if (this.walls[id]) { this.walls[id].open(0); this.walls[id].alpha = 0; this.walls[id].mesh.visible = false; }
+      if (this._marks?.[id]) this._marks[id].visible = false;
     }
   },
   onNewGame() { this._resetAll(); },
@@ -3927,6 +3929,8 @@ export const bossesSystem = {
     if (state?.progress) delete state.progress.inBoss;
     const nb = this.bosses.neulbom;
     if (game.flag('boss.neulbom.dead')) {
+      // 자유 탐험에는 고르는 장면이 없다. 쓰러지는 도중에 꺼진 기록은 선택이 비어 있고, 비워 두면 다시 도전할 수 없다: setPendingChoice와 같은 값으로 채운다
+      if (isOpen(game) && !game.flag('boss.neulbom.choice')) state.flags['boss.neulbom.choice'] = BOSSES.neulbom.choice.options[0].id;
       nb.choice = game.flag('boss.neulbom.choice') || null;
       if (nb._shown) nb.onShowDead();
       if (!nb.choice) this.pendingChoice = { id: 'neulbom', pos: new THREE.Vector3(BOSSES.neulbom.arena.x, 0, BOSSES.neulbom.arena.z), options: BOSSES.neulbom.choice.options.map((o) => ({ ...o })), prompt: BOSSES.neulbom.choice.prompt };
