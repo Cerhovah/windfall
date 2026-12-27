@@ -1356,7 +1356,7 @@ export const screensSystem = {
       list.appendChild(h('div.tw-key-row' + (codes.length ? '' : '.nokey'), {}, h('span.nm', {}, label), btn));
     }
     body.append(h('div.tw-sub', {}, '항목을 누르고 새 키를 누른다. Esc로 취소.'));
-    if (this._keyNote) body.appendChild(h('div.tw-row.bad.tw-keynote', {}, this._keyNote));
+    if (this._keyNote) body.appendChild(h('div.tw-keynote', {}, this._keyNote));
     body.append(list,
       h('div.tw-fine', {}, `게임패드: RB 약공격, RT 강공격, LB 막기, B 구르기·달리기, A 점프·상호작용, X 병, Y 퀵아이템, LT+X/Y 계약${isOpen(game) ? '' : ', LT+B 마름 스킬'}.`));
   },
