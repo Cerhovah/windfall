@@ -2598,7 +2598,7 @@ export const enemiesSystem = {
     if (e.atkPhase === 'windup') {
       e.atkK = Math.max(e.atkK, clamp(e.atkT / wu, 0, 1)); // 예비동작이 늘어나도 자세가 되감기지 않는다
       const late = e.atkT > wu - 0.25;
-      out.face = a.tags.includes('aoe') ? null : toP;
+      out.face = a.tags.includes('aoe') ? null : a.tags.includes('behind') ? toP + Math.PI : toP; // 뒷발질은 등을 상대에게 돌린다
       out.turn = def.backward ? 9 : def.turn * (late ? 0.25 : 0.7);
       if (a.tags.includes('aoe')) {
         // 두더지: 땅속에서 균열 아래로
@@ -2670,7 +2670,7 @@ export const enemiesSystem = {
     const reach = (a.tags.includes('charge') ? e.radius + 0.5 : a.range * e.scale) + tr;
     if (d > reach) return false;
     if (a.arc >= 360 || d < 0.3) return true;
-    const ang = Math.abs(ST.angDiff(e.yaw, Math.atan2(dx, dz)));
+    const ang = Math.abs(ST.angDiff(a.tags.includes('behind') ? e.yaw + Math.PI : e.yaw, Math.atan2(dx, dz))); // 뒷발질('behind')은 등 쪽을 친다
     return ang <= (a.arc / 2) * D2R + Math.atan2(tr, Math.max(0.3, d));
   },
 
