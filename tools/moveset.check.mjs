@@ -1,5 +1,5 @@
 // Weapon look, sound and move set check, plus the air actions: per-weapon stances and poses, tip clearance, signatures, swing
-// pitch and trail class, the mace split, the damage table, weapon-skill scaling with sense, Space-to-glide and the plunge attack.
+// pitch and trail class, the drawn weapon against the hit line, the mace split, the damage table, weapon-skill scaling with sense, Space-to-glide and the plunge attack.
 // Real Walker + combat + Avatar + weaponFx on flat ground (unbaked heightfield = y 0).
 // Run: node --import ./tools/_nocss.mjs tools/moveset.check.mjs   (VERBOSE=1 prints every check)
 import './_seed.mjs';
@@ -16,6 +16,7 @@ import { CameraRig } from '../src/player/camera.js';
 import { combatSystem, feelTier } from '../src/systems/combat.js';
 import { weaponFxSystem as fx, TRAIL } from '../src/systems/weaponFx.js';
 import { physics } from '../src/world/physicsWorld.js';
+import { capProfile } from '../src/world/vegetation.js';
 
 let passes = 0, fails = 0;
 const ok = (c, msg) => { if (c) { passes++; if (process.env.VERBOSE) console.log('ok  ', msg); } else { fails++; console.error('FAIL', msg); } };
@@ -173,6 +174,77 @@ section('hit timing and hitboxes');
     if (a !== b || !a.includes('/')) diff.push(id);
   }
   ok(!diff.length, 'the drawn body never changes the weapon segment or the hits: ' + diff.join(', '));
+}
+
+// ---------------------------------------------------------------- 3b. what is seen swinging is where it hits
+// Angle between the drawn weapon (hand to tip) and the hit line (weaponSeg, chest to tip) over the live frames, drawn at 60 frames/s. The plunge has
+// no segment: it hits straight below, so its line is the way down while it drops. The wind-up brings the weapon round before the first live frame.
+section('drawn weapon and hit line (mean/peak degrees over the live frames; left hand: largest gap to the shaft)');
+{
+  const FR = 1 / 60, MEAN = 15, PEAK = 30, RAD = 180 / Math.PI;
+  const hand = new THREE.Vector3(), tip = new THREE.Vector3(), line = new THREE.Vector3(), lh = new THREE.Vector3(), ph = new THREE.Vector3();
+  const DOWN = new THREE.Vector3(0, -1, 0), bad = [], loose = [], jumps = [], rows = [];
+  /** Run one input sequence; look(attack, drawn) is called after every drawn frame, press(i) before it. */
+  const film = (m, frames, press, look) => {
+    const { w, game } = m, av = game.avatar;
+    for (let i = 0; i < frames; i++) {
+      if (press(i) === false) return;
+      w.stamina = 100; w.exhaustT = 0; w.skillCd = 0;
+      m.step(FR, () => { fx.fixed(DT, game); });
+      fx.update(FR, game); av.update(FR, w, 0);
+      const off = av._S.off && w.attack && av._strikes(w, true) && !av._strikes(w, false); // the left dagger strikes
+      (off ? av.offHandSocket : av.handSocket).getWorldPosition(hand);
+      if (off) { fx.offMesh.updateWorldMatrix(true, false); tip.set(0, fx.tips[w.weaponId], 0).applyMatrix4(fx.offMesh.matrixWorld); } else fx.tipWorld(tip);
+      look(w.attack, off);
+    }
+  };
+  const start = (id) => { const m = mk(id); m.game.avatar = new Avatar(m.scene); fx.init(m.game); m.game.sys.weaponFx = fx; film(m, 30, () => {}, () => {}); return m; };
+  const stat = (a) => [a.reduce((q, x) => q + x, 0) / a.length, Math.max(...a)];
+  for (const id of IDS) {
+    const W = WEAPONS[id], got = new Map(), two = W.hand === 'two'; let gap = 0, gapAt = '', jump = 0, jumpAt = '', last = null;
+    const label = (a) => (a.kind === 'light' ? 'light ' + (W.light.indexOf(a.move) + 1) : a.kind === 'skill' ? 'skill.' + (a.stage + 1) : a.kind);
+    const look = (m) => (a, off) => {
+      const { w } = m, l = a && !a.move.noHit ? label(a) : '';
+      if (w.weaponSeg.active) { if (!got.has(l)) got.set(l, []); line.copy(w.weaponSeg.tip).sub(w.weaponSeg.base); got.get(l).push(tip.clone().sub(hand).angleTo(line) * RAD); }
+      if (two && a && (a.phase === 'active' || (a.phase === 'windup' && a.t > 0.1))) {
+        m.game.avatar.offHandSocket.getWorldPosition(lh).sub(hand); const d = tip.clone().sub(hand).normalize(), g = lh.addScaledVector(d, -lh.dot(d)).length(); if (g > gap) { gap = g; gapAt = l; }
+      }
+      // the striking hand never jumps: way in one drawn frame, relative to the body (a full turn carries it further)
+      const h = hand.clone().sub(w.pos); if (last && !off && last.off === off && w.state === 'attack' && !m.game.avatar._spins(a.move)) { const d = h.distanceTo(last.h); if (d > jump) { jump = d; jumpAt = l; } } last = { h, off };
+    };
+    const lights = start(id); film(lights, 300, () => { const a = lights.w.attack; if (!lights.w.buffer && (!a || a.phase === 'recovery')) lights.w.input.attackLPressed = true; }, look(lights));
+    const heavy = start(id); last = null; film(heavy, 110, (i) => { if (i === 0) heavy.w.input.attackHPressed = true; }, look(heavy));
+    const run = start(id); last = null; film(run, 130, (i) => { run.w.input.move.y = i < 60 ? 1 : 0; run.w.input.sprint = i < 60; if (i === 60) run.w.input.attackLPressed = true; }, look(run));
+    const roll = start(id); last = null; film(roll, 120, (i) => { roll.w.input.move.y = 1; if (i === 0) roll.w.input.dodgePressed = true; if (i === 16) roll.w.input.attackLPressed = true; }, look(roll));
+    const skill = start(id); last = null; film(skill, 200, (i) => { if (i === 0) skill.w.input.skillPressed = true; }, look(skill));
+    // plunge: every frame of the drop and the frame of the landing
+    const pl = start(id), down = []; pl.drop(14); film(pl, 6, () => {}, () => {}); pl.w.input.attackLPressed = true;
+    film(pl, 200, () => pl.w.state === 'air', () => { if (pl.w.plunge?.phase === 'drop') down.push(tip.clone().sub(hand).angleTo(DOWN) * RAD); });
+    if (down.length) got.set('plunge', down);
+    const WANT = ['light 1', 'light 2', 'light 3', 'heavy', 'run', 'roll', 'plunge'];
+    for (const n of WANT) if (!got.get(n)?.length) bad.push(`${id} ${n} not measured`);
+    for (const [n, a] of got) { const [mean, peak] = stat(a); if (!(mean <= MEAN && peak <= PEAK)) bad.push(`${id} ${n} ${mean.toFixed(0)}/${peak.toFixed(0)}`); }
+    if (two && !(gap <= 0.1)) loose.push(`${id} ${gapAt} ${gap.toFixed(2)}`);
+    if (!(jump <= 0.5)) jumps.push(`${id} ${jumpAt} ${jump.toFixed(2)}`);
+    rows.push(`  ${id.padEnd(11)}${[...got].map(([n, a]) => { const [q, k] = stat(a); return `${n.replace('light ', 'L')} ${q.toFixed(0)}/${k.toFixed(0)}`; }).join('  ')}${two ? `  left hand ${gap.toFixed(2)} m` : ''}  hand step ${jump.toFixed(2)} m`);
+  }
+  // a round sweep that is cut short (hit, roll): the body turns on from where it is, never a jump. Largest turn of the body in one drawn frame.
+  const cut = [];
+  for (const [id, kind, n] of [['axe', 'light', 3], ['sickle', 'skill', 1]]) for (const at of [0.2, 0.5, 0.8]) {
+    const m = start(id), { w, game } = m, y = () => game.avatar.root.rotation.y - w.yaw; let own = 0, after = 0, prev = y(), stage = 0;
+    film(m, 400, () => { const a = w.attack;
+      if (stage) return ++stage < 30;
+      if (a && game.avatar._spins(a.move) && a.phase === 'active' && a.t >= a.move.windup + a.move.active * at) { w.setState('hitstun'); stage = 1; return true; }
+      if (kind === 'skill') { if (!a) w.input.skillPressed = true; } else if (!w.buffer && (!a || a.phase === 'recovery')) w.input.attackLPressed = true;
+      return true;
+    }, () => { const d = Math.abs(Math.atan2(Math.sin(y() - prev), Math.cos(y() - prev))); prev = y(); if (stage) after = Math.max(after, d); else own = Math.max(own, d); });
+    if (!stage || !(after <= own + 0.05)) cut.push(`${id} at ${at}: ${after.toFixed(2)} rad after, ${own.toFixed(2)} before${stage ? '' : ' (never cut)'}`);
+  }
+  console.log(rows.join('\n'));
+  ok(!cut.length, 'a round sweep cut short never makes the body jump round: ' + cut.join(', '));
+  ok(!bad.length, `the drawn weapon stays within ${MEAN} deg of the hit line on average and ${PEAK} deg at worst: ` + bad.join(', '));
+  ok(!loose.length, 'two-handed swings keep the left hand on the shaft (0.1 m): ' + loose.join(', '));
+  ok(!jumps.length, 'the hand never jumps more than 0.5 m in a drawn frame: ' + jumps.join(', '));
 }
 
 // ---------------------------------------------------------------- 4. meshes and draw calls
@@ -427,6 +499,38 @@ section('camera');
   const o = swing('open'), st = swing('story');
   ok(o.turned > 0.8 && o.worst < 0.15, `glide into plunge keeps the heading of the view (turned ${o.turned.toFixed(2)}, swings ${o.worst.toFixed(2)} rad; story mode as before ${st.worst.toFixed(2)})`);
   ok(near(b - a, 0.6, 0.05) && near(c, a, 0.02), `pulls back 0.6 m in a plunge, not with comfort on (${a.toFixed(2)} / ${b.toFixed(2)} / ${c.toFixed(2)} m)`);
+}
+
+// A giant mushroom as world/nature.js builds it: a stem, and a drum of 0.8 of the drawn cap's radius. The view must never sit inside the drawn cap.
+section('camera and mushroom caps');
+{
+  const S = 1.8, at = 40, UNDER = 9.7 * S, TOP = 12.6 * S, R = 5.4 * S, outline = [[0, TOP], ...capProfile(R, TOP, UNDER).map((v) => [v.x, v.y]), [0, UNDER + (TOP - UNDER) * 0.1]];
+  const stem = physics.addCollider({ type: 'cyl', x: at, z: at, r: 1.05 * S, y0: -1, y1: UNDER }), drum = physics.addCollider({ type: 'cyl', x: at, z: at, r: R * 0.8, y0: UNDER, y1: 12.4 * S });
+  const inside = (v) => { const r = Math.hypot(v.x - at, v.z - at); let q = false; for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) { const [xi, yi] = outline[i], [xj, yj] = outline[j]; if ((yi > v.y) !== (yj > v.y) && r < (xj - xi) * (v.y - yi) / (yj - yi) + xi) q = !q; } return q; };
+  /** Off the cap (or along the ground): frames with the view inside the cap, cuts of the view, and its path. */
+  const go = (way, mode, blind = false) => {
+    const m = mk('pipe', { mode }), w = m.w, rig = new CameraRig(new THREE.PerspectiveCamera(58, 1.6, 0.1, 500)), path = [], rel = new THREE.Vector3(), last = new THREE.Vector3();
+    rig.motionComfort = true; // no random shake on landing
+    if (blind) rig._capsNear = () => rig._caps;
+    const ground = way === 'ground', r0 = ground ? 3 : R * 0.8 - (way === 'edge' ? 0.3 : 2);
+    w.teleport(at + r0, undefined, at, Math.PI / 2); w.pos.y = ground ? 0 : 12.4 * S + 0.02;
+    rig.snap(w); let air = 0, bad = 0, cuts = 0, n = 0;
+    for (let i = 0; i < 260; i++) {
+      w.input.move.y = ground || !air ? 1 : 0; w.input.sprint = way === 'fall'; if (ground && i === 130) w.input.jumpPressed = true;
+      if (w.state === 'air') { if (++air === 4 && way === 'plunge') w.input.attackLPressed = true; }
+      w.input.camYaw = Math.PI / 2; m.step(1 / 60); w.hp = w.hpMax; rig.update(1 / 60, w, { x: 0, y: 0 });
+      const c = rig.camera.position; path.push(c.x, c.y, c.z); rel.copy(c).sub(w.pos);
+      if (air || ground) { n++; if (inside(c)) bad++; if (last.lengthSq() && rel.distanceTo(last) > 1.5) cuts++; } last.copy(rel);
+    }
+    return { bad, cuts, n, air, path: path.map((x) => x.toFixed(4)).join() };
+  };
+  for (const way of ['fall', 'edge', 'plunge']) {
+    const a = go(way, 'open'), b = go(way, 'open', true);
+    ok(a.air > 20 && a.bad === 0 && a.cuts <= 1, `${way}: the view is never inside the cap and is cut at most once (${a.bad} frames inside, ${a.cuts} cuts; without knowing the cap ${b.bad} frames)`);
+    if (way !== 'plunge') ok(go(way, 'story').path === go(way, 'story', true).path, `${way}: story mode keeps its camera`);
+  }
+  const wk = go('ground', 'open'); ok(wk.air > 0 && wk.path === go('ground', 'open', true).path, 'walking and jumping on the ground from the stem out past the rim: the camera is the same as without the rule');
+  physics.removeCollider(stem); physics.removeCollider(drum);
 }
 
 console.log(`\nmoveset: ${passes} passed, ${fails} failed`);

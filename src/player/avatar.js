@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { patchCharacter } from '../world/restore.js';
 import { WEAPONS } from '../data/weapons.js';
+import { TUNING } from './tuning.js';
 
 // Muted cloth swatches (index-compatible with the old scarf palette used by charSetup/screens).
 export const SCARF_COLORS = ['#5b4a42', '#6b5a44', '#6e6a4e', '#4d5a46', '#465a5e', '#3f4a5c', '#4e4658', '#5e4650', '#8a857a', '#2e2b30', '#3e5552', '#6a5f4a'];
@@ -293,6 +294,10 @@ const CARRY = {
   plant: [0.05, -0.62, 0.78],   // driven into the ground after a plunge
 };
 const OFF_GUARD = [-0.8, 0.5, 0.3];
+const LEAD = 0.12, LEAD_END = 0.012; // 선딜의 마지막 이만큼(초)은 이미 휘두르는 중이고, 판정이 살아나기 직전에 판정 선 위에 온다
+const SPIN_COIL = 2.3;         // 한 바퀴 도는 베기: 휘두르기 전에 몸을 이만큼(rad) 감는다
+const HAND_OUT = 0.4;           // 판정 동안 무기를 쥔 손은 가슴에서 판정 선을 따라 적어도 이만큼 나가 있다(m)
+const PLUNGE_SINK = 0.45;       // 내리찍기: 무기 길이의 이만큼까지 땅에 박힌다
 const TIP_CLEAR = 0.08;         // 들고 있는 무기 끝은 땅에서 이만큼 떠 있다(m)
 
 const GUARD = pose({ spine: [0.14, 0.1, 0], chest: [0.05, 0, 0], neck: [0.1, 0, 0], shR: [-1.2, 0.3, 0.2], elR: [-1.35, 0, 0], wrR: [0, 0, 0.5], shL: [-1.0, 0, -0.35], elL: [-1.25, 0, 0], hipL: [-0.28, 0, 0.06], knL: [0.38, 0, 0], hipR: [0.1, 0, -0.08], knR: [0.3, 0, 0], dy: -0.08 }, STAND);
@@ -472,7 +477,7 @@ export class Avatar {
     this._darkK = 0; this._sheenK = 0;
     this._lantVel = 0; this._lantAng = 0; this._lantVelZ = 0; this._lantAngZ = 0; this._prevVel = new THREE.Vector3();
     this._aimR = { w: 0, dir: new THREE.Vector3(0, -1, 0), init: false }; this._aimL = { w: 0, dir: new THREE.Vector3(0, -1, 0), init: false };
-    this._S = STANCE.plain; this._gripK = 0; this._stabK = 0; this._hop = 0; this._cock = null; this._atkSet = null; this._mir = { mirror: false };
+    this._S = STANCE.plain; this._gripK = 0; this._stabK = 0; this._hop = 0; this._spin = 0; this._shiftR = new THREE.Vector3(); this._shiftL = new THREE.Vector3(); this._plDir = [0, 1, 0]; this._cock = null; this._atkSet = null; this._mir = { mirror: false };
     this.recolor();
   }
 
@@ -649,7 +654,7 @@ export class Avatar {
     // 손에 든 무기도 인물 보조광을 받는다(무기 재질은 weaponFx가 만든다. 한 번만 덧씌운다)
     if (!this._wpnLit) { const wm = p.game?.sys?.weaponFx?.weaponMat; if (wm) { this._wpnLit = true; if (!wm.userData.charLit) { wm.userData.charLit = true; patchCharacter(wm, { fill: 1.5, rim: 1.6, key: 'wpn' }); } } }
     this.root.position.copy(p.pos);
-    this.root.rotation.set(0, p.yaw + this._spinYaw(p), 0);
+    this.root.rotation.set(0, p.yaw + this._spinYaw(p, dt), 0);
     if ((this._mutT -= dt) <= 0) { this._mutT = 0.5; this._readMutations(p); }
 
     const T = this._tgt;
@@ -864,12 +869,19 @@ export class Avatar {
   }
 
   /** Whole-body turn for round sweeps (arc >= 300 deg: sickle whirl, axe finisher): one full turn over the active frames. */
-  _spinYaw(p) {
+  _spins(m) { return m.arc >= 300 && !m.shock && !m.thrust && !m.overhead && m.pose !== 'whirl'; } // 사슬은 몸이 아니라 머리 위에서 돈다
+  _spinYaw(p, dt) {
     const a = p.state === 'attack' ? p.attack : null, m = a && a.move;
-    if (!m || !(m.arc >= 300) || m.shock || m.thrust || m.overhead || m.pose === 'whirl') return 0; // 사슬은 몸이 아니라 머리 위에서 돈다
-    const k = clamp((a.t - m.windup) / Math.max(0.01, m.active), 0, 1);
-    if (k <= 0 || k >= 1) return 0;
-    return (a.mirror ? -1 : 1) * Math.PI * 2 * k; // follows the weapon tip (linear, like the hit sweep)
+    if (!m || !this._spins(m)) {
+      this._spin = Math.abs(this._spin) > 0.01 ? this._spin * Math.exp(-18 * dt) : 0;
+      return this._spin;
+    }
+    // The body coils towards the side the blow starts from, turns once with the weapon in front of it (linear, like the hit sweep) and runs out
+    // to the front again in the same direction.
+    const s = a.mirror ? 1 : -1, t = a.t - m.windup - m.active;
+    const k = a.phase === 'windup' ? this._lead(p) : a.phase === 'active' ? 1 : 1 - smooth(t / Math.max(0.01, m.recovery) / 0.5);
+    const yaw = s * SPIN_COIL * k - (a.phase === 'active' ? s * TAU * clamp((a.t - m.windup) / Math.max(0.01, m.active), 0, 1) : 0);
+    return (this._spin = yaw - TAU * Math.round(yaw / TAU)); // as drawn: a turn that is cut short (hit, roll) runs out from there, without a jump
   }
 
   /** Attack key poses. Returns weapon aim weight (0..1). */
@@ -910,7 +922,7 @@ export class Avatar {
       aim = smooth((k - 0.2) / 0.8);
     } else if (a.phase === 'active' || t < wu + ac) {
       const k = clamp((t - wu) / ac, 0, 1);
-      lerpPose(T, wind, set.strike, easeInOut(k));
+      lerpPose(T, wind, set.strike, easeInOut(k) * (this._spins(m) ? 0.3 : 1)); // 도는 베기는 몸 전체가 돌므로 허리는 감은 채로 둔다
       if (arch === 'leap') this._hop = 0.42 * Math.cos(Math.PI * 0.5 * smooth(k));
       aim = 1;
     } else {
@@ -942,9 +954,9 @@ export class Avatar {
     switch (st) {
       case 'move': dir = p.lockTarget ? D.ready : p.speed > 5.2 ? D.run : D.walk; off = p.lockTarget ? O?.ready : p.speed > 5.2 ? O?.run : O?.walk; hold = p.lockTarget ? !!S.holdReady : hold; break;
       case 'guard': dir = p.parryT > 0 || p.parryGapT > 0 ? CARRY.parry : CARRY.guard; off = OFF_GUARD; rate = p.parryGapT > 0 ? 12 : 30; hold = S.grip !== undefined; break; // a missed parry leaves the arm out before the guard settles
-      case 'attack': rate = 45; hold = S.grip !== undefined; if (a?.kind === 'plunge' && a.t < 0.4 * m.recovery) dir = off = CARRY.plant; break;
+      case 'attack': rate = a?.phase === 'windup' && m ? 26 + 70 * this._lead(p) : 38; hold = S.grip !== undefined; if (a?.kind === 'plunge' && a.t < 0.4 * m.recovery) dir = off = CARRY.plant; break;
       case 'execute': dir = off = CARRY.raise; rate = 30; hold = S.grip !== undefined; break;
-      case 'air': if (p.plunge) { dir = off = p.plunge.phase === 'fold' ? CARRY.raise : CARRY.down; rate = 30; hold = S.grip !== undefined; } break;
+      case 'air': if (p.plunge) { dir = off = this._plungeDir(p.plunge); rate = 120; hold = S.grip !== undefined; } break;
       case 'hitstun': case 'flask': hold = false; break;
       case 'dodge': case 'knockdown': case 'dead': case 'swim': case 'glide': w = 0; hold = false; break;
       default: if (p.lockTarget) { dir = D.ready; off = O?.ready; hold = !!S.holdReady; }
@@ -952,15 +964,30 @@ export class Avatar {
     // where the blow goes: cocked back in the windup, the hit line itself while active, the end of the swing afterwards
     const aim = st === 'execute' ? 2 : a && m && a.kind !== 'plunge' && atkW > 0 && p.weaponSeg ? 1 : 0;
     const len = p.game?.sys?.weaponFx?.tips?.[p.weaponId] ?? 1;
-    const gy = st === 'air' ? groundY : p.pos.y;
+    // a plunge drives the point into the ground (up to PLUNGE_SINK of the weapon) and pulls it out again while getting up
+    const sink = p.plunge?.phase === 'drop' ? 1 : a?.kind === 'plunge' ? 1 - smooth(a.t / Math.max(0.01, 0.4 * m.recovery)) : 0;
+    const gy = (st === 'air' ? groundY : p.pos.y) - sink * PLUNGE_SINK * len;
     const n = st !== 'air' && p.groundNormal && p.groundNormal.y > 0.5 ? p.groundNormal : null;
+    if (st === 'attack' || st === 'idle' || st === 'move') { this._armToLine(p, false, len, this._shiftR, dt, aim === 1); if (dual) this._armToLine(p, true, len, this._shiftL, dt, aim === 1); }
+    else { this._shiftR.set(0, 0, 0); this._shiftL.set(0, 0, 0); }
     this._orient(sock, this._aimR, p, dir, aim, atkW, w, rate, dt, len, gy, n, false);
     // left hand: the second blade, or the shaft of a two-handed weapon
     if (dual && st !== 'flask') this._orient(this.offHandSocket, this._aimL, p, off || D.idle, aim & 1, atkW, w, rate, dt, len, gy, n, true);
     else if (this._aimL.init || this._aimL.w > 0) { this._aimL.init = false; this._aimL.w = 0; this.offHandSocket.quaternion.copy(this._socketRest); }
     const gk = hold && S.grip !== undefined ? 1 : 0;
     this._gripK += (gk - this._gripK) * (1 - Math.exp(-(st === 'attack' ? 26 : 12) * dt));
-    if (this._gripK > 0.01) this._gripLeft(S.grip, this._gripK);
+    if (this._gripK > 0.01) {
+      if (this._bringShaft(S.grip, this._gripK)) this._orient(sock, this._aimR, p, dir, aim, atkW, w, rate, 0, len, gy, n, false);
+      this._gripLeft(S.grip, this._gripK);
+    }
+  }
+
+  /** Plunge: raised for a moment, then over the front and point down by the time the drop begins. Avatar-local direction. */
+  _plungeDir(pl) {
+    const fold = TUNING.combat.plunge.fold, k = pl.phase === 'fold' ? easeInOut(clamp((pl.t - fold * 0.35) / (fold * 0.55), 0, 1)) : 1;
+    const up = Math.atan2(CARRY.raise[1], CARRY.raise[2]), a = up + (Math.atan2(CARRY.down[1], CARRY.down[2]) - up) * k, D = this._plDir;
+    D[0] = 0; D[1] = Math.sin(a); D[2] = Math.cos(a);
+    return D;
   }
 
   /** Avatar-local direction -> world (root yaw only). */
@@ -976,19 +1003,95 @@ export class Avatar {
     return l > 0.2 ? _v4.multiplyScalar(1 / l) : null;
   }
 
+  /** Two daggers striking together (cross, fang). */
+  _bothStrike(m) { return !!this._S.off && (m.pose === 'cross' || m.pose === 'fang'); }
+  /** Does this hand deliver the blow? Otherwise its blade stays in its guard. */
+  _strikes(p, isOff) { const a = p.attack; return this._bothStrike(a.move) || isOff === (!!this._S.off && !!a.mirror && !!this._atkSet); }
+
+  /** World position of the end of the hit line for one hand: where the blow starts (windup), where it is (active), where it ended. */
+  _hitTip(p, isOff, out) {
+    const a = p.attack, m = a.move, phase = a.phase || 'active';
+    const k = phase === 'active' ? clamp((a.t - m.windup) / Math.max(0.01, m.active), 0, 1) : phase === 'windup' ? 0 : 1;
+    if (isOff && this._bothStrike(m) && p._tipAt) { this._mir.mirror = !a.mirror; p._tipAt(m, this._mir, k, out); }
+    else if (phase === 'recovery' && p._tipAt) p._tipAt(m, a, 1, out);
+    else out.copy(p.weaponSeg.tip);
+    return out;
+  }
+
+  /**
+   * How far the weapon has come round to the blow: 0 cocked back, 1 on the hit line. The last part of the windup already swings, so that the
+   * weapon is there at the first live frame instead of starting to move at it. A heavy that is held to charge stays cocked.
+   */
+  _lead(p) {
+    const a = p.attack, m = a.move;
+    if (a.phase !== 'windup') return 1;
+    if (a.charging || (a.kind === 'heavy' && m.chargeMax && !a.released && p.input?.attackHHeld)) return 0;
+    const len = Math.min(LEAD, m.windup * 0.8);
+    return easeInOut(clamp((a.t - (m.windup - LEAD_END - len)) / len, 0, 1));
+  }
+
   /** Attack: cocked back in the windup, the hit line itself while active, the end of the swing afterwards. Unit direction in _v4, or null. */
   _aimSwing(p, hand, isOff) {
-    const a = p.attack, m = a.move, dual = !!this._S.off;
-    const phase = a.phase || 'active', both = dual && (m.pose === 'cross' || m.pose === 'fang');
-    if (!both && isOff !== (dual && !!a.mirror && !!this._atkSet)) return null; // the other blade stays in its guard
-    const cock = phase === 'windup' ? this._cock : null;
-    if (cock) return this._local(p, cock[0] * (a.mirror ? -1 : 1) * (both && isOff ? -1 : 1), cock[1], cock[2], _v4).normalize();
-    const k = phase === 'active' ? clamp((a.t - m.windup) / Math.max(0.01, m.active), 0, 1) : phase === 'windup' ? 0 : 1;
-    if (both && isOff && p._tipAt) { this._mir.mirror = !a.mirror; p._tipAt(m, this._mir, k, _v4); }
-    else if (phase === 'recovery' && p._tipAt) p._tipAt(m, a, 1, _v4);
-    else _v4.copy(p.weaponSeg.tip);
-    const l = _v4.sub(hand).length();
-    return l > 0.25 ? _v4.multiplyScalar(1 / l) : null;
+    if (!this._strikes(p, isOff)) return null;
+    const a = p.attack, cock = a.phase === 'windup' ? this._cock : null, k = cock ? this._lead(p) : 1;
+    const l = this._hitTip(p, isOff, _v4).sub(hand).length();
+    if (l > 0.25) _v4.multiplyScalar(1 / l); else if (k >= 1) return null;
+    if (k < 1) _v4.lerp(this._local(p, cock[0] * (a.mirror ? -1 : 1) * (isOff && this._bothStrike(a.move) ? -1 : 1), cock[1], cock[2], _v5).normalize(), 1 - k).normalize();
+    return _v4;
+  }
+
+  /**
+   * The hit line starts at the chest, the drawn weapon in the hand. While the blow is live the arm brings the hand to within a fifth of the
+   * weapon's length of that line (two-bone IK over the key pose), so that what is seen swinging lies where it hits. Fades in with the end of the
+   * windup and out early in the recovery; `o` (avatar-local shift of the hand) keeps it steady when one attack runs into the next.
+   */
+  _armToLine(p, isOff, len, o, dt, on) {
+    const a = p.attack, m = a?.move, sock = isOff ? this.offHandSocket : this.handSocket;
+    let k = 0;
+    if (on && !m.noHit && !m.shock && m.pose !== 'whirl' && this._strikes(p, isOff)) // 사슬 돌리기는 손을 머리 위에 두고 사슬만 판정 선을 따라 돈다
+      k = a.phase === 'windup' ? this._lead(p) : a.phase === 'active' ? 1 : 1 - smooth((a.t - m.windup - m.active) / Math.max(0.01, m.recovery) / 0.35);
+    if (k <= 0 && o.lengthSq() < 1e-6) return;
+    const hand = sock.getWorldPosition(_v2), c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+    _v3.set(0, 0, 0);
+    if (k > 0) {
+      const u = this._hitTip(p, isOff, _v1).sub(p.weaponSeg.base).normalize();
+      _v3.copy(hand).sub(p.weaponSeg.base);
+      const along = _v3.dot(u), off = _v3.addScaledVector(u, -along).length(), free = clamp(len * 0.2, 0.1, 0.36);
+      _v3.multiplyScalar(off > free ? k * (free / off - 1) : 0).addScaledVector(u, m.thrust ? 0 : k * Math.max(0, HAND_OUT - along));
+      _v3.set(_v3.x * c - _v3.z * s, _v3.y, _v3.x * s + _v3.z * c); // world -> avatar
+    }
+    o.lerp(_v3, k >= 1 ? 1 : 1 - Math.exp(-(24 + 96 * k) * dt));
+    hand.x += o.x * c + o.z * s; hand.y += o.y; hand.z += -o.x * s + o.z * c;
+    this._reach(this.bones[isOff ? J.shL : J.shR], this.bones[isOff ? J.elL : J.elR], hand, isOff ? 1 : -1, 1);
+  }
+
+  /** Two-bone IK: put the hand socket of one arm on a world point. side: +1 left arm, -1 right arm (elbow out and down). */
+  _reach(sh, el, target, side, k) {
+    const L1 = 0.28, L2 = 0.315, R = L1 + L2 - 0.01;
+    _mInv.copy(sh.parent.matrixWorld).invert();
+    _v1.copy(target).applyMatrix4(_mInv).sub(sh.position);
+    const d = _v1.length();
+    if (!(d > 1e-3)) return;
+    const l = clamp(d, 0.12, R);
+    _v1.multiplyScalar(1 / d);
+    this._twoBone(sh, el, l, L1, L2, side, k);
+  }
+
+  /** Bend an arm so that its end lies `l` metres from the shoulder along the unit vector in _v1 (chest frame). */
+  _twoBone(sh, el, l, L1, L2, side, k) {
+    const c = clamp((L1 * L1 + l * l - L2 * L2) / (2 * L1 * l), -1, 1), s = Math.sqrt(1 - c * c);
+    const px = 0.75 * side;
+    _v2.set(px, -0.65, -0.1).addScaledVector(_v1, -(_v1.x * px - _v1.y * 0.65 - _v1.z * 0.1));  // elbow out and down
+    if (_v2.lengthSq() < 1e-6) _v2.set(side, 0, 0); else _v2.normalize();
+    _v3.copy(_v1).multiplyScalar(c).addScaledVector(_v2, s);                // upper arm
+    _v4.copy(_v1).multiplyScalar(l).addScaledVector(_v3, -L1).normalize();  // forearm
+    _v5.set(0, -1, 0);
+    _qa.setFromUnitVectors(_v5, _v3);
+    _qb.setFromUnitVectors(_v5, _v4);
+    _qc.copy(_qa).invert().multiply(_qb);
+    sh.quaternion.slerp(_qa, k);
+    el.quaternion.slerp(_qc, k);
+    sh.updateMatrixWorld(true);
   }
 
   /**
@@ -1004,12 +1107,13 @@ export class Avatar {
     const hand = sock.getWorldPosition(_v2);
     const d = this._local(p, dir[0], dir[1], dir[2], _v3).normalize();
     const to = aim === 1 ? this._aimSwing(p, hand, isOff) : aim === 2 ? this._aimStab(p, hand) : null;
+    const live = !!to && aim === 1 && p.attack.phase === 'active'; // while the blow can hit, the weapon is drawn where it hits: no smoothing
     if (to) d.lerp(to, p.state === 'execute' ? this._stabK : atkW);
     if (d.lengthSq() < 1e-6) d.set(0, 1, 0); else d.normalize();
     if (!H.init) { H.dir.copy(d); H.init = true; }
     else {
-      if (H.dir.dot(d) < -0.4) { d.y += 0.5; d.normalize(); } // a half turn goes over the shoulder, not through the body
-      H.dir.lerp(d, 1 - Math.exp(-rate * dt));
+      if (!live && H.dir.dot(d) < -0.4) { d.y += 0.5; d.normalize(); } // a half turn goes over the shoulder, not through the body
+      H.dir.lerp(d, live ? 1 : 1 - Math.exp(-rate * dt));
       if (H.dir.lengthSq() < 1e-6) H.dir.copy(d); else H.dir.normalize();
     }
     // keep the tip TIP_CLEAR above the ground plane under the feet
@@ -1029,6 +1133,28 @@ export class Avatar {
     sock.updateMatrixWorld(true);
   }
 
+  /** Range of the left hand along the shaft (m from the right hand): never on top of it, and not far past the usual place. */
+  _gripLo(off) { return off > 0 ? 0.16 : off - 0.12; }
+  _gripHi(off) { return off > 0 ? off : -0.1; }
+
+  /**
+   * A two-handed swing keeps both hands on the shaft: when the left arm cannot reach it, the right hand comes in towards the left shoulder by what
+   * is missing. Returns true if the right arm moved (the weapon then has to be turned back to its direction).
+   */
+  _bringShaft(off, k) {
+    const sh = this.bones[J.shL], R = 0.28 + 0.315 - 0.02;
+    _mInv.copy(sh.parent.matrixWorld).invert().multiply(this.handSocket.matrixWorld);
+    _v2.setFromMatrixPosition(_mInv).sub(sh.position);
+    _v5.setFromMatrixColumn(_mInv, 1).normalize();
+    const s0 = clamp(-_v2.dot(_v5), this._gripLo(off), this._gripHi(off));
+    _v1.copy(_v2).addScaledVector(_v5, s0);                 // nearest point of the shaft the hand may hold
+    const d = _v1.length();
+    if (d <= R) return false;
+    _v2.addScaledVector(_v1, -k * (d - R) / d).add(sh.position).applyMatrix4(sh.parent.matrixWorld);
+    this._reach(this.bones[J.shR], this.bones[J.elR], _v2, -1, 1);
+    return true;
+  }
+
   /** Left hand onto the shaft, `off` metres from the right hand along the weapon (two-bone IK), blended in by k. */
   _gripLeft(off, k) {
     const sh = this.bones[J.shL], el = this.bones[J.elL], L1 = 0.28, L2 = 0.315, R = L1 + L2 - 0.01;
@@ -1039,24 +1165,13 @@ export class Avatar {
     const b = _v2.dot(_v5), q = b * b - _v2.lengthSq() + R * R;
     let s0 = off;
     if (q <= 0) s0 = -b; else { const r = Math.sqrt(q); s0 = clamp(off, -b - r, -b + r); }
-    if (off > 0) s0 = Math.max(0.16, s0); else s0 = Math.min(-0.1, Math.max(off - 0.12, s0));
+    s0 = clamp(s0, this._gripLo(off), this._gripHi(off));
     _v1.copy(_v2).addScaledVector(_v5, s0);
     const d = _v1.length();
     if (!(d > 1e-3)) return;
     const l = clamp(d, 0.12, R);
     _v1.multiplyScalar(1 / d);
-    const c = clamp((L1 * L1 + l * l - L2 * L2) / (2 * L1 * l), -1, 1), s = Math.sqrt(1 - c * c);
-    _v2.set(0.75, -0.65, -0.1).addScaledVector(_v1, -(_v1.x * 0.75 - _v1.y * 0.65 - _v1.z * 0.1));  // elbow out and down
-    if (_v2.lengthSq() < 1e-6) _v2.set(1, 0, 0); else _v2.normalize();
-    _v3.copy(_v1).multiplyScalar(c).addScaledVector(_v2, s);                // upper arm
-    _v4.copy(_v1).multiplyScalar(l).addScaledVector(_v3, -L1).normalize();  // forearm
-    _v5.set(0, -1, 0);
-    _qa.setFromUnitVectors(_v5, _v3);
-    _qb.setFromUnitVectors(_v5, _v4);
-    _qc.copy(_qa).invert().multiply(_qb);
-    sh.quaternion.slerp(_qa, k);
-    el.quaternion.slerp(_qc, k);
-    sh.updateMatrixWorld(true);
+    this._twoBone(sh, el, l, L1, L2, 1, k);
   }
 
   _lanternSway(dt, p) {
