@@ -133,13 +133,14 @@ export function segSegDist2(p1x, p1y, p1z, q1x, q1y, q1z, p2x, p2y, p2z, q2x, q2
  * Slope reach. The weapon is swept at a fixed height over the player's own feet, so an enemy standing lower (or higher) on a hillside drops out of
  * the sweep although it stands at arm's length. Returns how far (m) its hit volume is stretched toward the height of the player's feet:
  * > 0 the top goes up (it stands lower), < 0 the bottom goes down (it stands higher). 0 on level ground, so nothing changes there.
- * Bounded by what such an enemy can do to the player in return (enemies._inAttack: from 1.4 m above up to its own height + 0.5 m below): no hits on
- * something far below a ledge. dy = player feet - enemy feet, d = horizontal distance, h = height of the enemy.
+ * Bounded by what such an enemy can do to the player in return (enemies._inAttack: from 1.4 m above up to its own height + 0.5 m below) and, for
+ * long weapons, by a hillside of 37 deg (at most 1.9 m): no hits on something far below a ledge.
+ * dy = player feet - enemy feet, d = horizontal distance, h = height of the enemy.
  */
 export function slopeReach(dy, d, h) {
-  const max = Math.max(1.1, d * 0.5); // the tilt of a blow aimed along the ground, up to 27 deg
-  if (dy > 0) return dy <= h + 0.5 ? Math.min(dy, max) : 0;
-  return dy >= -1.4 ? Math.max(dy, -max) : 0;
+  const hill = d * 0.75, max = Math.max(1.1, hill), far = Math.min(1.9, hill);
+  if (dy > 0) return dy <= Math.max(h + 0.5, far) ? Math.min(dy, max) : 0;
+  return -dy <= Math.max(1.4, far) ? Math.max(dy, -max) : 0;
 }
 
 /**

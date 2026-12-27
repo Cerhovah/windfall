@@ -290,12 +290,12 @@ for (const [id, W] of Object.entries(WEAPONS)) {
   }
   // slopes: the same swing hits the same way when the target stands lower or higher, and never somebody at the foot of a cliff
   {
-    const go = (id, mv, dy, d, wall = null) => {
-      const e = foe(0, d), { w, game } = mk(id, [e]); game.physics = physics; combatSystem.init(game); game.sys.combat = combatSystem; e.pos.y = dy; e.height = 0.9; // as low as a crab
+    const go = (id, mv, dy, d, wall = null, h = 0.9, r = 0.45, hold = false) => { // 0.9 m: as low as a crab; hold: the hero does not come closer
+      const e = foe(0, d), { w, game } = mk(id, [e]); game.physics = physics; combatSystem.init(game); game.sys.combat = combatSystem; e.pos.y = dy; e.height = h; e.radius = r;
       if (wall) physics.addCollider(wall);
       if (mv === 'run') { w.state = 'move'; w.speed = 6.8; w._startAttack('light'); } else w.input[{ light: 'attackLPressed', heavy: 'attackHPressed', skill: 'skillPressed' }[mv]] = true;
       let lean = 0, off = 0;
-      run(w, 1.6, () => { combatSystem.fixed(DT, game); e.pos.set(0, dy, d); w.pos.x = 0; w.pos.z = Math.min(w.pos.z, d - 0.9); const s = w.weaponSeg, level = s.hitTip || s.tip; if (s.active) { off = Math.max(off, s.tip.distanceTo(level)); lean = Math.min(lean, s.tip.y - level.y); } });
+      run(w, 1.6, () => { combatSystem.fixed(DT, game); e.pos.set(0, dy, d); w.pos.x = 0; w.pos.z = hold ? 0 : Math.min(w.pos.z, d - 0.45 - r); const s = w.weaponSeg, level = s.hitTip || s.tip; if (s.active) { off = Math.max(off, s.tip.distanceTo(level)); lean = Math.min(lean, s.tip.y - level.y); } });
       if (wall) physics.removeCollider(wall);
       return { n: e.hits.length, key: e.hits.map((h) => h.dmg + '/' + h.poiseDmg).join(), lean, off };
     };
@@ -307,6 +307,13 @@ for (const [id, W] of Object.entries(WEAPONS)) {
       if (id === 'spear' && mv === 'light') low = go(id, mv, -0.7, 1.5).lean;
     }
     ok(!miss.length, 'every weapon, attack and skill hits 14 and 25 deg downhill and uphill exactly as on level ground: ' + miss.join(', '));
+    // the outer half of the reach on a steep hillside (35 deg): a low wolf and a tall deer, the hero kept at his distance
+    const farMiss = []; let farN = 0;
+    for (const id of Object.keys(WEAPONS)) for (const [h, r] of [[0.95, 0.5], [2.1, 0.9]]) for (const d of [1.8, 2.2, 2.7]) {
+      const flat = go(id, 'light', 0, d, null, h, r, true); if (!flat.n) continue;
+      for (const s of [-1, 1]) { const q = go(id, 'light', s * d * Math.tan(35 * Math.PI / 180), d, null, h, r, true); farN++; if (q.key !== flat.key) farMiss.push(`${id} ${s * 35} deg, ${d} m, ${h} m tall`); }
+    }
+    ok(!farMiss.length && farN > 40, `the same at arm's length on a 35 deg hillside, for low and tall enemies (${farN} cases): ` + farMiss.join(', '));
     ok(!cliff.length, 'nobody 2.4 m below is hit (nor 3.2 m above by a level swing): ' + cliff.join(', '));
     ok(flatOff === 0 && low < -0.3, `the drawn swing leans down to a lower target (${low.toFixed(2)} m at the tip) and is the level one on level ground`);
     // walls: no blow through a wall, but over a fence, past a post and round a corner as before
