@@ -59,7 +59,7 @@ export const TIPS = {
   heavy: { text: (k) => `강공격${k('attackH')}은 누르고 있으면 모아 친다. 무기 기술${k('weaponSkill')}도 함께 써 본다` },
   glide: { text: (k) => `벼랑 끝이다. 점프${k('jump')}하고 공중에서 한 번 더 누르면 활공한다`, ttl: 4 },
   // 설정 '활공 상하 반전'을 켰으면 앞뒤가 바뀐다
-  fly: { text: (k, g) => { const F = `앞${k('forward')}`, B = `뒤${k('back')}`, inv = !!g?.settings?.invertAir; return `손을 떼면 멀리 난다 · ${inv ? B : F} 빠르게 내려간다 · ${inv ? F : B} 느려진다 · 좌우${k('left')}${k('right')} 돈다`; }, ttl: 4, now: true },
+  fly: { text: (k, g) => { const F = `앞${k('forward')}`, B = `뒤${k('back')}`, inv = !!g?.settings?.invertAir; return `손을 떼면 멀리 난다 · ${inv ? B : F} 내려간다 · ${inv ? F : B} 느려진다 · 좌우${k('left')}${k('right')} 돈다`; }, ttl: 4, now: true },
   lantern: { text: (k) => `날이 어둡다. 등불${k('lantern')}을 켜면 둘레가 보인다`, ttl: 4 },
   equip: { text: (k) => `새 무기를 얻었다. 무기 교체${k('swap')}로 꺼내 들고, 가방${k('inventory')}에서 장비를 바꾼다` },
   plunge: { text: (k) => `적의 머리 위다. 활공하다가 약공격${k('attackL')}을 누르면 내리찍는다`, ttl: 4, ready: hasPlunge },
