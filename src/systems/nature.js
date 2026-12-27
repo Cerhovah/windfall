@@ -553,6 +553,7 @@ export const natureSystem = {
     for (const it of plan.scatter.giantMold) {
       col({ type: 'cyl', x: it.x, z: it.z, r: 1.05 * it.s, y0: it.y - 1, y1: it.y + 9.7 * it.s, surface: 'wood' });
       col({ type: 'cyl', x: it.x, z: it.z, r: 5.4 * it.s * 0.8, y0: it.y + 9.7 * it.s, y1: it.y + 12.4 * it.s, surface: 'wood' });
+      col({ type: 'cyl', x: it.x, z: it.z, r: 5.4 * it.s * 0.4, y0: it.y + 11 * it.s, y1: it.y + 12.52 * it.s, surface: 'wood' }); // the vaulted middle: feet on the drawn cap, not shin-deep in it
     }
     for (const it of plan.scatter.boulder) col({ type: 'cyl', x: it.x, z: it.z, r: 2.3 * it.s, y0: it.y - 1, y1: it.y + 2.55 * it.s, surface: 'rock' });
     for (const it of plan.scatter.rock) if (it.collide) col({ type: 'cyl', x: it.x, z: it.z, r: 1.0 * it.s, y0: it.y - 1, y1: it.y + 1.05 * it.s * it.sy, surface: 'rock' });

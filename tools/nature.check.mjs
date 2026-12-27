@@ -157,6 +157,21 @@ ok(P2.scatter.deadTree.length === P.scatter.deadTree.length && P2.keepsakes[0].x
   // the camera knows the outline by a copy of its numbers
   const top = capProfile(1, 1, 0).filter((v) => v.y >= 0.25 - 1e-9).map((v) => [v.x < 0.01 ? 0 : v.x, v.y]).sort((a, b) => a[0] - b[0]);
   ok(top.length === CAP_TOP.length && top.every(([r, h], i) => Math.abs(r - CAP_TOP[i][0]) < 1e-9 && Math.abs(h - CAP_TOP[i][1]) < 1e-9), 'camera.js CAP_TOP equals capProfile: ' + JSON.stringify(top));
+  // standing in the middle of an ordinary one (up to 2.3 times its model size): not shin-deep in the cap, and the step up to it can be walked
+  {
+    const mesh = new THREE.Mesh(mold.near, new THREE.MeshBasicMaterial()), list = P.scatter.giantMold; let deep = 0, high = 0, step = 0, n = 0;
+    for (const it of list) for (const a of [0.4, 2.5]) {
+      let last = null;
+      for (let r = 0.01; r <= 0.5; r += 0.05) {
+        const lx = Math.cos(a) * r * mold.capR, lz = Math.sin(a) * r * mold.capR, on = physics.groundAt(it.x + lx * it.s, it.z + lz * it.s, it.y + 13 * it.s), g = on.y;
+        if (on.platform?.x !== it.x || on.platform.z !== it.z) { last = null; continue; } // under the cap of a neighbour
+        n++;
+        ray.set(new THREE.Vector3(lx, 20, lz), down); const s = it.y + (ray.intersectObject(mesh)[0]?.point.y ?? 0) * it.s;
+        deep = Math.max(deep, s - g); high = Math.max(high, g - s); if (last !== null) step = Math.max(step, Math.abs(g - last)); last = g;
+      }
+    }
+    ok(n > list.length * 15 && deep < 0.25 && high < 0.25 && step < 0.5, `on the ${list.length} giant mushrooms the feet are at most ${deep.toFixed(2)} m inside and ${high.toFixed(2)} m above the middle of the cap, steps up to ${step.toFixed(2)} m`);
+  }
   // standing on the king: the feet are at the surface that is drawn, and no step is too high to walk up
   let deep = 0, high = 0, step = 0, last = null;
   const kingMesh = new THREE.Mesh(king.mesh.geometry, new THREE.MeshBasicMaterial());
