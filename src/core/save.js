@@ -72,37 +72,78 @@ export function migrate(s) {
 }
 
 let storageOk = true;
-const memory = {};
+const memory = {}; // slot → JSON that could not be written (storage full or blocked); only as long as it is newer than the stored copy
+const good = {};   // slot → JSON known to be readable (written or read by this page), so the backup copy needs no second parse
+
+const BAK = (slot) => `${KEY(slot)}.bak`;
+const store = {
+  get(k) { try { return localStorage.getItem(k) ?? null; } catch (_) { storageOk = false; return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); return true; } catch (_) { return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch (_) { /* ignore */ } },
+};
 
 export function storageAvailable() { return storageOk; }
 
+/** Save text → state, or null when the text is not a whole save. */
+function parseSave(json) {
+  if (!json) return null;
+  try {
+    const s = JSON.parse(json);
+    return s && typeof s === 'object' && !Array.isArray(s) ? migrate(s) : null;
+  } catch (_) { return null; }
+}
+
+/**
+ * Write a slot. The readable save it replaces moves to `<key>.bak` first, so one good copy survives a torn write.
+ * A write that fails keeps the state in memory (readSlot then prefers it, being newer) and returns false.
+ */
 export function writeSlot(slot, state) {
   const json = JSON.stringify(state);
-  try { localStorage.setItem(KEY(slot), json); storageOk = true; return true; }
-  catch (_) { storageOk = false; memory[slot] = json; return false; }
+  const prev = store.get(KEY(slot));
+  const prevOk = prev !== null && (prev === good[slot] || !!parseSave(prev));
+  if (prev === null) store.del(BAK(slot)); // nothing to replace: a backup left here would belong to an older character
+  else if (prevOk && prev !== json) store.set(BAK(slot), prev); // a damaged save never replaces the good backup
+  let ok = store.set(KEY(slot), json);
+  // storage full: the current save matters more than the spare one (kept when it is the only readable copy)
+  if (!ok && prevOk) { store.del(BAK(slot)); ok = store.set(KEY(slot), json); }
+  storageOk = ok;
+  if (ok) { good[slot] = json; delete memory[slot]; } else memory[slot] = json;
+  return ok;
 }
 
-export function readSlot(slot) {
-  let json = null;
-  try { json = localStorage.getItem(KEY(slot)); } catch (_) { storageOk = false; }
-  if (!json && memory[slot]) json = memory[slot];
-  if (!json) return null;
-  try { return migrate(JSON.parse(json)); } catch (_) { return null; }
+/**
+ * Look at a slot without changing it: { state, from: 'main' | 'memory' | 'bak' | null, damaged, raw }.
+ * from 'bak' = the save itself was unreadable and the backup stood in; damaged = nothing readable is left (raw holds the broken text).
+ */
+export function inspectSlot(slot) {
+  const main = store.get(KEY(slot));
+  let state = parseSave(main), from = state ? 'main' : null;
+  if (state) good[slot] = main;
+  else if (main !== null) { state = parseSave(store.get(BAK(slot))); if (state) from = 'bak'; }
+  const mem = memory[slot] ? parseSave(memory[slot]) : null;
+  if (mem && (!state || (mem.saved || 0) >= (state.saved || 0))) { state = mem; from = 'memory'; }
+  const damaged = !state && main !== null;
+  return { state, from, damaged, raw: damaged ? main || store.get(BAK(slot)) || '' : null };
 }
+
+export function readSlot(slot) { return inspectSlot(slot).state; }
 
 export function deleteSlot(slot) {
-  try { localStorage.removeItem(KEY(slot)); } catch (_) { /* ignore */ }
+  store.del(KEY(slot));
+  store.del(BAK(slot));
   // the per-slot ledger mirror (regression) and hearth backup (restSites) belong to the old character too
-  try { localStorage.removeItem(`windfall.ledger.v1.slot${slot}`); } catch (_) { /* ignore */ }
-  try { localStorage.removeItem(`windfall.hearth.v1.slot${slot}`); } catch (_) { /* ignore */ }
-  delete memory[slot];
+  store.del(`windfall.ledger.v1.slot${slot}`);
+  store.del(`windfall.hearth.v1.slot${slot}`);
+  delete memory[slot]; delete good[slot];
 }
 
+/** One row per slot: { slot, empty } | { slot, damaged, name } (unreadable: never shown as empty) | the save's summary (recovered: read from the backup). */
 export function slotSummaries() {
   const out = [];
   for (let s = 1; s <= 3; s++) {
-    const st = readSlot(s);
-    out.push(st ? { slot: s, name: st.name || '낙과', mode: st.mode || 'story', bosses: ['scale', 'neulbom', 'minkyu', 'root'].filter((b) => (st.progress?.bosses?.[b] | 0) > 0 || st.flags?.['boss.' + b + '.dead']).length, chapter: st.chapter || 1, ripen: st.ripen || 1, deaths: st.ledger?.deaths || 0, playTime: st.playTime, saved: st.saved || 0 } : { slot: s, empty: true });
+    const { state: st, from, damaged } = inspectSlot(s);
+    if (damaged) { out.push({ slot: s, damaged: true, name: '손상된 저장' }); continue; }
+    out.push(st ? { slot: s, name: st.name || '낙과', mode: st.mode || 'story', bosses: ['scale', 'neulbom', 'minkyu', 'root'].filter((b) => (st.progress?.bosses?.[b] | 0) > 0 || st.flags?.['boss.' + b + '.dead']).length, chapter: st.chapter || 1, ripen: st.ripen || 1, deaths: st.ledger?.deaths || 0, playTime: st.playTime, saved: st.saved || 0, ...(from === 'bak' ? { recovered: true } : {}) } : { slot: s, empty: true });
   }
   return out;
 }
