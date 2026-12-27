@@ -879,7 +879,7 @@ class BossBase {
       dmg = one.dmg; hitPoise = one.poise;
     } else if (hit.swing && this.openTune) {
       const one = this._swingOnce(hit.swing, dmg, hitPoise);
-      if (!one) return { killed: false, broke: false, ignored: true, dmg: 0 };
+      if (!one) return { killed: false, broke: false, ignored: true, touched: true, dmg: 0 }; // 닿기는 했다(저울이 접시에 닿은 횟수를 센다)
       dmg = one.dmg; hitPoise = one.poise;
     }
     let broke = false;
@@ -1286,7 +1286,7 @@ class ScaleBoss extends BossBase {
   applyHit(hit = {}, part = null) {
     const r = super.applyHit(hit, part);
     const W = this.weigh;
-    if (W && W.target !== 'player' && part && part.partId?.startsWith('plate') && !r.ignored) {
+    if (W && W.target !== 'player' && part && part.partId?.startsWith('plate') && (!r.ignored || r.touched)) {
       W.plateHits++;
       if (W.plateHits >= this.def.attacks.weigh.switchHits) {
         W.target = 'player';
@@ -1703,12 +1703,14 @@ class NeulbomBoss extends BossBase {
     // 등 높이까지 되떨어지기 전에 옆구리 밖으로 나가게 옆 속도를 정한다(제 무게로 떨어지는 시간: 2 × up ÷ 중력 22)
     const v = (Math.max(0, hx - Math.abs(L.side)) + 1.6) / (2 * B.up / 22);
     p.setState('air'); p.airTime = 0; p.coyoteT = 0;
+    p.plunge = null; this._offBack = true; // 내려찍던 사람도, 등 바로 위를 날던 사람도 똑같이 던져지고 부드럽게 내려선다
     p.pos.y += 0.05; p.vel.set(rx * s * v, B.up, rz * s * v); p.speed = v;
   }
-  /** 등에서 떨어지는 사람은 갯벌에 부드럽게 내려선다: 땅이나 날개에 닿을 때까지 떨어지는 빠르기를 묶는다(낙하 피해 없음). */
+  /** 등에서 떨어지는 사람은 갯벌에 부드럽게 내려선다: 땅에 닿을 때까지 떨어지는 빠르기를 묶는다(낙하 피해 없음). 날개를 폈다 접어도 같고, 등보다 훨씬 높이 날아오르면 끝난다. */
   _softFall() {
     const p = this.player, B = this.openTune?.back;
     if (!B) return;
+    if (p.state === 'glide') { if (p.pos.y > this.pos.y + B.softH) this._offBack = false; return; }
     if (p.state !== 'air') { this._offBack = p.grounded && p.platform?.tag === 'neulbom'; return; }
     if (this._offBack && !p.plunge && p.vel.y < -B.fall) p.vel.y = -B.fall;
   }

@@ -515,6 +515,14 @@ section('open world: one swing, one blow');
     ok(all.every(([, q]) => q.lost <= q.best + 1e-6), `chain: no swing takes more than its best part (${many.map(([, q]) => q.lost.toFixed(0) + '/' + q.best.toFixed(0)).join(' ')})`);
     release(W0.S);
   }
+  { // the weighed companion is saved by three touches of a plate, also when the same swing has already hit the body for as much
+    const W0 = world({ level: 5, weapon: 'chain', lv: 4, dex: 18 }), b = W0.enter('scale'), plate = b.plateParts[0];
+    b.weigh = { target: { id: 'mate', name: '동기', pos: b.pos.clone(), downed: false }, phase: 'mark', t: 0, strikes: 0, plateHits: 0 };
+    const h0 = b.hp; let n = 0;
+    while (n < 6 && b.weigh.target !== 'player') { const s = new Set(); b.applyHit(hit(20, 0, s)); plate.applyHit(hit(20, 0, s)); n++; }
+    ok(n === 3 && Math.abs(h0 - b.hp - 60) < 1e-6, `scale: ${n} swings through body and plate free the companion and cost ${(h0 - b.hp).toFixed(0)}`);
+    release(W0.S);
+  }
   { // the cores of the root have their own health: one swing may hurt two of them
     const W0 = world({ level: 17, weapon: 'chain', lv: 4, dex: 24 }), b = W0.enter('root');
     b.applyHit({ dmg: b.hp + 1, poiseDmg: 0, kind: 'heavy', bossReduced: true }); W0.run(1.6);
@@ -578,6 +586,25 @@ section('open world: the back of the whale');
     }
     ok(!bad.length, `whale back: ${n} places, every rider lands alive beside the body: ${bad.slice(0, 5).join(' | ')}`);
     release(Q.S);
+  }
+  { // wings: a glider just above the back is thrown too, and falls as softly as anyone else. Folding and opening the wings on the way down changes nothing
+    const Q = rider(), { b, w, R } = Q, bad = []; w.abilities.cloak = true; let n = 0, thrown = 0, folds = 0;
+    for (const [along, side] of [[5, 0], [1, 2], [-6, 0], [14, 0]]) for (const h of [0.6, 2.2]) for (const mash of [0, 0.3, 0.5]) {
+      if (b.act) b.cancelAct();
+      const [x, z] = Q.at(along, side); w.teleport(x, Q.top(x, z) + h, z, b.yaw + Math.PI / 2); w.hp = 32; R.hurt.length = 0; Q.b.startAct('shake', {}, K); b.act.t = b.act.windup - 0.02;
+      w.setState('air'); w.vel.set(Math.sin(w.yaw) * 9, 0, Math.cos(w.yaw) * 9); w.startGlide(); let next = 0.2, up = false; n++; const t0 = R.t;
+      Q.go(6, () => { if (w.vel.y > 9) up = true; if (up && mash && R.t - t0 > next && !w.grounded) { w.input.jumpPressed = true; next += mash; if (w.state === 'glide') folds++; } return up && w.grounded && w.state !== 'air' && w.state !== 'glide'; });
+      if (up) thrown++;
+      if (!w.alive || R.hurt.length !== 1 || inside(Q)) bad.push(`${along}/${side}+${h} mash ${mash}: ${R.hurt.map((q) => q.join(' '))} ${w.state}`);
+    }
+    ok(thrown === n && folds > 0 && !bad.length, `whale back: ${thrown} of ${n} gliders thrown, wings folded ${folds} times, no fall damage: ${bad.slice(0, 4).join(' | ')}`);
+    // a plunge caught by the throw is thrown like a standing rider
+    if (b.act) b.cancelAct(); const [x, z] = Q.at(6, 0); w.teleport(x, Q.top(x, z) + 1.5, z, b.yaw); w.hp = w.hpMax; R.hurt.length = 0; b.startAct('shake', {}, K); b.act.t = b.act.windup - 0.02;
+    w.setState('air'); w.plunge = { phase: 'drop', t: 0, y0: w.pos.y, vy0: 0, fall0: 0, steer: 0, target: null }; Q.go(3);
+    ok(R.hurt.length === 1 && !b.onBack() && w.grounded && w.pos.y < b.pos.y + 1, `whale back: a plunge caught by the throw goes over the side (${R.hurt.map((q) => q.join(' '))}, y ${(w.pos.y - b.pos.y).toFixed(1)})`);
+    // wings that climb well above the back end the soft landing: a real fall is a real fall
+    w.teleport(...Q.at(5, 0).flatMap((v, i) => (i ? [b.pos.y + 6.2, v] : [v])), b.yaw); Q.go(0.05); w.setState('glide'); w.pos.y = b.pos.y + K.softH + 1; b._softFall(); ok(!b._offBack, 'whale back: flying high above the back ends the soft landing');
+    w.setState('idle'); release(Q.S);
   }
   { // leaving in time costs nothing, a jump on the spot does not help
     const Q = rider(), { b, w, R } = Q;
