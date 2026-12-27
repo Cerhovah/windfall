@@ -200,6 +200,8 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
   /**
    * 봇 한 판(tools/bosses.check.mjs의 봇과 같은 규칙). full: 맞지 않고 늘 붙어서 기력을 다 쓴다. 아니면 burst번 치고 rest초 물러난다.
    * use: 'light' | 'heavy'면 그것만 쓴다. plunge: 활공해 들어와 첫 타격을 높이 14 m의 내려찍기로 넣는다(실내인 뿌리는 할 수 없다). 체력은 물병 대신 채워 준다: 재는 것은 시간이다.
+   * back: { ret, leave } 고래의 등을 될 수 있는 한 쓴다. 싸움이 시작되면 숨구멍 옆에 올려 놓고 쉬지 않고 치며, 떨어지면 땅에 선 지 ret초 뒤에 다시 올려 놓는다
+   *   (실제로는 높은 데서 활공해 들어와야 오른다: 가장 유리하게 본 것이다). leave면 예고를 보고 가까운 옆구리로 굴러 내려온다.
    */
   function fight(id, build, o = {}) {
     const { g, w, S } = world(build);
@@ -216,11 +218,34 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
     const tick = (i) => { w.step(DT); g.time += DT; combatSystem.fixed(DT, g); S.fixed(DT, g); if (i % 2 === 0) { S.update(DT * 2, g); itemsSystem.update?.(DT * 2, g); } };
     for (let i = 0; i < 0.8 / DT; i++) tick(i);
     R.hp0 = b.hpMax;
-    let dive = o.plunge && !A.interior ? 1 : 0;
+    let dive = o.plunge && !A.interior ? 1 : 0, ground = 99;
+    /** 등 위의 한 걸음. 땅에 있어서 보통 봇에 맡길 때는 false */
+    const rideStep = (free) => {
+      const p = w.pos, inp = w.input, fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), dx = p.x - b.pos.x, dz = p.z - b.pos.z;
+      if (b.onBack()) {
+        ground = 0; burst = 0; rest = 0;
+        if (o.back.leave && b.act?.id === 'shake' && b.act.phase === 'windup' && b.act.t > 0.35) {
+          const s = dx * fz - dz * fx >= 0 ? 1 : -1; inp.camYaw = Math.atan2(fz * s, -fx * s); inp.move.y = 1;
+          if (w.stamina > 20 && (free || w.state === 'attack')) inp.dodgePressed = true;
+          return true;
+        }
+        const hx = b.pos.x + fx * 8.5 - p.x, hz = b.pos.z + fz * 8.5 - p.z, L = w.weapon.light[(w.attack || w.comboT > 0) ? (w.combo + 1) % w.weapon.light.length : 0];
+        inp.camYaw = Math.atan2(hx, hz);
+        if (b.broken) { if (free) inp.interactPressed = true; }
+        else if (Math.hypot(hx, hz) > 1.5 + w.weapon.light[0].reach) { if (w.state === 'idle' || w.state === 'move') inp.move.y = 1; }
+        else if (free && !w.buffer) { if (w.skillCd <= 0 && w.stamina >= w.skill.stamina) inp.skillPressed = true; else if ((w.skillCd <= 0 || w.skillCd >= 0.8) && w.stamina >= L.stamina) inp.attackLPressed = true; }
+        return true;
+      }
+      if (w.grounded) ground += DT;
+      if (ground < o.back.ret) return false;
+      w.teleport(b.pos.x + fx * 5.6, b.pos.y + 8, b.pos.z + fz * 5.6, b.yaw); ground = 0;
+      return true;
+    };
     for (let i = 0; R.t < (o.until || 600) && b.alive; i++, R.t += DT) {
       const p = w.pos, inp = w.input; inp.move.x = inp.move.y = 0; inp.sprint = false;
       rollCd -= DT; if (w.state !== 'attack') rest -= DT;
       if (b.state === 'fight') {
+        if (o.back && rideStep(w.state === 'idle' || w.state === 'move' || (w.state === 'attack' && w.attack?.phase === 'recovery'))) { if (w.hp < w.hpMax * 0.4) w.hp = w.hpMax; tick(i); continue; }
         if (dive === 1) { w.teleport(b.pos.x + 1.5, physics.groundAt(b.pos.x + 1.5, b.pos.z, 9999).y + 14, b.pos.z); w.setState('air'); w.vel.set(0, -1, 0); dive = 2; }
         if (dive === 2) { if (w.state === 'air' && !w.plunge) inp.attackLPressed = true; else if (w.state !== 'air') dive = 0; tick(i); continue; }
         let tgt = null, bd = Infinity, flee = null, roll = false;
@@ -308,6 +333,19 @@ section('보스 시간(실제 전투 봇, 자유 탐험)');
     ok(q.low.t <= 360 && q.high.t >= SHARE * INTENDED[id], `${id}: ±3 레벨에서도 벽이나 한 방이 되지 않는다`);
     const inside = !!physicsInterior(id);
     ok(inside ? q.dive.plunge === 0 : q.dive.plunge > 0 && q.dive.plunge <= q.dive.hp0 * 0.12 + 1, `${id}: 내려찍기 한 번은 최대 체력의 12%까지, 실내에서는 없다 (${Math.round(q.dive.plunge)} / ${q.dive.hp0})`);
+  }
+  // 고래의 등: 숨구멍 옆은 다른 공격이 닿지 않는다. 등을 될 수 있는 한 쓰는 사람도 땅에서 싸울 때의 60%는 걸리고, 다친다.
+  {
+    const R = REF.neulbom, G = obtainable(R.level, R.bosses);
+    for (const [name, build] of [['보통 장비', usual('neulbom')], ['가장 좋은 장비', { ...R, ...BEST.neulbom, lv: G.lv, charms: bestCharms(G, WEAPONS[BEST.neulbom.weapon]) }]]) {
+      const land = runs('neulbom', build, SLOW, 9);
+      for (const [how, back] of [['버틴다', { ret: 2 }], ['예고를 보고 내려온다', { ret: 2, leave: true }]]) {
+        const q = runs('neulbom', build, { ...SLOW, back }, 9), share = q.t / land.t;
+        console.log(`  늘봄의 등, ${name}, ${how}: ${clock(q.t)} = 땅에서 싸운 ${clock(land.t)}의 ${(share * 100).toFixed(0)}% · 맞은 피해는 제 체력의 ${(q.hurt / q.hpMax).toFixed(1)}배(땅에서는 ${(land.hurt / land.hpMax).toFixed(1)}배)`);
+        ok(share >= 0.6, `늘봄의 등(${name}, ${how}): 땅에서 싸울 때의 60% (${(share * 100).toFixed(0)}%)`);
+        ok(q.hurt > q.hpMax * 0.25, `늘봄의 등(${name}, ${how}): 다친다 (${Math.round(q.hurt)} / ${q.hpMax})`);
+      }
+    }
   }
   // 첫 보스: 약공격만, 기술과 약공격, 강공격만 쓰는 세 사람의 가운뎃값(bosses.check와 같은 정의, 여기서는 실제 능력치와 기술 배율까지)
   const T = med(['light', 'skill', 'heavy'].flatMap((use) => Array.from({ length: 5 }, () => fight('scale', usual('scale'), { ...FULL, use }).t)));

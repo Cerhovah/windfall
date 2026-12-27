@@ -80,7 +80,15 @@ export const BOSSES = {
   neulbom: {
     id: 'neulbom', name: "떠도는 시체 고래 '늘봄'", short: '늘봄', epithet: '소금 갯벌', chapter: 4, quest: 'M09',
     arena: { x: 430, z: 660, r: 45 },
-    open: { name: "시체 고래 '늘봄'", epithet: '소금무덤 해안', level: 9, hp: 2300, defense: 25, dmg: 0.9, arena: { x: 430, z: 660, r: 38 }, mark: [27.7, -13.9] },
+    open: {
+      name: "시체 고래 '늘봄'", epithet: '소금무덤 해안', level: 9, hp: 2300, defense: 25, dmg: 0.9, arena: { x: 430, z: 660, r: 38 }, mark: [27.7, -13.9],
+      // 등에 올라탄 사람을 털어 낸다. 등에 머문 시간이 stay초, 또는 등에서 준 피해가 최대 체력의 share에 닿으면 몸을 떨기 시작하고(windup) 물을 뿜으며 떨어뜨린다.
+      // 그 뒤 shut초 동안 숨구멍이 닫혀 약점이 아니다. 닫힌 숨구멍과 등가죽은 등에서 베면 피해가 hide배다. 내려와 있으면 참는 시간이 돌아온다(1초에 rest초). 곧바로 다시 올라도 again초는 견딘다.
+      back: {
+        stay: 5, share: 0.06, again: 3.5, rest: 0.5, shut: 24, hide: 0.5, windup: 1.3, active: 0.35, recovery: 1.2, dmg: 34, poiseDmg: 0,
+        tell: 'red', unparryable: true, heavy: true, over: 2.4, column: 3, columnUp: 10, up: 10, fall: 12, warn: '고래가 등을 턴다. 뛰어내려라', shutText: '숨구멍이 닫혀 있다',
+      },
+    },
     hp: 3400, poiseMax: 300, armor: 999, radius: 4.2, height: 7, essence: 0,
     length: 40, turnRate: 0.11, // rad/s, a beached body barely turns
     phases: [{ id: 1, at: 1.0 }, { id: 2, at: 0.5 }],
