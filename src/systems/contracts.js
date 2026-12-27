@@ -93,7 +93,7 @@ export const contractsSystem = {
     if ((g.state.ripen || 1) >= OPEN_SLOT2_LEVEL || g.flag('unlock.contract2') || g.flag('contract.slot2')) {
       C.open = 2;
       g.events.emit('contract:slot', { open: 2 });
-      g.sys.hud?.loot?.({ tier: 'rare', tag: '계약', text: '두 번째 계약 칸이 열렸다', sub: 'R' });
+      g.sys.hud?.loot?.({ tier: 'rare', tag: '계약', text: '두 번째 계약 칸이 열렸다', sub: g.keyLabel?.('skill2') || 'R' });
     }
   },
   /** 두 번째 칸을 쓸 수 있는가. */
@@ -226,11 +226,12 @@ export const contractsSystem = {
   },
 
   /** 흰 등 '계약' 메뉴(restSites가 부른다): 알고 있는 신을 칸에 넣거나 바꾼다. 교체는 진액 200. */
-  openSwap() {
+  openSwap(opts = {}) {
     const g = this.game, C = g.state.contracts;
+    const keyOf = (i) => g.keyLabel?.(i === 0 ? 'skill1' : 'skill2') || (i === 0 ? 'Q' : 'R'); // 바꾼 키를 따른다
     if (typeof document === 'undefined' || !g.ui?.openModal) return false;
     ensureStyle();
-    const root = h('div.wf-sys');
+    const root = h('div.wf-sys.wf-contract');
     let close = null;
     const render = () => {
       root.innerHTML = '';
@@ -238,12 +239,12 @@ export const contractsSystem = {
       const purse = open ? (g.state.salt || 0) : (g.state.essence || 0), swapCost = open ? OPEN_SWAP_COIN : CONTRACT_SWAP_COST;
       root.appendChild(h('h3', {}, open ? '계약' : '[안내] 계약'));
       root.appendChild(h('div.wf-line.wf-dim', {}, open
-        ? `빈 칸에 맺는 것은 값이 없다. 바꾸는 데는 은화 ${OPEN_SWAP_COIN}이 든다. 가진 은화 ${Math.round(purse).toLocaleString()}. 두 번째 칸은 레벨 ${OPEN_SLOT2_LEVEL}에 열린다.`
+        ? `빈 칸에 맺는 것은 값이 없다. 바꾸는 데는 은화 ${OPEN_SWAP_COIN}이 든다. 가진 은화 ${Math.round(purse).toLocaleString()}.${C.open < 2 ? ` 두 번째 칸은 레벨 ${OPEN_SLOT2_LEVEL}에 열린다.` : ''}`
         : `교체 비용: 진액 ${CONTRACT_SWAP_COST}. 보유 진액 ${(g.state.essence || 0).toLocaleString()}.`));
       root.appendChild(h('div.wf-rule'));
       for (let i = 0; i < CONTRACT_SLOTS; i++) {
         const id = C.slots[i], G = id ? GODS[id] : null;
-        root.appendChild(h('div.wf-line', {}, `${i === 0 ? 'Q' : 'R'} · ${i >= C.open ? '잠김' : G ? `${G.name} — ${G.skill.name} · 금기: ${G.taboo.text}` : '빈 칸'}`));
+        root.appendChild(h('div.wf-line', {}, `${keyOf(i)} · ${i >= C.open ? '잠김' : G ? `${G.name} — ${G.skill.name} · 금기: ${G.taboo.text}` : '빈 칸'}`));
       }
       root.appendChild(h('div.wf-rule'));
       const known = this.known();
@@ -254,7 +255,7 @@ export const contractsSystem = {
         const G = GODS[id], cur = C.slots.indexOf(id);
         const row = h('div.wf-row', {}, h('span', {}, `${G.name}`), h('span.wf-dim', {}, G.skill.name), h('span.wf-sp'));
         for (let i = 0; i < CONTRACT_SLOTS; i++) {
-          const label = i === 0 ? 'Q' : 'R';
+          const label = keyOf(i);
           const occupied = C.slots[i];
           const dis = cur === i || i >= C.open || (occupied && purse < swapCost);
           row.appendChild(h('button.wf-btn', { disabled: !!dis, onclick: () => {
@@ -268,12 +269,15 @@ export const contractsSystem = {
           } }, cur === i ? `${label} 계약 중` : `${label}${occupied ? ' 교체' : ''}`));
         }
         root.appendChild(row);
+        // 맺기 전에 읽어야 할 것: 무엇을 하는 스킬인지, 무엇을 하면 깨지는지, 깨지면 무엇을 잃는지
+        root.appendChild(h('div.wf-line.wf-dim.wf-god', {}, G.skill.text));
+        root.appendChild(h('div.wf-line.wf-dim.wf-god', {}, h('span.wf-warn', {}, `금기: ${G.taboo.text}`), ` · 어기면 ${G.curse.text}`));
       }
       root.appendChild(h('div.wf-rule'));
       root.appendChild(h('div.wf-row', {}, h('span.wf-sp'), h('button.wf-btn.main', { onclick: () => close?.() }, '닫기')));
     };
     render();
-    close = g.ui.openModal(root, {});
+    close = g.ui.openModal(root, { onClose: () => opts?.onClose?.() });
     return true;
   },
 
