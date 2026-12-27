@@ -97,13 +97,15 @@ export class CameraRig {
       target.z - Math.cos(yaw) * Math.cos(pitch) * dist + rz * sh,
     );
     const gh = (physics.interior ? -1e9 : Math.max(height(desired.x, desired.z), 0)) + 0.6;
-    if (desired.y < gh) desired.y = gh;
+    this._steep = 1;
+    if (desired.y < gh || this._wallBehind(desired, target)) this._overGround(desired, target, gh, dist, Math.hypot(dist, sh), player);
     this.pos.lerp(desired, 1 - Math.exp(-14 * dt));
+    const side = sh * 0.6 * (this._side = lerp(this._side ?? 1, this._steep, 1 - Math.exp(-14 * dt))); // looking almost straight down there is no "beside the shoulder"
     // line of sight against colliders and terrain: pull in at once, ease back out; never end inside geometry
     this._place(dt, target, player, 0.35, 0.4);
     const lookAt = this._la || (this._la = new THREE.Vector3());
     if (t) lookAt.set((target.x * 2 + t.pos.x) / 3, (target.y * 2 + t.pos.y + (t.height || 1.6) * 0.6) / 3, (target.z * 2 + t.pos.z) / 3);
-    else lookAt.set(target.x + rx * sh * 0.6, target.y, target.z + rz * sh * 0.6);
+    else lookAt.set(target.x + rx * side, target.y, target.z + rz * side);
     // lifted over the head (no room behind): look past the player, not down at the hair
     if (this._liftK > 0.01) { const L = this._liftK; lookAt.x += Math.sin(yaw) * 3 * L; lookAt.z += Math.cos(yaw) * 3 * L; lookAt.y -= 0.5 * L; }
     // directional kick (hit direction): a short push of the camera that springs back. Holds during hit-stop (dt = 0).
@@ -129,6 +131,37 @@ export class CameraRig {
     this.punch = (this.punch || 0) * Math.exp(-6 * dt);
     cam.fov = lerp(cam.fov, tf, 1 - Math.exp(-8 * dt));
     cam.updateProjectionMatrix();
+  }
+
+  /** Rock within 1.2 m of the head on the way to the wanted spot (a narrow gorge: the spot itself may be free again on the far side). */
+  _wallBehind(desired, target) {
+    if (physics.interior || !(target.y > height(target.x, target.z) + 0.4)) return false;
+    const l = desired.distanceTo(target);
+    for (let d = 0.4; d < 1.3; d += 0.4) { const k = d / l; if (target.y + (desired.y - target.y) * k < height(target.x + (desired.x - target.x) * k, target.z + (desired.z - target.z) * k) + 0.3) return true; }
+    return false;
+  }
+
+  /**
+   * The wanted camera spot is under the ground (a slope or a wall behind the player): raise it over the ground, but by no more than `up` m over the
+   * head and never farther away than `far` m. A slope lifts the view a little; at a steep wall the spot stays inside the rock and _place() pulls the
+   * camera in at the wall. (Without the limit the camera jumped to the top of the cliff, up to 57 m away.) In a narrow crevice there is no room at that
+   * height either: then steeper views are tried at the same distance, up to almost straight down, so that the player stays in the picture.
+   */
+  _overGround(desired, target, gh, up, far, player) {
+    desired.y = Math.max(Math.min(gh, target.y + up), desired.y);
+    const v = desired.sub(target), l = v.length(), len = Math.min(l, far);
+    v.multiplyScalar(len / l);
+    const h = Math.hypot(v.x, v.z), room = Math.min(2.8, len);
+    this._outdoor = target.y > height(target.x, target.z) + 0.4; this._capsNear(target, player);
+    let best = -1, bx = 0, by = 0, bz = 0;
+    for (let e = Math.atan2(v.y, h), last = false; ; e += 0.17) {
+      if (e >= 1.45) { if (best >= 0) e = 1.45; last = true; }
+      const c = best < 0 ? 1 : Math.cos(e) * len / Math.max(h, 1e-3), x = target.x + v.x * c, y = target.y + (best < 0 ? v.y : Math.sin(e) * len), z = target.z + v.z * c;
+      const free = this._freeFrac(target, x, y, z, player, 0.35, 0.4) * len;
+      if (free > best + 0.05) { best = free; bx = x; by = y; bz = z; this._steep = c; }
+      if (free >= room || last) break;
+    }
+    desired.set(bx, by, bz);
   }
 
   /** 1 while the player is close to a large fighting boss (body radius >= 3 m), else 0. */
@@ -233,14 +266,14 @@ export class CameraRig {
     const desired = (this._gd || (this._gd = new THREE.Vector3())).set(target.x + dx, target.y + dy, target.z + dz);
     // keep above terrain
     const gh = base(desired.x, desired.z) + 1.2;
-    if (desired.y < gh) desired.y = gh;
+    if (desired.y < gh) desired.y = Math.min(gh, target.y + dist);
     const k = 1 - Math.exp(-C.lagK * dt * (speed > 30 ? 1.6 : 1));
     this.pos.lerp(desired, k);
     // hard constraint so camera never falls too far behind at high speed
     const off = (this._go || (this._go = new THREE.Vector3())).copy(this.pos).sub(target);
     const maxD = dist * 1.6;
     if (off.length() > maxD) this.pos.copy(target).addScaledVector(off.normalize(), maxD);
-    const ph = base(this.pos.x, this.pos.z) + 1.0;
+    const ph = Math.min(base(this.pos.x, this.pos.z) + 1.0, target.y + dist); // a cliff beside the wings: pulled in below, not lifted to its top
     if (this.pos.y < ph) this.pos.y = ph;
     // line of sight: pull the camera in front of buildings / islands / mushroom caps / ridges between it and the player
     this._place(dt, target, player, 0.8, 0.5);
