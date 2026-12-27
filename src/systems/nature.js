@@ -9,7 +9,7 @@
 //   'interior' hides the outdoor world (terrain, sea, sky, props) for the 깊은목 floors.
 // No updrafts here: the GDD only needs them in the abyss shafts and the whale blowhole (A9/A4).
 import * as THREE from 'three';
-import { height, normal, regionWeights, STAMPS, CRATERS, craterAt } from '../world/heightfield.js';
+import { height, normal, regionWeights, STAMPS, CRATERS, craterAt, gapAt } from '../world/heightfield.js';
 import { mulberry32, SimplexNoise, hashString } from '../core/noise.js';
 import {
   propLibrary, natureMaterial, PropLayer, GroundCover, SporeField, FogWisps, NATURE_UNIFORMS,
@@ -58,12 +58,12 @@ export function makeBlocker(houses = [], circles = [], extra = []) {
   return {
     extra,
     far(x, z, pad = 0) {
-      for (const S of STAMPS) { if (S.keep) continue; const dx = x - S.x, dz = z - S.z, r = S.r1 + pad; if (dx * dx + dz * dz < r * r) return true; }
+      for (const S of STAMPS) { if (S.keep || S.gap) continue; const dx = x - S.x, dz = z - S.z, r = S.r1 + pad; if (dx * dx + dz * dz < r * r) return true; }
       if (inCircles(keepFar, x, z, pad)) return true;
       return nearHouse(x, z, 10 + pad);
     },
     ground(x, z) {
-      for (const S of STAMPS) { if (S.keep || S.rest) continue; const dx = x - S.x, dz = z - S.z, r = S.r0 + 3; if (dx * dx + dz * dz < r * r) return true; }
+      for (const S of STAMPS) { if (S.keep || S.rest || S.gap) continue; const dx = x - S.x, dz = z - S.z, r = S.r0 + 3; if (dx * dx + dz * dz < r * r) return true; }
       if (inCircles(groundKeep, x, z, 0)) return true;
       return nearHouse(x, z, 7.5);
     },
@@ -117,7 +117,7 @@ export function scatterProps(blk) {
     }
     let acc = 0, pick = null;
     for (const o of opts) { acc += o[1]; if (roll < acc) { pick = o; break; } }
-    if (!pick || ny < pick[2]) continue;
+    if (!pick || ny < pick[2] || gapAt(x, z)) continue; // 틈의 비탈길 위는 비운다: 난수를 쓰기 전에 넘겨야 다른 것들의 자리가 그대로다
     const type = pick[0];
     const it = { x, z, y: h, yaw: rng() * PI * 2, s: 1, sy: 1, tint: [1, 1, 1], collide: false };
     switch (type) {
@@ -278,10 +278,10 @@ function buildLedgerGate() {
   return { geo: merge(parts), colliders, info: { pos: V(G.x, height(G.x, G.z), G.z), top: V(G.x, y0 + b + t, G.z), feet: feet.map((F) => V(F.x, F.g, F.z)) } };
 }
 
-/** 바늘바위: a salt-streaked sea spire on the needle stamp (봉화탑 2 stands on its crown — A9). */
+/** 바늘바위: a salt-streaked sea spire on the seaward flank of the needle stamp. 봉화탑 2 stands on the flat crown in front of it (stairs on the landward side). */
 function buildNeedle() {
-  const Nd = LM.NEEDLE;
-  const g0 = height(Nd.x, Nd.z) - 3;
+  const Nd = { ...LM.NEEDLE, x: LM.NEEDLE.x + 6.8, z: LM.NEEDLE.z + 6.4 }; // 탑의 바로 뒤: 바위가 탑과 불 자리를 삼키지 않게
+  const g0 = -4;
   const H = Nd.top - g0;
   const ys = [], A = 14;
   for (let y = 0; y <= H; y += 2.4) ys.push(y);
@@ -353,14 +353,15 @@ function buildKing() {
   // inside the closed cap, never seen: throws the shadow on the top of the stem (the gills touch it, closer than the shadow bias)
   parts.push(part(new THREE.CircleGeometry(K.capR * 0.7, 16).rotateX(PI / 2).translate(K.x, capUnder + 3, K.z), '#2e2b33'));
   // drowned stumps and small mold at the foot
-  const rng = mulberry32(1313);
+  const rng = mulberry32(1313), T4 = LM.BEACONS.find((b) => b.n === 4), inTower = (x, z) => Math.hypot(x - T4.x, z - T4.z) < 13;
   const lib = propLibrary();
   for (let i = 0; i < 24; i++) {
     const a = rng() * PI * 2, r = 12 + rng() * 18;
     const x = K.x + Math.cos(a) * r, z = K.z + Math.sin(a) * r;
+    const s = 1.4 + rng() * 1.4, yaw = rng() * 6;
+    if (inTower(x, z)) continue;                         // 봉화탑 4가 선 자리(난수는 그대로 쓴다)
     const g = lib.moldShrooms.near.clone();
-    const s = 1.4 + rng() * 1.4;
-    g.scale(s, s, s).rotateY(rng() * 6).translate(x, height(x, z) - 0.05, z);
+    g.scale(s, s, s).rotateY(yaw).translate(x, height(x, z) - 0.05, z);
     parts.push(g);
   }
   const colliders = [

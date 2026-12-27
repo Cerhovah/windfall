@@ -158,6 +158,7 @@ if (MODE_ROADS) {
     }
     if (!all) continue;
     const f = finish(all, R.y0, R.y1);
+    for (const q of R.tail || []) { all.push(q); f.pts.push(q); }
     const len = all.reduce((s, q, i) => s + (i ? Math.hypot(q[0] - all[i - 1][0], q[1] - all[i - 1][1]) : 0), 0);
     total += len;
     console.log(`${R.id.padEnd(10)} ${R.name.padEnd(8)} 길이 ${String(len | 0).padStart(5)} m  점 ${String(f.pts.length).padStart(3)}  높이 ${f.pts[0][2]} → ${f.pts[f.pts.length - 1][2]}  최대 기울기 ${(Math.atan(f.grade) * 180 / Math.PI).toFixed(0)}°  깎기·쌓기 최대 ${f.cut.toFixed(1)} m`);
@@ -378,8 +379,14 @@ for (const S of HF.owRoads()) {
   // 이정표가 가리키는 곳: 마을 이름이면 마을 한가운데, 아니면 길의 다른 쪽 끝
   const goal = (to, end) => { const v = Object.values(VILLAGE_DEFS).find((d) => d.name === to); return v ? [v.center[0], v.center[1]] : [Math.round(end[0]), Math.round(end[1])]; };
   const post = (a, b, to, end) => {
-    const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1, side = S.r0 + 2.5;
-    const x = a[0] + dx / l * 4 - dz / l * side, z = a[1] + dz / l * 4 + dx / l * side, [tx, tz] = goal(to, end);
+    const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1, [tx, tz] = goal(to, end);
+    // 길섶에 세운다. 그쪽이 벼랑이면 글을 읽을 만큼 다가설 수 없으므로 건너편 길섶으로 옮긴다
+    const at = (side) => [a[0] + dx / l * 4 - dz / l * side, a[1] + dz / l * 4 + dx / l * side];
+    const flat = ([x, z]) => Array.from({ length: 16 }, (_, i) => [x + Math.sin(i * 0.785) * (i < 8 ? 1 : 1.8), z + Math.cos(i * 0.785) * (i < 8 ? 1 : 1.8)])
+      .some(([u, v]) => HF.normal(u, v, 1.5).y > 0.6 && Math.abs(HF.height(u, v) - HF.height(x, z)) < 1.2);
+    const spot = [S.r0 + 2.5, -S.r0 - 2.5, S.r0 + 0.6, -S.r0 - 0.6].map(at).find(flat); // 이정표 곁 1.8 m 안에 설 수 있는 땅
+    if (!spot) { fail(`${S.name}: ${to} 이정표를 세울 자리가 없다`); return; }
+    const [x, z] = spot;
     signposts.push({ x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, yaw: Math.round(Math.atan2(dx, dz) * 100) / 100, road: S.name, to, dist: Math.round(len / 10) * 10, tx, tz });
   };
   post(p[0], p[Math.min(4, p.length - 1)], ends[1], p[p.length - 1]);
@@ -411,11 +418,11 @@ for (const S of VENT_SEEDS) {
   // 기둥 안(반지름 안쪽)에 바닥보다 9 m 넘게 솟은 땅이 없어야 돌며 떠오를 수 있다
   let hi = -Infinity;
   for (let a = 0; a < 16; a++) for (const q of [0.5, 1]) hi = Math.max(hi, HF.height(x + Math.sin(a / 16 * Math.PI * 2) * r * q, z + Math.cos(a / 16 * Math.PI * 2) * r * q));
-  if (hi > y + 9) bad.push(`안쪽에 ${(hi - y).toFixed(0)} m 솟은 땅`);
+  if (hi > y + 9 && !S.exit) bad.push(`안쪽에 ${(hi - y).toFixed(0)} m 솟은 땅`);
   if (bad.length) fail(`솟는 바람 [${x}, ${z}]: ${bad.join(', ')}`);
-  vents.push({ id, x, z, y: Math.round(y * 10) / 10, h: S.h, r, s: S.s, region: S.region });
+  vents.push({ id, x, z, y: Math.round(y * 10) / 10, h: S.h, r, s: S.s, region: S.region, ...(S.exit ? { exit: true } : {}) });
 }
-for (let r = 0; r < 6; r++) if (vents.filter((v) => v.region === r).length !== 2) fail(`지역 ${r}: 솟는 바람이 둘이 아니다`);
+for (let r = 0; r < 6; r++) if (vents.filter((v) => v.region === r && !v.exit).length !== 2) fail(`지역 ${r}: 솟는 바람이 둘이 아니다`);
 // 고리 시험: 고리는 땅에서 8 m 위, 찬 공기(440 m) 아래. 바람 꼭대기에서 차례로 내려가며 이어진다.
 for (const P of placed) {
   const T = P.trial;

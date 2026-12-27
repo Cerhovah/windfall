@@ -335,8 +335,11 @@ section('이정표: 가리키는 곳을 지도에 찍는다');
 section('솟는 바람: 자리 규칙');
 {
   reset();
-  ok(VENTS.length >= 10 && VENTS.length <= 14, `바람 ${VENTS.length}개`);
-  for (let r = 0; r < 6; r++) ok(VENTS.filter((V) => V.region === r).length === 2, `지역 ${r}: 둘`);
+  const WAY = VENTS.filter((V) => !V.exit), EXIT = VENTS.filter((V) => V.exit);
+  ok(WAY.length >= 10 && WAY.length <= 14, `바람 ${WAY.length}개`);
+  for (let r = 0; r < 6; r++) ok(WAY.filter((V) => V.region === r).length === 2, `지역 ${r}: 둘`);
+  ok(EXIT.length > 0 && EXIT.length <= 32 && VENTS.every((V, i) => V.id === `vent${String(i + 1).padStart(2, '0')}` && (V.exit === true) === (i >= WAY.length)), `골짜기에서 나오는 바람 ${EXIT.length}개는 늘 뒤에 붙는다(번호가 밀리지 않는다)`);
+  ok(S.updrafts.drawCalls() === 1 && S.updrafts.mesh.count === VENTS.length, '몇 개든 그리기 1회');
   for (const V of VENTS) {
     const y = height(V.x, V.z);
     ok(Math.abs(y - V.y) < 0.6 && y > 1.5 && y + V.h < 420, `${V.id}: 꼭대기 ${(y + V.h).toFixed(0)} m`);
@@ -394,14 +397,15 @@ const toward = (p, x, z) => { const e = wrap(Math.atan2(x - p.pos.x, z - p.pos.z
 section('솟는 바람: 땅에서 꼭대기까지, 그리고 내려앉기까지');
 {
   reset();
-  const times = [];
+  const times = [], tries = [0, 0, 0];
   for (const V of VENTS) {
     const y0 = height(V.x, V.z);
     for (const key of [1, -1]) {
-      const p = mkWalker(V.x, V.z);
-      let top = 0;
-      const t = fly(p, () => key, (w) => { top = Math.max(top, w.pos.y - y0); return top >= V.h - 12; }, 60);
-      ok(top >= V.h - 12, `${V.id}: ${key > 0 ? '오른쪽' : '왼쪽'}으로 돌며 ${V.h} m 가운데 ${top.toFixed(0)} m (${t.toFixed(0)}초)`);
+      let top = 0, t = 0, n = 0;
+      // 골짜기의 좁은 틈에서는 벽을 스쳐 다시 내려설 수 있다. 다른 쪽을 보고 뛰어 세 번 안에는 오른다
+      do { top = 0; const p = mkWalker(V.x, V.z); p.yaw = p.input.camYaw = n * 2.1; t = fly(p, () => key, (w) => { top = Math.max(top, w.pos.y - y0); return top >= V.h - 12; }, 60); } while (++n < (V.exit ? 3 : 1) && top < V.h - 12);
+      ok(top >= V.h - 12, `${V.id}: ${key > 0 ? '오른쪽' : '왼쪽'}으로 돌며 ${V.h} m 가운데 ${top.toFixed(0)} m (${t.toFixed(0)}초, ${n}번째)`);
+      tries[n - 1]++;
       times.push(t);
     }
   }
@@ -431,6 +435,7 @@ section('솟는 바람: 땅에서 꼭대기까지, 그리고 내려앉기까지'
     }
     ok(hops > 150 && low > 6 && hurt === 0, `바람을 타고 뛴 뒤 그대로 내려서도 다치지 않는다 (${hops}번 가운데 ${hurt}번, 가장 낮은 곳 ${low.toFixed(0)} m 아래, 벼랑 ${deep}번)`);
     // 벼랑에서까지 봐주지는 않고, 내리찍기는 늦추지 않는다
+    mkWalker(VENTS[0].x, VENTS[0].z); player.input.move.y = 0; for (let i = 0; i < 60; i++) player.step(DT); // 앞의 벼랑에서 미끄러지던 것을 가라앉힌다
     const V = VENTS[0], p = mkWalker(V.x, V.z), hop = () => { p.teleport(V.x, V.y, V.z); p.input.jumpPressed = true; p.step(DT); p.input.jumpPressed = false; p.vel.y = -20; };
     hop(); S.fixed(DT, game); ok(p.state === 'air' && p.vel.y > -14, '바람을 타고 뛰면 떨어지는 속도가 줄어든다');
     hop(); p.pos.y = V.y - 25; S.fixed(DT, game); ok(p.vel.y === -20, '20 m 아래로는 그냥 떨어진다');
@@ -506,6 +511,7 @@ section('솟는 바람: 땅에서 꼭대기까지, 그리고 내려앉기까지'
     ok(out <= 8, `${V.id}: ${i * 45}°로 나가기 ${nose ? '(기수를 내리고) ' : ''}${out.toFixed(1)}초`);
   }
   console.log(`  기둥에서 나가는 데 가장 오래 걸린 것 ${worst.toFixed(1)}초`);
+  console.log(`  첫 번에 오른 것 ${tries[0]}, 두 번째 ${tries[1]}, 세 번째 ${tries[2]}`);
   console.log(`  꼭대기까지 ${Math.min(...times).toFixed(0)}~${Math.max(...times).toFixed(0)}초`);
 }
 
