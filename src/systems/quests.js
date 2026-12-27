@@ -140,7 +140,7 @@ export const questsSystem = {
     for (const w of this.keyWaiters) w.res(false);
     this.waiters = []; this.keyWaiters = [];
     this.scriptCount = 0; this.skippable = false; this._skip = false;
-    this._finishing = 0; // finished quests whose last talk is still running
+    this._finishing = 0; // finished quests, and finished parts of a step, whose last talk is still running
     this.trackId = null;
     this._joined.clear();
     this._ending = false;
@@ -372,7 +372,10 @@ export const questsSystem = {
     if (v.sub[s.id] || rt.done) return;
     v.sub[s.id] = 1;
     this.game.audio.sfx('pickup', { volume: 0.3, pitch: 0.8 });
+    const ep = this.epoch;
+    this._finishing++; // a talk here is not said again after a load either
     try { await s.onDone?.(rt.ctx); } catch (e) { if (e !== ABORT) console.error('[quest sub]', e); }
+    if (ep === this.epoch) this._finishing--;
     this._refreshHud(true);
     this._markT = 1;
     if (this._allDone(rt.step, v)) await this._completeStep(rt);

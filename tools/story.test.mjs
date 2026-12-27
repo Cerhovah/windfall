@@ -191,7 +191,7 @@ async function playthrough(policy, { midSave = true } = {}) {
   const talks = { n: 0, open: [], running: 0, held: 0 }, wins = [];
   const undo = [];
   const watch = (o, k) => { const f = o[k]; if (typeof f !== 'function') return; o[k] = async function (...a) { talks.running++; try { return await f.apply(this, a); } finally { talks.running--; } }; undo.push(() => { o[k] = f; }); };
-  for (const q of D.QUESTS) { watch(q, 'onStart'); watch(q, 'onDone'); for (const s of q.steps) watch(s, 'onDone'); }
+  for (const q of D.QUESTS) { watch(q, 'onStart'); watch(q, 'onDone'); for (const s of q.steps) { watch(s, 'onDone'); for (const x of s.all || []) watch(x, 'onDone'); } }
   { const say = game.sys.dialog.say; game.sys.dialog.say = async (...a) => { if (talks.running) { talks.n++; if (!S.storyBusy()) talks.open.push([a[0], ...[].concat(a[1])].join(' ').slice(0, 40)); } return say(...a); }; }
   game.save = () => { game._saves = (game._saves || 0) + 1; if (game._killed) { wins.push([game._killed, JSON.parse(JSON.stringify(game.state.quests)), game.cutsceneDepth]); game._killed = null; } };
   ev.on('boss:dead', (e) => { game._killed = e.id; });
