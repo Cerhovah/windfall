@@ -1799,7 +1799,8 @@ class NeulbomBoss extends BossBase {
       if (c) {
         const p = this.player.pos;
         c.phase = 'tele'; c.t = 0; c.x = p.x; c.z = p.z; c.y = this.sys.groundY(p.x, p.z, this.pos.y);
-        c.decal = this.sys.decals.show({ kind: 'circle', x: c.x, z: c.z, y: c.y, r: a.radius, color: 'poison', dur: a.telegraph + a.dur, alpha: 0.4, pulse: 2, owner: this });
+        // 붉은 테두리: 다른 바닥 예고와 같은 색이라 흰 소금밭에서도 밤에도 읽힌다. 예고 동안은 빠르게 뛰고, 독이 퍼진 뒤에는 닿는 곳의 가장자리로 남는다
+        c.decal = this.sys.decals.show({ kind: 'circle', x: c.x, z: c.z, y: c.y, r: a.radius, color: 'red', dur: a.telegraph + a.dur, alpha: 0.75, pulse: 4, owner: this });
       }
     } else if (A.id === 'surge') {
       this._startSurge(A.data.side);
@@ -1881,7 +1882,7 @@ class NeulbomBoss extends BossBase {
     for (const c of this.clouds) {
       if (c.phase === 'off') continue;
       c.t += dt;
-      if (c.phase === 'tele' && c.t >= sp.telegraph) { c.phase = 'on'; c.t = 0; c.mesh.visible = true; this.sys.zoneReset('neulbom.cloud'); this.sys.sparks.burst(c.x, c.y + 1, c.z, 14, COL.poison, 4, 1, 1, 0.3); }
+      if (c.phase === 'tele' && c.t >= sp.telegraph) { c.phase = 'on'; c.t = 0; c.mesh.visible = true; if (c.decal?.owner === this) { c.decal.base = 0.6; c.decal.pulse = 0.5; } this.sys.zoneReset('neulbom.cloud'); this.sys.sparks.burst(c.x, c.y + 1, c.z, 14, COL.poison, 4, 1, 1, 0.3); }
       else if (c.phase === 'on') {
         if (this.testCircle(c.x, c.z, sp.radius - 0.4, null, c.y, 5) && this.player.alive) this.sys.zoneTick('neulbom.cloud', dt, sp.dps, this);
         if (c.t >= sp.dur) { c.phase = 'off'; c.mesh.visible = false; }
