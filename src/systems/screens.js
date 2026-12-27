@@ -147,7 +147,8 @@ export const REST_FALLBACK = [
 export const BEACONS = [[1, -760, 380], [2, 930, 880], [3, 800, -420], [4, -747, -482], [5, 120, -830]];
 
 /** 지도: 누른 자리에서 이만큼(px) 안에 옮겨 갈 수 있는 곳이 있으면 그곳을 누른 것으로 본다. */
-const CONFIRM_WAIT = 600; // ms. 창이 뜨거나 키 바꾸기를 시작한 바로 그 누르기의 두 번째 누르기(두 번 누르기)를 거른다
+const CONFIRM_WAIT = 1000; // ms. 되돌릴 수 없는 일을 되묻는 창은 이만큼 '예'를 받지 않는다(그동안 흐리게 보인다)
+const DOUBLE_CLICK = 600; // ms. 키 바꾸기를 시작한 누르기의 두 번째 누르기(두 번 누르기)를 거른다
 const PICK_PX = 13;
 /** 지도의 표식이 비켜 서는 자리(px), 가까운 것부터. 위로 비킨 표식은 아래로 짧은 줄을 내린다. */
 const MARK_SHIFT = [[0, 0], [0, -15], [15, 0], [-15, 0], [0, 15], [14, -14], [-14, -14], [14, 14], [-14, 14], [0, -30], [28, 0], [-28, 0]];
@@ -439,8 +440,9 @@ export const screensSystem = {
 
   /** 확인 대화 → Promise<boolean>. fine: 작은 글씨 한 줄(예: '반품 불가.'). */
   /**
-   * 되묻는 창. '예'는 창이 뜨고 CONFIRM_WAIT 안에는 눌리지 않는다: 창이 누른 자리 바로 위에 뜨므로, 두 번 누르기의 두 번째 누르기가
-   * '지우고 시작'을 눌러 기록을 지웠다. 뜨면 '아니요'에 초점을 둔다(뒤의 단추에 남아 있으면 Enter를 누를 때마다 창이 하나씩 더 뜬다). 되묻는 창은 한 번에 하나다.
+   * 되묻는 창. 되돌릴 수 없는 일(danger, sys)은 창이 뜨고 CONFIRM_WAIT 안에 '예'를 받지 않는다: 창이 누른 자리 바로 위에 뜨므로, 두 번 누르기의 두 번째 누르기가
+   * '지우고 시작'을 눌러 기록을 지웠다('예'가 누른 자리에 놓이지도 않게 한다). 화면이 잠깐 멎었다가 밀린 누르기를 한꺼번에 받아도 같도록, 받은 때가 아니라 누른 때(e.timeStamp)로 잰다.
+   * 뜨면 '아니요'에 초점을 둔다(뒤의 단추에 남아 있으면 Enter를 누를 때마다 창이 하나씩 더 뜬다). Tab과 좌우 화살표로 옮긴다. 되묻는 창은 한 번에 하나다.
    */
   confirm({ text, yes = '확인', no = '취소', danger = false, fine = '', sys = false }) {
     if (this._asking) return Promise.resolve(false);
@@ -451,13 +453,31 @@ export const screensSystem = {
       const ref = {};
       const finish = (v) => { if (done) return; done = true; this._asking = false; resolve(v); ref.close && ref.close(); };
       const noBtn = h('button.btn.ghost', { onclick: () => { sfx(this.game, 'ui'); finish(false); } }, no);
+      const wait = danger || sys ? CONFIRM_WAIT : 0;
+      const yesBtn = h('button.btn' + (danger ? '.danger' : sys ? '.sys' : '.accent') + (wait ? '.wait' : ''), { onclick: (e) => {
+        const dt = (e?.timeStamp > 0 ? e.timeStamp : performance.now()) - born;
+        if (dt < wait || (e?.detail > 1 && dt < 400)) return;
+        sfx(this.game, 'ui'); finish(true);
+      } }, yes);
+      if (wait) setTimeout(() => yesBtn.classList.remove('wait'), wait);
       const el = h('div.panel.tw.tw-dialog' + (sys ? '.sys' : ''), {},
         h('div.tw-dlg-text', {}, text),
         fine ? h('div.tw-fine', {}, fine) : null,
-        h('div.tw-dlg-btns', {}, noBtn,
-          h('button.btn' + (danger ? '.danger' : sys ? '.sys' : '.accent'), { onclick: () => { if (performance.now() - born < CONFIRM_WAIT) return; sfx(this.game, 'ui'); finish(true); } }, yes)));
+        h('div.tw-dlg-btns', {}, noBtn, yesBtn));
+      el.tabIndex = -1; // 글을 눌러도 초점이 창 안에 남는다
+      el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault(); e.stopPropagation();
+        (document.activeElement === noBtn ? yesBtn : noBtn).focus();
+      });
       ref.close = this._open(el, { pause: false, onClose: () => { if (!done) { done = true; this._asking = false; resolve(false); } } });
       noBtn.focus?.();
+      // '예'가 방금 누른 자리에 놓였으면 창을 그 위로 비켜 띄운다: 아무리 천천히 두 번 눌러도 답이 되지 않는다
+      const P = this.game.ui?.pointer, r = P && typeof yesBtn.getBoundingClientRect === 'function' ? yesBtn.getBoundingClientRect() : null;
+      if (r && r.width > 0 && P.x > r.left - 12 && P.x < r.right + 12 && P.y > r.top - 12 && P.y < r.bottom + 12) {
+        const up = r.bottom + 16 - P.y, box = el.getBoundingClientRect();
+        el.style.translate = `0 ${Math.round(box.top - up > 8 ? -up : P.y + 16 - r.top)}px`;
+      }
     });
   },
   notice({ title = '', text = '', button = '닫기' }) {
@@ -507,7 +527,7 @@ export const screensSystem = {
         h('button.btn', { onclick: go(() => this.openControls()) }, '조작 안내'),
         h('button.btn.ghost', { onclick: go(() => this._saveCode()) }, '세이브 코드 발급'),
         h('button.btn.ghost', { onclick: go(async () => {
-          const ok = await this.confirm({ text: game.lastSave === 'taken' ? '타이틀로 돌아간다. 이 탭에서 한 것은 저장되지 않는다.' : game.lastSave === 'blocked' ? '타이틀로 돌아간다. 저장하지 못한 상태다. 브라우저 탭을 닫으면 마지막 저장 뒤에 한 것이 사라진다.' : '타이틀로 돌아간다. 마지막으로 쉰 쉼터의 기록은 남는다.', yes: '타이틀로', no: '계속' });
+          const ok = await this.confirm({ text: game.lastSave === 'taken' ? '타이틀로 돌아간다. 이 탭에서 한 것은 저장되지 않는다.' : game.lastSave === 'blocked' ? '타이틀로 돌아간다. 저장하지 못한 상태다. 브라우저 탭을 닫으면 마지막 저장 뒤에 한 것이 사라진다.' : '타이틀로 돌아간다. 마지막으로 쉰 쉼터의 기록은 남는다.', yes: '타이틀로', no: '계속', danger: game.lastSave === 'taken' || game.lastSave === 'blocked' });
           if (!ok) return;
           try { game.save({ quiet: true }); } catch (_) { /* ignore */ }
           this.returnToTitle();
@@ -1198,11 +1218,12 @@ export const screensSystem = {
       if (isOpen(game) && s.found && canTravel) under.push({ x: s.x, z: s.z, name: s.name, tip: tipText, go });
     }
     // '다음' 줄이 지도에서 누르라고 한 곳(쉼터·전망 지점): 이름을 적어 준다. 아이콘만으로는 어느 것인지 찾을 수 없다
+    let goSpot = null;
     if (isOpen(game) && deep < 0) {
       let G = null;
       try { G = game.settings?.hudNextGoal === false ? null : game.sys.progress?.nextGoal?.() || null; } catch (_) { G = null; }
       const want = G?.travel?.id ?? (G?.kind === 'rest' ? G.id : null), t = want == null ? null : travel.find((q) => q.id === want);
-      if (t) put(h('div.tw-map-label.go', {}, h('b', {}, t.name)), t.x, t.z);
+      if (t) { goSpot = t; put(h('div.tw-map-go', {}, t.name), t.x, t.z, t.tip, t.go); }
     }
     // 추적 중인 목표(나침반에 올라 있는 표식)
     // 이 표식은 장소 아이콘 위에 겹쳐 놓인다(가까운 탐험 장소 셋이 늘 그렇다). 그곳의 이름이 붙은 표식이면 말풍선과 누르기를 밑의 아이콘에 맡기고('의뢰 · ' 같은 앞말은 남긴다), 아니면 그 자리에 표식을 찍는다.
@@ -1332,6 +1353,12 @@ export const screensSystem = {
     this._mapView = { me, toPct, redraw, at, ver: -1, key: '' };
     // 처음 열 때, 그리고 내가 화면 밖에 있을 때는 내 자리를 가운데로
     { const half = 1024 / V.zoom; if (!prev || prev.owner !== game.state) { V.cx = p0.x; V.cz = p0.z; V.zoom = 1.6; } else if (Math.abs(p0.x - V.cx) > half * 0.9 || Math.abs(p0.z - V.cz) > half * 0.9) { V.cx = p0.x; V.cz = p0.z; } }
+    // 누르라고 한 곳이 그림 밖이면, 나와 그곳이 함께 보이게 연다(곳마다 한 번)
+    if (goSpot && V.fit !== goSpot.id) {
+      V.fit = goSpot.id;
+      const half = 1024 / V.zoom, dx = Math.abs(goSpot.x - p0.x), dz = Math.abs(goSpot.z - p0.z);
+      if (Math.abs(goSpot.x - V.cx) > half * 0.88 || Math.abs(goSpot.z - V.cz) > half * 0.8) { V.cx = (goSpot.x + p0.x) / 2; V.cz = (goSpot.z + p0.z) / 2; V.zoom = clamp(2048 / (Math.max(dx, dz, 200) * 1.35), 1, V.zoom); }
+    }
     refreshWp();
     redraw();
   },
@@ -1403,7 +1430,7 @@ export const screensSystem = {
         h('div.tw-foot', { style: { justifyContent: 'space-between', alignItems: 'center' } },
           h('span', {}, '언어: 한국어'),
           h('button.btn.sm.ghost', { onclick: async () => {
-            const ok = await this.confirm({ text: '모든 설정과 키 배치를 처음 값으로 되돌린다.', yes: '되돌리기', no: '취소' });
+            const ok = await this.confirm({ text: '모든 설정과 키 배치를 처음 값으로 되돌린다.', yes: '되돌리기', no: '취소', danger: true });
             if (!ok) return;
             Object.assign(game.settings, SETTINGS_DEFAULTS);
             delete game.settings.bindings;
@@ -1539,7 +1566,7 @@ export const screensSystem = {
     this._captureM = (e) => {
       if (e.target !== btn && !btn.contains?.(e.target)) { this._cancelCapture(cancelled); return; }
       e.preventDefault(); e.stopPropagation();
-      if (e.button === 0 && performance.now() - born < CONFIRM_WAIT) return; // 두 번 누르기의 두 번째 누르기: 왼쪽 단추를 고른 것이 아니다
+      if (e.button === 0 && performance.now() - born < DOUBLE_CLICK) return; // 두 번 누르기의 두 번째 누르기: 왼쪽 단추를 고른 것이 아니다
       done('Mouse' + e.button);
     };
     window.addEventListener('keydown', this._capture, true);

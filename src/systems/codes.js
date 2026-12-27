@@ -153,9 +153,10 @@ export const codesSystem = {
       if (kind === 'S') {
         const busy = game.mode === 'title' ? 0 : game.slot; // 지금 하고 있는 칸에 넣으면 다음 저장이 그대로 덮어쓴다
         if (busy) status.textContent += ` 지금 하고 있는 ${busy}번 칸에는 타이틀에서만 넣을 수 있다.`;
-        for (const s of slotSummaries()) {
+        for (let s of slotSummaries()) {
           if (s.slot === busy) continue;
           actions.appendChild(h('button.btn.sm' + (s.empty ? '' : '.ghost'), { onclick: async () => {
+            s = slotSummaries().find((q) => q.slot === s.slot) || s; // 그 사이 다른 탭에서 쓴 칸일 수 있다
             if (!s.empty) {
               const ok = await (game.sys.screens?.confirm?.({ text: `${s.slot}번 칸의 '${s.name}' 기록을 덮어쓴다.`, yes: '덮어쓰기', no: '취소', danger: true }) ?? Promise.resolve(window.confirm('덮어쓴다.')));
               if (!ok) return;

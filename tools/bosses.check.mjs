@@ -967,6 +967,11 @@ section('open mode: out over the closed wall, the fight ends');
     tick(180, A.r + 10); const up = !!W0.S.active, quiet = !said.length; tick(2, A.r + 22);
     ok(up && quiet && !W0.S.active && said.length === 1 && /싸움이 끝났다/.test(said[0]), `three seconds gliding outside the wall: it goes on; far out it ends and says so (${up} ${!!W0.S.active} ${said})`);
   }
+  { // hopping about outside with the glider does not hold the fight open: the time on the ground adds up until he is back inside
+    const W0 = world({ mode: 'open' }), A = W0.S.arenaOf('scale'); W0.enter('scale'); W0.run(0.5); const at = (d, st, n) => { for (let i = 0; i < n; i++) { const x = A.x, z = A.z + d; W0.w.teleport(x, physics.groundAt(x, z, 9999).y, z, 0); W0.w.iframe = 99; W0.w.state = st; if (W0.S.active) W0.S.fixed(1 / 60, W0.g); } };
+    at(A.r + 4, 'idle', 24); at(A.r + 4, 'glide', 60); const one = !!W0.S.active; at(A.r - 2, 'idle', 2); at(A.r + 4, 'idle', 24); at(A.r + 4, 'glide', 60); at(A.r + 4, 'idle', 24); const two = !!W0.S.active; at(A.r + 4, 'glide', 60); at(A.r + 4, 'idle', 24);
+    ok(one && two && !W0.S.active, `hops of 0.4 s on the ground outside: the third ends it, coming inside starts over (${one} ${two} ${!!W0.S.active})`);
+  }
   // the root's third phase wipes the hint of the second at once
   const b = world({ mode: 'open' }).S.bosses.root, said = []; const ui = b.game.ui; const old = ui.subtitle; ui.subtitle = (t) => said.push(t);
   try { b.applyMode?.(); b.openTune = b.openTune || { p2Hint: 'x', letters: 4 }; b._hintT = 5; b.onPhase(3); } finally { ui.subtitle = old; }

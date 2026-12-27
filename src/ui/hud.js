@@ -284,7 +284,31 @@ export const hudSystem = {
     C.t = o.sec || 3.2; C.pos = o.pos && Number.isFinite(+o.pos.x) && Number.isFinite(+o.pos.z) ? { x: +o.pos.x, z: +o.pos.z } : null;
     C.text = plain(this.game, text); C.shown = null; // 자유 탐험: 다른 알림과 같은 말로
     this.cueEl.className = 'hud-cue on' + (o.tone === 'warn' ? ' warn' : '') + (C.pos ? '' : ' nodir');
+    C.dy = 0; C.placeT = 0;
     this._tickCue(0);
+  },
+  /** 한 줄 신호가 다른 글(경험치·은화 줄, 목표 칸, 버프, 지역 이름, 첫 조작 안내)을 덮으면 그 아래로 내린다. 글자 크기와 창 크기에 따라 자리가 달라 실제로 재서 정한다. 떠 있는 동안에는 내려가기만 한다. */
+  _placeCue() {
+    const C = this._cue, el = this.cueEl, root = this.game?.ui?.root;
+    if (typeof el.getBoundingClientRect !== 'function' || typeof root?.querySelectorAll !== 'function') return;
+    el.style.marginTop = '';
+    const r = el.getBoundingClientRect();
+    if (!(r.height > 0)) return;
+    const boxes = (sel) => [...root.querySelectorAll(sel)].map((q) => q.getBoundingClientRect()).filter((q) => q.width > 0 && q.height > 0);
+    const below = (others) => {
+      let dy = C.dy || 0;
+      for (let i = 0, hit = true; i < 8 && hit; i++) {
+        hit = false;
+        for (const q of others) if (r.left < q.right + 4 && r.right > q.left - 4 && r.top + dy < q.bottom + 4 && r.bottom + dy > q.top - 2) { dy = Math.ceil(q.bottom + 8 - r.top); hit = true; }
+      }
+      return dy;
+    };
+    const fixed = boxes('.ow-row, .hud-quest, .hud-buffs .bf'), low = (globalThis.innerHeight || 720) * 0.72;
+    let dy = below([...fixed, ...boxes('#banner.show > div, .ow-hint.on')]);
+    if (r.bottom + dy > low) dy = below(fixed); // 자리가 모자란 작은 창: 곧 사라질 글보다 늘 떠 있는 숫자와 목표를 먼저 비킨다
+    if (r.bottom + dy > low) dy = C.dy || 0;
+    C.dy = dy;
+    el.style.marginTop = dy ? `${dy}px` : '';
   },
   _clearCue() { if (!this.cueEl) return; this._cue.t = 0; this._cue.last = {}; this.cueEl.className = 'hud-cue'; },
   /** 카메라가 보는 쪽 기준 방향 말: 앞 / 오른쪽 / 뒤 / 왼쪽 (+ 화살표 회전) */
@@ -309,6 +333,8 @@ export const hudSystem = {
     }
     const t = word ? `${C.text} · ${word}` : C.text;
     if (C.shown !== t) { C.shown = t; this.cueText.textContent = t; }
+    C.placeT = (C.placeT || 0) - dt;
+    if (C.placeT <= 0) { C.placeT = 0.5; this._placeCue(); }
   },
 
   // ------------------------------------------------------------------ 버프 줄

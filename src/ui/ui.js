@@ -31,6 +31,8 @@ export class UI {
     this._bannerT = 0;
     this._subT = 0;
     this.clickToPlay.addEventListener('click', () => this.game.resumePlay());
+    this.pointer = null; // 마지막으로 누른 자리 {x, y}: 되묻는 창의 '예'가 그 자리에 놓이지 않게(screens.confirm)
+    window.addEventListener('pointerdown', (e) => { this.pointer = { x: e.clientX, y: e.clientY }; }, true);
   }
 
   /** Short notification. kind: '' | 'gold' */

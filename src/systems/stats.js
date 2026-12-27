@@ -1195,7 +1195,8 @@ export const statsSystem = {
           root.appendChild(h('div.wf-line.wf-dim', {}, '숙성 영구 불가 · 당도 획득 −60% · 마름 스킬 사용 불가 · 마름 알림 차단 · 당도 −30. 되돌릴 수 없음.'));
           root.appendChild(h('div.wf-row', {},
             h('button.wf-btn', { class: ui.huskArm ? 'wf-btn on' : 'wf-btn', disabled: !okHusk, onclick: () => {
-              if (!ui.huskArm) { ui.huskArm = true; render(); return; }
+              if (!ui.huskArm) { ui.huskArm = performance.now(); render(); return; }
+              if (performance.now() - ui.huskArm < 1000) return; // 두 번 누르기: 되돌릴 수 없는 선택이다
               ui.huskArm = false;
               if (this.takeHuskJob()) close(); else render();
             } }, ui.huskArm ? '확정: 쭉정이로 남는다' : '쭉정이로 남기'),

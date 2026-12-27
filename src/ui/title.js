@@ -206,8 +206,9 @@ export const titleSystem = {
     const panel = h('div.panel.tw.wf-slots', {}, h('h2', { style: { margin: '0 0 .3em', fontFamily: 'var(--serif)', letterSpacing: '.18em' } }, story ? '이야기 모드 (구판)' : '새 게임'),
       h('div.tw-sub', { style: { marginBottom: '.9em' } }, story ? '10화 이야기를 처음부터 시작한다. 저장할 칸을 고른다.' : '첫 쉼터에서 바로 시작한다. 저장할 칸을 고른다.'));
     let close;
-    for (const s of slotSummaries()) {
+    for (let s of slotSummaries()) {
       panel.appendChild(h('button.btn.wf-slot' + (s.empty ? '' : '.ghost'), { onclick: async () => {
+        s = slotSummaries().find((q) => q.slot === s.slot) || s; // 목록을 띄워 둔 사이에 다른 탭에서 이 칸을 썼을 수 있다
         if (!s.empty) { const ok = await this._confirm(s.damaged ? `${s.slot}번 칸에는 손상된 저장이 있다. 지우고 새로 시작한다.` : `${s.slot}번 칸의 '${s.name}' 기록을 지우고 새로 시작한다.`, '지우고 시작'); if (!ok) return; }
         close();
         if (story) this.charSetup(s.slot); else this.startOpen(s.slot);

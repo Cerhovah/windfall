@@ -117,9 +117,10 @@ export const GOAL = { every: 2, near: 250, far: 500, keepNear: 300, keepFar: 600
  * 같은 자리에서 막 두 번 막혔으면(beat초 안) 하나만 있어도 레벨부터 올리라고 한다.
  * 병이 하나도 없고 체력이 low보다 적으면 켜진 쉼터를 먼저 권한다(한 번 권하면 체력이 full을 넘거나 병이 생길 때까지). 걸어서 hurt보다 멀어도 지도에서 눌러 바로 간다(그럴 수 없을 때만 거리를 따진다).
  *   back   둘일 때, 쉼터에 들르느라 이보다 더 돌면 가까워도 권하지 않는다
+ *   ahead  셋이 쌓였어도 가고 있는 마을이 이 안이면 돌아서지 않는다
  *   hold   이 안에 할 일이 있으면 그것부터 끝낸다    keep 놓아주는 거리의 여유    swap 다른 쉼터가 이만큼 더 가까워지면 그쪽으로 바꾼다    tail 이보다 멀면 지도에서 바로 가는 법을 함께 적는다
  */
-export const REST = { near: 150, fresh: 180, detour: 180, busy: 5, more: 60, apart: 120, hold: 80, keep: 70, swap: 40, tail: 100, back: 520, beat: 180, hurt: 420, low: 0.5, full: 0.8 };
+export const REST = { near: 150, fresh: 180, detour: 180, busy: 5, more: 60, apart: 120, hold: 80, keep: 70, swap: 40, tail: 100, back: 520, ahead: 350, beat: 180, hurt: 420, low: 0.5, full: 0.8 };
 /**
  * 길을 재서 고르는 수치(m, 초).
  *   travel 지도를 열어 켜진 쉼터·전망 지점으로 옮겨 가는 품: 이만큼 걷는 셈으로 친다    settle 재고 난 뒤 글이 깜박이지 않게 두는 여유(배)
@@ -309,8 +310,12 @@ export const progressSystem = {
     const P = this._P(), paid = P.trialPaid || (P.trialPaid = {});
     paid[T.P.id] = (paid[T.P.id] | 0) + 1;
   },
-  /** 그 뒤로 레벨이 올랐거나 시간이 지났으면 옛일이다. */
-  _stale(r) { return !r || !(r.n > 0) || this.level() > (r.lv | 0) || (this.game.state.playTime || 0) - (r.t || 0) > (r.way ? SETBACK.way : SETBACK.sec); },
+  /** 그 뒤로 레벨이 올랐거나 시간이 지났으면 옛일이다. 길을 찾지 못해 미룬 것(way: 몇 번째인가)은 레벨이 올라도 그대로이고, 거듭될수록 오래 미룬다. */
+  _stale(r) {
+    if (!r || !(r.n > 0)) return true;
+    const age = (this.game.state.playTime || 0) - (r.t || 0);
+    return r.way ? age > SETBACK.way * Math.min(3, r.way | 0 || 1) : this.level() > (r.lv | 0) || age > SETBACK.sec;
+  },
   /** 지금은 권하지 않을 곳 [id] */
   _putOff() {
     const S = this.game.state?.progress?.setbacks, out = [];
@@ -412,6 +417,13 @@ export const progressSystem = {
   _villageOf(region) { return MAP_VILLAGES.find((v) => { try { return regionAt(v.x, v.z) === region; } catch (_) { return false; } }) || null; },
   /** 마을에 닿는 자리: 그 마을의 쉼터(다가가면 불이 켜지고, 그러면 들른 것이 된다) */
   _villageSite(C, v) { const s = C.sites.find((q) => q.id === VILLAGE_SITE[v.id]); return s || { id: v.id, x: v.x, z: v.z, open: false }; },
+  /** 아직 가 보지 않은 지역인가. 가장자리를 스치기만 했으면(마을 쉼터가 꺼져 있고 끝낸 장소가 없다) 가 본 것으로 치지 않는다. 지금 서 있는 지역은 그 마을과 장소가 앞 번호에서 맡는다(kept: 가는 중이면 그대로 둔다). */
+  _newRegion(C, id, kept = false) {
+    if (!(C.g.state.progress?.regions || []).includes(id)) return true;
+    if (id === C.region && !kept) return false;
+    const v = this._villageOf(id), s = v && this._villageSite(C, v);
+    return !!s && !s.open && !C.pois.some((P) => P.region === id && P.cleared);
+  },
   _bossReady(C, id) { return !this.bossDown(id) && !C.off.includes(id) && C.L >= bossLevel(id) - GOAL.bossL && (id !== 'root' || this.abyssOpen()); },
   /** 미뤄 둔 보스의 번호: 먼 장소보다 먼저(3.5), 더 미뤘으면 가까운 장소보다도 먼저(1.5), 아직이면 0 */
   _bossLate(C, id) { const over = C.L - bossLevel(id); return !this._bossReady(C, id) || over < GOAL.lateL ? 0 : over >= GOAL.overL ? 1.5 : 3.5; },
@@ -422,8 +434,10 @@ export const progressSystem = {
    * 권하지 않는 동안에도 HUD의 '쉼터에서 레벨 업' 표시와 한 번 뜨는 알림(_canTick)은 그대로다.
    */
   _restGoal(C, o, rank) {
-    if (C.hurt) { // 병도 체력도 없다: 켜진 쉼터가 멀지 않으면 그곳부터(눈앞의 상자나 전망은 마저 본다)
-      const h = C.sites.find((q) => q.open), P = o?.kind === 'poi' && C.pois.find((q) => q.id === o.id), safe = P && P.d <= REST.hold && (P.cleared || P.type === 'vista' || P.type === 'chest');
+    if (C.hurt) { // 병도 체력도 없다: 쉼터부터(눈앞의 상자나 전망은 마저 본다). 켜진 쉼터보다 가까운 새 쉼터가 걸어서 fresh의 1.4배 안에 있으면 그쪽(다가가면 켜진다)
+      const lit = C.sites.find((q) => q.open), nu = C.sites.find((q) => !q.open && q.d <= REST.fresh * 1.4 && !(C.to(q.x, q.z).foot === Infinity) && !C.off.includes('rest.' + q.id) && this.regionLevel(regionAt(q.x, q.z)) <= C.L + GOAL.villageL);
+      if (nu && !(lit && lit.d <= nu.d)) { this._restFrom = nu.d; return this._mkRest(C, nu); }
+      const h = lit, P = o?.kind === 'poi' && C.pois.find((q) => q.id === o.id), safe = P && P.d <= REST.hold && (P.cleared || P.type === 'vista' || P.type === 'chest');
       if (h && (h.d <= REST.hurt * (this._goal?.hurt ? 1.3 : 1) || typeof C.g.sys.restSites?.fastTravel === 'function') && !safe) { this._restFrom = h.d; return this._mkRest(C, h); }
     }
     const s = C.ready ? this._restSite(C) : null;
@@ -432,7 +446,7 @@ export const progressSystem = {
       const T = C.to(o.x, o.z), od = T.d, f = (T.foot !== null && this._way?.from(s.id, o.x, o.z)) || Infinity; // 두 길을 같은 자로 잰다
       if (o.kind === 'poi' && od <= REST.hold && s.d > od) return null; // 눈앞의 일부터
       const so = f < Infinity ? f : Math.hypot(o.x - s.x, o.z - s.z), near = s.d <= (s.open ? REST.near : REST.fresh), extra = s.d + so - od, onWay = extra <= REST.detour;
-      if (C.ready < 3 && o.kind === 'village' && s.id !== VILLAGE_SITE[o.id] && extra > REST.hold) return null; // 가고 있는 마을에도 쉼터가 있다
+      if ((C.ready < 3 || od <= REST.ahead) && o.kind === 'village' && s.id !== VILLAGE_SITE[o.id] && extra > REST.hold) return null; // 가고 있는 마을에도 쉼터가 있다
       if (C.ready === 1 && !(near && onWay)) return null;
       if (!near) {
         // 둘이 쌓였고 쉼터가 다음 할 일보다 가까우면 거기부터(길을 너무 많이 되짚지는 않는다). 가는 길에 들르게 되는 쉼터는 가까워진 다음에
@@ -463,6 +477,7 @@ export const progressSystem = {
     const map = this._mapWord(), can = typeof this.game.sys.restSites?.fastTravel === 'function';
     if (!s.open) {
       const v = MAP_VILLAGES.find((q) => VILLAGE_SITE[q.id] === s.id), lit = can && s.d > REST.fresh ? C.sites.find((q) => q.open) : null;
+      if (C.hurt) { const G = this._mk('rest', s.id, s.name, C.ready ? `${v ? '마을' : '새'} 쉼터에서 레벨을 올린다 (${v ? v.name : s.name})` : `${v ? '마을' : '새'} 쉼터에서 체력과 병을 채운다 (${v ? v.name : s.name})`, s); G.hurt = true; return G; }
       return this._mk('rest', s.id, s.name, `${v ? `마을 쉼터에서 레벨을 올린다 (${v.name})` : `새 쉼터에 들러 레벨을 올린다 (${s.name})`}${lit ? ` · 켜진 쉼터(${lit.name})는 ${map} 바로 간다` : ''}`, s);
     }
     const G = this._mk('rest', s.id, s.name, `${C.hurt && !C.ready ? '쉼터에서 체력과 병을 채운다' : '쉼터에서 레벨을 올린다'} (${s.name})${can && s.d > REST.tail ? ` · ${map} 누르면 바로 간다` : ''}`, s);
@@ -496,18 +511,18 @@ export const progressSystem = {
     if (vg) return [a ? 2 : 3, vg];
     if (late) return [ln, this._goalBoss(late)];
     // 4 조금 먼 장소
-    const b = easy.find((P) => P.d <= GOAL.far);
+    // (이 지역의 보스가 알맞으면, 지도로 옮겨 가야 가까운 다른 지역의 장소는 세지 않는다)
+    const here = MAIN_BOSSES.find((id) => BOSS_REGION[id] === C.region && this._bossReady(C, id));
+    const b = easy.find((P) => P.d <= GOAL.far && (!here || P.region === C.region || C.dist(P.x, P.z) <= GOAL.far));
     if (b) return [4, this._goalPoi(b)];
     // 5 지금 지역의 보스
-    const here = MAIN_BOSSES.find((id) => BOSS_REGION[id] === C.region && this._bossReady(C, id));
     if (here) return [5, this._goalBoss(here)];
     // 6 봉화
     const F = C.g.state.flags || {};
     const be = BEACONS.filter((q) => !F['beacon.' + q.n] && !C.off.includes('beacon.' + q.n) && this.regionLevel(regionAt(q.x, q.z)) <= L + GOAL.regionL)
       .map((q) => ({ q, late: this._beaconLate(C, q) ? 1 : 0, d: C.to(q.x, q.z).d })).sort((x, y) => x.late - y.late || x.d - y.d)[0];
     // 7 새 지역. 봉화가 선 지역보다 쉬운 새 지역이 있으면 그쪽부터(레벨 7에게 권장 10~14인 숲의 봉화를 먼저 권해, 4~8인 해안을 건너뛰었다)
-    const seen = C.g.state.progress?.regions || [];
-    const R = REGIONS.filter((r) => !seen.includes(r.id) && !C.off.includes('region.' + r.id) && this.regionLevel(r.id) <= L + GOAL.regionL).sort((x, y) => this.regionLevel(x.id) - this.regionLevel(y.id))[0];
+    const R = REGIONS.filter((r) => this._newRegion(C, r.id) && !C.off.includes('region.' + r.id) && this.regionLevel(r.id) <= L + GOAL.regionL).sort((x, y) => this.regionLevel(x.id) - this.regionLevel(y.id))[0];
     const bl = be ? this.regionLevel(regionAt(be.q.x, be.q.z)) : 0;
     if (be && !(R && this.regionLevel(R.id) < bl)) return [be.late ? 6.5 : 6, this._mk('beacon', 'beacon.' + be.q.n, be.q.name, `봉화에 불을 붙인다 (${be.q.name})${bl > L ? ` · 권장 레벨 ${bl}` : ''}${be.late ? ` · ${GLIDE_TAIL}` : ''}`, be.q)];
     if (R) {
@@ -578,7 +593,7 @@ export const progressSystem = {
     }
     if (G.kind === 'boss') return this.bossDown(G.id) ? null : [this._bossLate(C, G.id) || (BOSS_REGION[G.id] === C.region || d <= GOAL.keepArea ? 5 : 8), G];
     if (G.kind === 'beacon') { const q = BEACONS.find((b) => 'beacon.' + b.n === G.id); return F[G.id] || !q ? null : [this._beaconLate(C, q) ? 6.5 : 6, G]; }
-    if (G.kind === 'region') return (C.g.state.progress?.regions || []).includes(+G.id.slice(7)) ? null : [7, G];
+    if (G.kind === 'region') return this._newRegion(C, +G.id.slice(7), true) ? [7, G] : null;
     return null;
   },
   _pickGoal(g) {
@@ -632,8 +647,9 @@ export const progressSystem = {
     if (T.t < ROUTE.try && !(T.n >= ROUTE.linger)) return;
     this._try = null;
     const id = (fresh ? 'rest.' : '') + G.id;
+    const was = g.state.progress.setbacks?.[id]?.way | 0;
     this._setback(id, SETBACK.deaths);
-    g.state.progress.setbacks[id].way = 1; // 져서 물러난 것이 아니다: 레벨부터 올리라고 하지 않는다
+    g.state.progress.setbacks[id].way = Math.min(3, was + 1); // 져서 물러난 것이 아니다: 레벨부터 올리라고 하지 않는다
     this._goalT = 0;
   },
   /** 빠져나갈 길이 없는 웅덩이나 바위틈에서 애쓰고 있다: 지도로 나갈 수 있다고 한 줄 알린다. */
@@ -881,13 +897,13 @@ export const progressSystem = {
     };
     btns.append(mk('계속 탐험', leave));
     if (g.sys.loot?.canNextCycle?.()) {
-      let armed = false;
-      const nb = mk('다음 회차', () => {
-        if (!armed) { armed = true; nb.textContent = '확정: 다음 회차를 시작한다'; note.textContent = '레벨과 장비는 처음으로 돌아간다. 부적과 사냥 기록은 남고, 적은 1.4배 강해진다.'; return; }
+      // 되묻는 창으로 묻는다: 같은 자리의 단추가 '확정'으로 바뀌는 방식은 두 번 누르기에 저절로 눌려, 끝까지 키운 기록이 사라졌다
+      btns.append(mk('다음 회차', async () => {
+        const S = g.sys.screens;
+        if (S?.confirm && !await S.confirm({ text: '다음 회차를 시작한다. 레벨과 장비는 처음으로 돌아간다.', fine: '부적과 사냥 기록은 남고, 적은 1.4배 강해진다. 되돌릴 수 없다.', yes: '다음 회차 시작', no: '취소', danger: true })) return;
         close();
         try { g.sys.loot.startNextCycle(); } catch (e) { console.error('[progress next cycle]', e); }
-      });
-      btns.append(nb);
+      }));
     }
     const note = document.createElement('div'); note.className = 'ow-end-note'; note.textContent = '다음 회차는 쉼터 메뉴에서도 시작할 수 있다.';
     panel.append(h2, sub, rows, credit, btns, note);

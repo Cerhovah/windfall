@@ -102,6 +102,7 @@
 .tw-input:focus { border-color: #8c8578; }
 
 /* dialogs */
+.tw-dialog:focus { outline: none; }
 .tw-dialog { padding: 1.2em 1.4em; width: min(460px, 92vw); text-align: center; }
 .tw-dialog.sys { border-color: var(--tw-sysline); background: rgba(8, 10, 16, .95); font-family: var(--mono); color: var(--tw-sys); }
 .tw-dlg-text { white-space: pre-line; margin: .3em 0 .6em; line-height: 1.6; }
@@ -167,7 +168,7 @@
 .tw-map-label b { font-size: .86em; font-weight: 600; }
 .tw-map-label i { font-style: normal; font-family: var(--sans, inherit); font-size: .66em; letter-spacing: .04em; color: #d8cfb8; }
 .tw-map-label.unk { color: rgba(214, 208, 196, .5); }
-.tw-map-label.go { color: #ffe2a0; letter-spacing: .04em; transform: translate(-50%, calc(-100% - 13px)); z-index: 5; }
+.tw-map-go { position: absolute; z-index: 5; transform: translate(-50%, calc(-100% - 11px)); padding: .12em .5em; background: rgba(14, 13, 12, .9); border: 1px solid #8a7440; color: #ffe2a0; font-size: .86em; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .tw-map-label.unk i { color: rgba(214, 208, 196, .45); }
 .tw-map-ic { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; line-height: 1; cursor: default; }
 .tw-map-ic span { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: rgba(14, 13, 12, .82); border: 1.5px solid var(--c, #c9c3b8); color: var(--c, #e9e4d8); font-size: 11px; box-shadow: 0 1px 4px rgba(0, 0, 0, .7); }

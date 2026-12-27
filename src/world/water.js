@@ -37,7 +37,7 @@ void main() {
 const FRAG = `
 uniform float uTime; uniform sampler2D uDepth; uniform vec4 uSurge;
 uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFoam; uniform vec3 uSky; uniform vec3 uSunDir; uniform float uHalf; uniform float uNight;
-uniform vec3 uHarvestDeep; uniform vec3 uHarvestShallow; uniform float uRefl;
+uniform vec3 uHarvestDeep; uniform vec3 uHarvestShallow; uniform float uRefl; uniform vec3 uHero;
 varying vec3 vWorld; varying float vSurge;
 ${RESTORE_GLSL}
 ${GRADE_GLSL}
@@ -72,8 +72,8 @@ void main() {
   float l = dot(col, vec3(0.299, 0.587, 0.114));
   col = mix(col, vec3(l) * vec3(0.95, 0.92, 1.0), m.b * 0.6);
   col *= 1.0 - uNight * 0.6;
-  // deep water hides the straight edge where the seabed mesh ends; not close to the camera, or a crest covers the swimmer completely
-  gl_FragColor = vec4(col, mix(0.94, 1.0, smoothstep(14.0, 24.0, depth) * smoothstep(60.0, 200.0, distance(cameraPosition, vWorld))));
+  // deep water hides the straight edge where the seabed mesh ends; not right around the hero, or a crest covers the swimmer completely
+  gl_FragColor = vec4(col, mix(0.94, 1.0, smoothstep(14.0, 24.0, depth) * smoothstep(9.0, 18.0, distance(uHero, vWorld))));
   #include <fog_fragment>
 }`;
 
@@ -129,7 +129,7 @@ export class Water {
       uHarvestDeep: { value: new THREE.Color('#2f7fa8') }, uHarvestShallow: { value: new THREE.Color('#6fe0d6') },
       uSky: { value: new THREE.Color('#9a978d') }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
       uHalf: { value: HALF }, uNight: { value: 0 }, uRefl: { value: 0.25 },
-      uSurge: { value: new THREE.Vector4(0, 0, 1, 0) },
+      uSurge: { value: new THREE.Vector4(0, 0, 1, 0) }, uHero: { value: new THREE.Vector3(0, 9999, 0) },
     }]);
     for (const k of ['uRestoreMask', 'uHarvestGlobal', 'uEmberGlobal', 'uBlightGlobal', 'uWorldHalf']) this.uniforms[k] = restoreMask.uniforms[k];
     this.uniforms.uGrade = openGrade.uGrade; this.uniforms.uGradeLift = openGrade.uGradeLift; // shared: the sky writes them
@@ -154,7 +154,8 @@ export class Water {
     this._visible = true;
   }
 
-  update(dt, camera, sky) {
+  update(dt, camera, sky, hero = null) {
+    if (hero) this.uniforms.uHero.value.copy(hero);
     this.uniforms.uTime.value += dt;
     this.mesh.position.set(Math.round(camera.position.x / 20) * 20, 0, Math.round(camera.position.z / 20) * 20);
     this.uniforms.uSky.value.copy(sky.colors.bottom).lerp(sky.colors.top, 0.3);

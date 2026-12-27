@@ -3812,8 +3812,9 @@ export const bossesSystem = {
       const A = this.arenaOf(b.bossId);
       const d = Math.hypot(p.pos.x - A.x, p.pos.z - A.z);
       // 자유 탐험: 활공으로 닫힌 벽을 넘어 나가면 다시 들어갈 길이 없다. 1초 넘게 밖이면 싸움을 끝내 벽을 연다(이야기 모드는 cutscenes.js의 boss가 같은 일을 한다)
-      // 아직 날고 있으면 돌아올 수 있다(늘봄의 2단계 바람은 벽 위까지 올려 준다): 내려선 뒤부터 센다. 멀리 날아가면 아래의 거리에 걸린다
-      this._outT = isOpen(game) && !A.interior && d > A.r + 1.2 && p.state !== 'glide' ? (this._outT || 0) + dt : 0;
+      // 날고 있는 동안에는 세지 않는다(늘봄의 2단계 바람은 벽 위까지 올려 준다). 센 것은 안으로 돌아와야 지워진다: 밖에서 깡충깡충 날아 싸움을 끌 수 없게. 멀리 날아가면 아래의 거리에 걸린다
+      if (!isOpen(game) || A.interior || d <= A.r + 1.2) this._outT = 0;
+      else if (p.state !== 'glide') this._outT = (this._outT || 0) + dt;
       const far = d > A.r + 20 || Math.abs(p.pos.y - A.y) > 80 || this._outT > 1;
       if (far && p.alive) { this._outT = 0; this.abort('left'); }
     }

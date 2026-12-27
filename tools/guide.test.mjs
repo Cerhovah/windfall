@@ -220,6 +220,9 @@ section('다음 할 일 표(레벨 1 · 3 · 5 · 8 · 12)');
   ok(G.kind === 'region' && G.id === 'region.1', 'the coast (4) not seen yet: before a beacon in a harder region (7) — ' + show(G));
   st().progress.regions = [0, 1];
   G = goalAt(START.x, START.z);
+  ok(G.kind === 'region' && G.id === 'region.1', 'only its edge touched (village lamp dark, no place done): still the coast — ' + show(G));
+  st().rest.visited.push('yeommak');
+  G = goalAt(START.x, START.z);
   ok(G.kind === 'beacon' && G.id === 'beacon.3' && / · 권장 레벨 7/.test(G.text), 'then beacon 3 (beacon 2 is nearer in level but can only be glided to), with its level — ' + show(G));
   for (const n of [1, 3, 4]) st().flags['beacon.' + n] = true;
   st().ripen = 12; st().progress.bosses.neulbom = 1; st().progress.regions = [0, 1, 2, 3, 4];
@@ -472,6 +475,10 @@ section('막힌 길');
   wait(20); ok(PR.nextGoal().id !== id0, 'and it does not come back at once'); st().playTime = (st().playTime || 0) + SETBACK.sec + 5; go(0); PR._goal = null; PR._goalT = 0; ok(PR.nextGoal().id === id0, 'ten minutes later it does');
   // given up for want of a way, not beaten: back after five minutes
   { fresh(3); PR._stuck = null; know(START.x + 90, START.z + 40); p.state = 'move'; go(1); wait(66); const s = st().progress.setbacks[id0], t0 = s.t; go(0); const off = (dt) => { st().playTime = t0 + dt; return PR._stale(s); }; ok(s.way === 1 && !off(SETBACK.way - 5) && off(SETBACK.way + 5) && !PR._stale({ n: 2, lv: 3, t: st().playTime - SETBACK.way - 5 }), 'set aside for want of a way: five minutes, beaten twice: ten'); }
+  // a level does not find the way: a place set aside for want of a way stays so, the second time twice as long
+  { fresh(3); PR._stuck = null; know(START.x + 90, START.z + 40); p.state = 'move'; go(1); wait(66); go(0); const s = st().progress.setbacks[id0]; st().ripen++; const kept = !PR._stale(s); st().playTime = s.t + SETBACK.way + 5; const back = PR._stale(s);
+    PR._goal = PR._goalPoi(PID[id0]); PR._goalT = 1e9; PR._try = null; go(1); for (let i = 0; i < 64; i++) PR._tryTick(1, game); go(0); const q = st().progress.setbacks[id0]; const n = st().playTime; st().playTime = q.t + SETBACK.way + 5; const twice = !PR._stale(q); st().playTime = q.t + 2 * SETBACK.way + 5;
+    ok(kept && back && q.way === 2 && twice && PR._stale(q), `no way: a level changes nothing, 5 minutes, then 10 (${kept} ${back} ${q.way} ${twice} ${n})`); }
   // moved away in one go (woke at a lamp, or travelled by the map): the walk back counts from there
   { fresh(3); const G0 = know(START.x + 90, START.z + 40); p.state = 'move'; go(1); const D = Math.hypot(START.x + 90 - G0.x, START.z + 40 - G0.z), K = 5, back = (i) => { const d = D * K * (1 - i / 80); const x = G0.x + (START.x + 90 - G0.x) / D * d, z = G0.z + (START.z + 40 - G0.z) / D * d; p.pos.set(x, height(x, z), z); };
     PR._try = null; PR._goal = PR._goalPoi(PID[id0]); PR._tryTick(0.5, game); const near = PR._try.s; let gone = false;
@@ -558,7 +565,14 @@ section('쉼이 먼저인 때');
   ok(hurt(1, 0.3).kind === 'poi' && hurt(0, 0.9).kind === 'poi', 'a flask left, or hardly hurt: go on');
   game.sys.enemies.aggroCount = 2; G = hurt(0, 0.3); const inFight = G.kind; game.sys.enemies.aggroCount = 0; PR._goalT = 0; G = PR.nextGoal(); ok(inFight === 'poi' && G.kind === 'rest', 'while a fight is on the line does not change; after it, rest');
   { const h0 = Math.hypot(G.x - p.pos.x, G.z - p.pos.z); let far = 0, bad = 0; for (let a = 0; a <= 110; a += 5) { p.pos.set(PID.boss01.x - a, height(PID.boss01.x - a, PID.boss01.z), PID.boss01.z); wait(2.1); const N = PR.nextGoal(); far = Math.hypot(G.x - p.pos.x, G.z - p.pos.z); if (N.id !== G.id || N.kind !== 'rest') bad++; } ok(far > 430 && !bad, `pushed away from the lamp (${h0.toFixed(0)} → ${far.toFixed(0)} m): the line does not flip back`); }
+  // a new lamp close by is nearer than any lit one: that one
+  { fresh(8); st().rest.visited = ['first']; const Y = restSitesSystem.site('yeommak'); st().items.flask = 0; let near = null; for (const [dx, dz] of [[-60, 40], [60, -40], [0, 90], [-90, 0]]) { place(Y.x + dx, Y.z + dz); p.hp = p.hpMax * 0.3; const q = know(Y.x + dx, Y.z + dz); p.hp = p.hpMax * 0.3; PR._goal = null; PR._goalT = 0; const N = PR.nextGoal(); if (N?.kind === 'rest') { near = N; break; } void q; }
+    ok(near?.id === 'yeommak' && near.hurt && /마을 쉼터에서 체력과 병을 채운다/.test(near.text), 'no flask, hurt, a dark village lamp 90 m off and the lit one 900 m off: the village — ' + show(near)); }
   st().items.flask = 3; p.hp = p.hpMax;
+  // three levels waiting, the first village straight ahead: no turning back
+  { const B = restSitesSystem.site('binul'); fresh(1); done(...POIS.filter((P) => P.region === 0).map((P) => P.id)); const x = B.x + 200, z = B.z - 200; know(x, z); st().essence = 9999; PR._goal = null; PR._goalT = 0; G = PR.nextGoal(); ok(G.kind === 'village' && G.id === 'binul', 'three levels waiting, 280 m from the first village: on to the village — ' + show(G)); st().essence = 0; }
+  // the boss of this region is ready: no chest of another region that is only near by the map
+  { fresh(9); st().progress.bosses.scale = 1; st().rest.visited.push('binul', 'yeommak'); done(...POIS.filter((P) => P.region === 1 || P.level <= 7).map((P) => P.id)); const A = BOSSES.neulbom.open.arena; G = know(A.x + A.r + 30, A.z); ok(G.kind === 'boss' && G.id === 'neulbom', 'beside the boss of the region: the boss — ' + show(G)); }
 }
 
 // ================================================================ 3h. a new village
@@ -673,7 +687,7 @@ section('목표가 흔들리지 않는다');
   ok(PR.nextGoal().id === before, 'the goal is frozen during a boss fight');
   B.active = act;
   PR._goalT = 0;
-  ok(PR.nextGoal().kind === 'rest', 'and picked again afterwards');
+  { const G1 = PR.nextGoal(); ok(G1.id !== before, 'and picked again afterwards — ' + show(G1)); }
 }
 
 // ================================================================ 5. B1 by the marker alone

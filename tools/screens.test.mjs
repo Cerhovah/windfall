@@ -394,7 +394,7 @@ await t('settings: goal, tips and glide rows exist and work; a stolen key names 
   openGame('story'); b = body(); SC._setGfx(b, () => {}); assert.ok(!row(b, '다음 목표 표시'), '이야기 모드에는 목표 줄 설정이 없다');
   delete SC.applyExtraSettings;
 });
-await t('rest sites: smiths, shops, respec and waiting in the open menu; story menu unchanged', () => {
+await t('rest sites: smiths, shops, respec and waiting in the open menu; story menu unchanged', async () => {
   const menu = (g, id) => { const S = SITES.find((x) => x.id === id); RS.menu = { S, panel: new El('div'), list: new El('div'), foot: new El('div'), note: new El('div'), page: 'main', close() { RS.menu = null; } }; RS._renderMain(); return RS.menu; };
   assert.deepEqual(SMITH_SITES_OPEN, ['smithy', 'moss', 'icecamp']); assert.equal(SHOP_VILLAGE_OPEN.icecamp, 'bingmak');
   for (const [id, smith, shop, respec] of [['smithy', 1, 1, 1], ['moss', 1, 1, 1], ['icecamp', 1, 1, 1], ['yeommak', 0, 1, 1], ['endfire', 0, 0, 1], ['binul', 0, 0, 0]]) {
@@ -404,8 +404,15 @@ await t('rest sites: smiths, shops, respec and waiting in the open menu; story m
   // 능력치 다시 나누기: 두 번 눌러야 하고 점수는 그대로 돌아온다
   let g = openGame(); g.state.stats.str += 4; g.state.ripen = 5; const openLv = ST.openLevelUp; ST.openLevelUp = () => { g.opened = true; }; ST._recompute(g);
   let M = menu(g, 'moss'); M.list.btn(/능력치 다시 나누기/).click(); assert.equal(g.state.stats.pts | 0, 0, '한 번으로는 바뀌지 않는다'); assert.ok(M.note.textContent.includes('4점') && M.note.textContent.includes('무료'));
+  M.list.btn(/그래도 다시 나눈다/).click(); assert.equal(g.state.stats.pts | 0, 0, '두 번 누르기로는 확정되지 않는다'); M.confirmRespec -= 700;
   M.list.btn(/그래도 다시 나눈다/).click(); assert.equal(g.state.stats.pts, 4); assert.ok(g.opened); ST.openLevelUp = openLv;
   M = menu(g, 'moss'); assert.ok(M.list.btn(/^레벨 업/).textContent.includes('남은 능력치 점수 4'), '나누다 만 점수는 메뉴에 보인다: ' + M.list.btn(/^레벨 업/).textContent);
+  // 다음 회차: 되돌릴 수 없으니 되묻는 창으로 묻는다. 끝을 본 옛 이야기 기록은 심연 아래에서 깨어나지 않는다
+  { const g = openGame(); let started = 0, ask = null, yes = false; g.sys.loot = { canNextCycle: () => true, startNextCycle: () => { started++; } }; SC.confirm = async (o) => { ask = o; return yes; };
+    let M = menu(g, 'moss'); M.list.btn(/다음 회차/).click(); M.list.btn(/다음 회차/).click(); await 0; await 0; assert.ok(!started && ask.danger && /처음으로 돌아간다/.test(ask.fine) && RS.menu === M, '취소하면 메뉴가 그대로다');
+    yes = true; M.list.btn(/다음 회차/).click(); await 0; await 0; assert.ok(started === 1 && RS.menu === null); SC.confirm = realConfirm;
+    const rest = (mode, done, last) => { const st = newState('시험', mode); st.rest = { last, visited: ['first', last] }; if (done) st.flags['ending.done'] = true; RS._initRest(st); return st.rest.last; };
+    assert.deepEqual([rest('story', true, 'b3end'), rest('story', false, 'b3end'), rest('story', true, 'smithy'), rest('open', true, 'b3end')], ['yeommak', 'b3end', 'smithy', 'b3end']); }
   // 핏빛 달
   g = openGame(); g.sky.hours = 22; g.sky.bloodMoon = true; M = menu(g, 'binul'); M.list.btn(/시간 보내기/).click();
   assert.ok(!M.list.btn(/아침까지/) && !M.list.btn(/해 질 녘까지/) && M.note.textContent.includes('핏빛 달'));
@@ -523,8 +530,15 @@ await t('a question: the second click of a double click does not answer it, the 
     const btn = (s) => g.modal.all().find((e) => e.tagName === 'button' && e.textContent === s);
     let got = null; SC.confirm({ text: '지운다', yes: '지우고 시작', no: '취소', danger: true }).then((v) => { got = v; });
     assert.equal(focus, '취소'); assert.equal(await SC.confirm({ text: '또' }), false, '떠 있는 동안에는 하나 더 뜨지 않는다');
-    t0 += 120; btn('지우고 시작').click(); t0 += 280; btn('지우고 시작').click(); await 0; assert.ok(got === null && !shut, '400 ms 안의 누르기는 답이 아니다');
-    t0 += 300; btn('지우고 시작').click(); await 0; assert.ok(got === true && shut === 1);
+    const press = (s, o = {}) => { for (const f of btn(s)._on.click) f({ target: btn(s), detail: 1, timeStamp: t0, ...o }); };
+    assert.ok(btn('지우고 시작').has('wait'), '아직 눌리지 않는 동안 흐리게 보인다');
+    t0 += 120; btn('지우고 시작').click(); t0 += 780; press('지우고 시작'); await 0; assert.ok(got === null && !shut, '1초 안의 누르기는 답이 아니다');
+    t0 += 300; press('지우고 시작', { timeStamp: t0 - 1100 }); await 0; assert.ok(got === null, '화면이 멎었다가 늦게 받은 누르기: 누른 때로 잰다');
+    // 키보드: Tab과 화살표가 두 단추 사이를 오간다
+    { const key = (k) => { let stop = 0; for (const f of g.modal._on.keydown) f({ key: k, preventDefault() { stop++; }, stopPropagation() { stop++; } }); return stop; }; const doc = globalThis.document, act = doc.activeElement; const seq = []; doc.activeElement = btn('취소'); for (const b of g.modal.all().filter((e) => e.tagName === 'button')) b.focus = () => { doc.activeElement = b; }; for (const k of ['Tab', 'Tab', 'ArrowRight', 'ArrowLeft', 'KeyA']) { key(k); seq.push(doc.activeElement.textContent); } doc.activeElement = act; assert.deepEqual(seq, ['지우고 시작', '취소', '지우고 시작', '취소', '취소']); }
+    press('지우고 시작'); await 0; assert.ok(got === true && shut === 1);
+    // 되돌릴 수 있는 물음(이동)은 기다리지 않는다. 같은 자리의 두 번째 누르기만 거른다
+    let go = null; SC.confirm({ text: '간다', yes: '이동' }).then((v) => { go = v; }); assert.ok(!btn('이동').has('wait')); t0 += 150; press('이동', { detail: 2 }); await 0; assert.equal(go, null); t0 += 60; press('이동'); await 0; assert.equal(go, true);
     let no = null; SC.confirm({ text: '지운다' }).then((v) => { no = v; }); btn('취소').click(); await 0; assert.equal(no, false, "'취소'는 바로 눌린다");
     let esc = null; SC.confirm({ text: '지운다' }).then((v) => { esc = v; }); g.modalOpt.onClose(); await 0; assert.equal(esc, false); assert.ok(!SC._asking);
   } finally { performance.now = now; SC._open = op; SC._asking = false; }

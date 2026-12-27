@@ -563,7 +563,7 @@ export const restSitesSystem = {
     M.page = name; M.note.textContent = ''; M.list.scrollTop = 0;
   },
   _back() {
-    return this._btn('돌아가기', '', () => { const M = this.menu; if (!M) return; M.confirmRest = M.confirmEat = M.confirmRespec = M.confirmCycle = M.confirmEcho = false; M.page = ''; this._page('main'); this._renderMain(); });
+    return this._btn('돌아가기', '', () => { const M = this.menu; if (!M) return; M.confirmRest = M.confirmEat = M.confirmRespec = M.confirmEcho = false; M.page = ''; this._page('main'); this._renderMain(); });
   },
   _fill(items, last) { const M = this.menu; M.list.replaceChildren(...items); M.foot.replaceChildren(last); },
   /** 쉼터에서 연 창을 닫으면 쉼터 메뉴로 돌아온다. */
@@ -590,7 +590,8 @@ export const restSitesSystem = {
       else if (C?.sign && C?.list) items.push(this._btn('계약 교체', '진액 200', () => this._renderContracts()));
       if (g.sys.screens?.openShop) items.push(this._btn('마름 상점', '최대 체력', () => this._handOff(() => g.sys.screens.openShop('maleum'))));
       if (g.sys.abyss?.enterEchoRoom && S.interior == null && ch(g) >= 4) items.push(this._btn(M.confirmEcho ? '이송을 확정한다' : '이송 요청', '', () => {
-        if (!M.confirmEcho) { M.confirmEcho = true; M.note.textContent = '잔향의 방으로 끌려간다. 돌아오는 길은 직접 찾아야 한다.'; this._renderMain(); return; }
+        if (M.confirmEcho && !this._again('confirmEcho')) return;
+        if (!M.confirmEcho) { M.confirmEcho = performance.now(); M.note.textContent = '잔향의 방으로 끌려간다. 돌아오는 길은 직접 찾아야 한다.'; this._renderMain(); return; }
         this._handOff(() => g.sys.abyss.enterEchoRoom({ reason: 'request' }));
       }));
     } else {
@@ -620,10 +621,7 @@ export const restSitesSystem = {
       items.push(this._btn('제작', ready ? `${ready}가지 가능` : '재료 부족', () => this._renderCraft()));
     }
     // 다음 회차: 엔딩을 본 뒤에만. 부적·사냥 기록·특성은 남고, 적은 강해지고, 더 좋은 것이 나온다.
-    if (g.sys.loot?.canNextCycle?.()) items.push(this._btn(M.confirmCycle ? '확정: 다음 회차를 시작한다' : '다음 회차', '적 ×1.4 · 새 전설 부적', () => {
-      if (!M.confirmCycle) { M.confirmCycle = true; M.note.textContent = '이야기와 숙성은 처음으로 돌아간다(프롤로그는 건너뛴다). 부적과 그 단계, 사냥 기록, 특성은 남는다. 적의 체력과 공격이 1.4배가 되고, 조각이 더 많이 나오고, 보스마다 새 전설 부적이나 전설의 다음 단계를 준다.'; this._renderMain(); return; }
-      this._handOff(() => g.sys.loot.startNextCycle());
-    }, fight));
+    if (g.sys.loot?.canNextCycle?.()) items.push(this._btn('다음 회차', '적 ×1.4 · 새 전설 부적', () => this._askCycle('이야기와 숙성은 처음으로 돌아간다(프롤로그는 건너뛴다). 부적과 그 단계, 사냥 기록, 특성은 남는다. 적의 체력과 공격이 1.4배가 되고, 조각이 더 많이 나오고, 보스마다 새 전설 부적이나 전설의 다음 단계를 준다.'), fight));
     const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length;
     items.push(this._btn('빠른 이동', ftN ? `${ftN}곳` : '', () => this._renderTravel(), !ftN || !!g.sys.bosses?.active));
     this._fill(items, this._btn('떠나기', '', () => M.close()));
@@ -666,10 +664,7 @@ export const restSitesSystem = {
       const ready = rs.filter((r) => r.can).length;
       items.push(this._btn('제작', ready ? `${ready}가지 가능` : '재료 부족', () => this._renderCraft()));
     }
-    if (g.sys.loot?.canNextCycle?.()) items.push(this._btn(M.confirmCycle ? '확정: 다음 회차를 시작한다' : '다음 회차', '적 ×1.4 · 새 전설 부적', () => {
-      if (!M.confirmCycle) { M.confirmCycle = true; M.note.textContent = '레벨과 장비는 처음으로 돌아간다. 부적과 그 단계, 사냥 기록, 특성은 남는다. 적의 체력과 공격이 1.4배가 되고, 조각이 더 많이 나오고, 보스마다 새 전설 부적이나 전설의 다음 단계를 준다.'; this._renderMain(); return; }
-      this._handOff(() => g.sys.loot.startNextCycle());
-    }, fight));
+    if (g.sys.loot?.canNextCycle?.()) items.push(this._btn('다음 회차', '적 ×1.4 · 새 전설 부적', () => this._askCycle('레벨과 장비는 처음으로 돌아간다. 부적과 그 단계, 사냥 기록, 특성은 남는다. 적의 체력과 공격이 1.4배가 되고, 조각이 더 많이 나오고, 보스마다 새 전설 부적이나 전설의 다음 단계를 준다.'), fight));
     const ftN = SITES.filter((x) => x.id !== S.id && this.isUnlocked(x) && this.isVisited(x.id)).length + this.travelSpots().length;
     items.push(this._btn('빠른 이동', fight ? '보스전 중에는 이동할 수 없다' : ftN ? `${ftN}곳` : '다른 쉼터를 아직 발견하지 못했다', () => this._renderTravel(), !ftN || fight));
     this._fill(items, this._btn('떠나기', '', () => M.close()));
@@ -731,8 +726,9 @@ export const restSitesSystem = {
     const M = this.menu, g = this.game, ST = g.sys.stats;
     if (!M || !ST?.respec) return;
     const R = ST.respecInfo();
+    if (M.confirmRespec && !this._again('confirmRespec')) return;
     if (!M.confirmRespec) {
-      M.confirmRespec = true;
+      M.confirmRespec = performance.now();
       this._renderMain();
       M.note.textContent = `올린 능력치 ${R.points}점을 모두 돌려받아 처음부터 다시 나눈다. ${R.cost ? `은화 ${R.cost}이 든다.` : '이번은 무료다. 다음부터는 은화가 든다.'} 레벨과 특기는 그대로다.`;
       return;
@@ -828,6 +824,15 @@ export const restSitesSystem = {
   /** 화면에 적는 키: 바꾼 키를 따른다. */
   _key(action, dflt) { return this.game.keyLabel?.(action) || dflt; },
 
+  /** 다음 회차: 되돌릴 수 없으므로 되묻는 창으로 묻는다(단추가 제자리에서 '확정'으로 바뀌면 두 번 누르기에 저절로 눌린다). */
+  async _askCycle(fine) {
+    const M = this.menu, SC = this.game.sys.screens;
+    if (!M) return;
+    if (SC?.confirm && !await SC.confirm({ text: '다음 회차를 시작한다. 되돌릴 수 없다.', fine, yes: '다음 회차 시작', no: '취소', danger: true })) return;
+    if (this.menu === M) this._handOff(() => this.game.sys.loot.startNextCycle());
+  },
+  /** 한 번 더 눌러 확정하는 단추(M[k]에 처음 누른 때를 적는다): 곧바로 이어진 누르기는 두 번 누르기로 보고 거른다. true면 확정. */
+  _again(k) { return performance.now() - this.menu[k] > 600; },
   _handOff(fn) {
     const M = this.menu;
     if (M) M.close();
@@ -837,8 +842,9 @@ export const restSitesSystem = {
   async _doRest(until = null) {
     const M = this.menu;
     if (!M) return;
+    if (M.confirmRest && !this._again('confirmRest')) return;
     if (M.S.kind === 'lamp' && !M.confirmRest && this._taboo('restLamp')) {
-      M.confirmRest = true;
+      M.confirmRest = performance.now();
       M.note.textContent = '계약의 금기가 손목을 조인다. 흰 등 아래에서 쉬면 금기를 어기게 된다.';
       if (until) this._renderWait(); else this._renderMain();
       return;
@@ -863,8 +869,9 @@ export const restSitesSystem = {
     const M = this.menu, g = this.game;
     if (!M) return;
     const S = M.S, st = g.state;
+    if (M.confirmEat && !this._again('confirmEat')) return;
     if (!S.fallen && !M.confirmEat && this._taboo('eatNative')) {
-      M.confirmEat = true;
+      M.confirmEat = performance.now();
       M.note.textContent = '계약의 금기가 목을 조인다. 원주민의 밥을 먹으면 금기를 어기게 된다.';
       this._renderMain();
       return;
@@ -964,6 +971,8 @@ export const restSitesSystem = {
     if (!state.rest) state.rest = { last: 'first', visited: [] };
     if (!state.rest.last) state.rest.last = 'first';
     if (!state.rest.visited) state.rest.visited = [];
+    // 이야기의 끝을 본 옛 기록: 마지막 쉼터가 심연 아래로 남아 있으면 끝에서 깨어난 염막으로 옮긴다
+    if (state.mode !== 'open' && state.flags?.['ending.done'] && this.site(state.rest.last)?.interior != null) { state.rest.last = 'yeommak'; if (!state.rest.visited.includes('yeommak')) state.rest.visited.push('yeommak'); }
     this.menu = null; this.resting = false; this._dirty = true;
     const L = this._hearthLook?.[state.mode === 'open' ? 'open' : 'story'];
     if (L) { this.hearthMesh.geometry = L.geometry; this.hearthMesh.material = L.material; }

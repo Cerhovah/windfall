@@ -580,7 +580,7 @@ export class Game {
       if (alt > 0) { const k = Math.min(1, alt / 220); this.scene.fog.far = Math.max(this.scene.fog.far, this.scene.fog.far + (300 + alt * 2.4) * k); this.scene.fog.near = Math.max(this.scene.fog.near, alt * 0.6 * k); }
     }
     restoreMask.update(dt);
-    this.water.update(dt, this.camera, this.sky);
+    this.water.update(dt, this.camera, this.sky, this.player?.pos);
     this.terrain.update(this.camera.position.x, this.camera.position.z);
     // audio
     const sp = p.state === 'glide' ? p.speed : p.vel.length();

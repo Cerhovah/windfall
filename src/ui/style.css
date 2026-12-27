@@ -62,6 +62,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .btn.sys:hover { background: rgba(22, 28, 44, .95); }
 .btn.ghost { background: transparent; color: var(--bone-soft); border-color: #3a3936; }
 .btn.danger { border-color: #6b2420; color: #e6b4ae; }
+.btn.wait { opacity: .4; cursor: default; } /* 되돌릴 수 없는 일의 '예': 막 뜬 창에서는 아직 눌리지 않는다 */
 .btn:disabled { opacity: .38; cursor: default; }
 .key { display: inline-block; min-width: 1.6em; padding: 0 6px; border-radius: 2px; border: 1px solid #5a5853; background: #1d1e21; color: var(--bone); font-size: max(12px, .78em); font-weight: 700; text-align: center; margin: 0 2px; font-family: var(--mono); line-height: 1.5; }
 
@@ -246,8 +247,8 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 
 /* ================================================================== 마름 레이어 */
 .mr-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
-#ui:has(#modal-layer.show) .mr-stack { visibility: hidden; } /* 창의 제목 위로 겹쳐 지나간다 */
 .mr-stack { position: absolute; top: calc(14px + 38px * var(--tb)); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; width: min(720px, 92vw); }
+#ui:has(.tw-shop.sys) .mr-stack { top: auto; bottom: 14px; } /* 마름 상점의 제목을 덮지 않게 아래로. 대화·선택 창에서는 제자리에 그대로 보여야 한다 */
 .mr-line { font-family: var(--mono); font-size: max(12px, calc(15px * var(--ts))); color: var(--sys); background: var(--sys-bg); border: 1px solid rgba(143, 166, 200, .55); padding: 5px 14px; white-space: nowrap; letter-spacing: .02em; animation: mrIn .18s steps(3); transition: opacity .3s; text-shadow: 0 0 6px rgba(207, 227, 255, .25); }
 .mr-line .mr-h { color: #e8f1ff; }
 .mr-line.warn .mr-h { color: #ffb0a8; }
@@ -319,7 +320,7 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .title-screen .menu .btn .meta { display: block; font-size: 12px; color: var(--bone-faint); margin-top: 2px; letter-spacing: 1px; }
 .title-screen .foot { position: absolute; bottom: 20px; left: 9vw; font-size: 12px; color: var(--bone-faint); letter-spacing: 1px; }
 /* 낮은 창: 메뉴가 아래 글과 겹치거나 창 밖으로 나가지 않게 */
-@media (max-height: 660px) {
+@media (max-height: 719px) {
   .title-screen { padding-block: 14px; }
   .title-screen > * { flex: none; }
   .title-screen .t1 { font-size: 48px; }
@@ -368,9 +369,6 @@ body.hud-desat.mr-chroma #game { filter: saturate(.6) drop-shadow(1px 0 0 rgba(2
 .hud-skill.weapon .sk-nm { font-size: max(12px, calc(11px * var(--ts))); }
 /* 한 줄 신호(나침반 아래 가운데): 화살표가 그쪽을 가리킨다 */
 .hud-cue { position: absolute; top: calc(13px + 38px * var(--tb)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 14px; background: rgba(10, 10, 12, .7); border: 1px solid rgba(160, 150, 140, .3); font-size: max(12px, calc(14px * var(--ts))); letter-spacing: 1px; color: var(--bone); width: max-content; max-width: max(220px, min(calc(520px * var(--ts)), calc(100vw - 72px - 508px * var(--ts)))); white-space: normal; word-break: keep-all; text-align: center; opacity: 0; transition: opacity .3s; pointer-events: none; }
-/* 글자를 크게(1.2배 넘게) 하거나 창이 작으면 왼쪽 위의 경험치·은화 줄과 겹친다: 그 줄 아래로 내린다 */
-.hud-cue { margin-top: clamp(0px, calc((var(--ts) - 1.2) * 9999px), calc(28px + 30px * var(--ts))); }
-@media (max-width: 760px) { .hud-cue { margin-top: calc(28px + 30px * var(--ts)); } }
 .hud-cue.on { opacity: 1; }
 .hud-cue.warn { border-color: rgba(200, 106, 98, .6); color: #f0c9c2; }
 .hud-cue .ar { display: inline-block; font-size: max(12px, calc(11px * var(--ts))); color: #c86a62; transition: transform .15s; }
