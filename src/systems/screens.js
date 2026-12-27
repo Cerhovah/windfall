@@ -1091,7 +1091,7 @@ export const screensSystem = {
         game.sys.restSites.fastTravelTo(spot);
       };
       const el = put(h('div.tw-map-ic.poi' + (P.cleared ? '.done' : ''), {}, h('span', {}, P.icon)), P.x, P.z, tipText, go);
-      if (isOpen(game)) under.push({ x: P.x, z: P.z, name: P.name, tip: tipText, go });
+      if (isOpen(game)) under.push({ x: P.x, z: P.z, name: P.name, tip: tipText, go, unknown: P.type === 'unknown', level: P.level });
       el.style.setProperty('--c', P.color);
     }
     // 쉼터: 발견한 곳은 밝게(누르면 빠른 이동), 지도에 드러났지만 가 보지 않은 곳은 흐리게
@@ -1111,11 +1111,13 @@ export const screensSystem = {
     }
     // 추적 중인 목표(나침반에 올라 있는 표식)
     // 이 표식은 장소 아이콘 위에 겹쳐 놓인다(가까운 탐험 장소 셋이 늘 그렇다). 그곳의 이름이 붙은 표식이면 말풍선과 누르기를 밑의 아이콘에 맡기고('의뢰 · ' 같은 앞말은 남긴다), 아니면 그 자리에 표식을 찍는다.
+    // 아직 '?'인 곳은 이름으로 견줄 수 없으므로 자리만 보고, 표식의 말에 권장 레벨을 덧붙인다(이름은 여전히 숨긴다).
     for (const [, m] of game.sys.hud?.markers || []) {
       if (!Number.isFinite(m.x)) continue;
       const label = m.label || '', U = under.find((u) => Math.hypot(u.x - m.x, u.z - m.z) < 2 && (label.startsWith(u.name) || label.endsWith(u.name)));
+      const hid = U ? null : under.find((u) => u.unknown && Number.isFinite(u.level) && Math.hypot(u.x - m.x, u.z - m.z) < 2);
       const lead = U && !label.startsWith(U.name) ? label.slice(0, -U.name.length) : '';
-      put(h('div.tw-map-q', m.color ? { style: { color: m.color } } : {}, m.icon || '◆'), m.x, m.z, U ? () => lead + U.tip() : () => `${label || '목표'} · ${dist(m.x, m.z)} m · 누르면 표식을 찍는다`,
+      put(h('div.tw-map-q', m.color ? { style: { color: m.color } } : {}, m.icon || '◆'), m.x, m.z, U ? () => lead + U.tip() : () => `${label || '목표'}${hid ? ` · 권장 레벨 ${hid.level}` : ''} · ${dist(m.x, m.z)} m · 누르면 표식을 찍는다`,
         U ? U.go : () => { M.setWaypoint(m.x, m.z); sfx(game, 'ui'); refreshWp(); });
     }
     // 직접 찍는 표식, 나
