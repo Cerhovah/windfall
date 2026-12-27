@@ -437,7 +437,7 @@ export class Game {
   /** Say once that this tab no longer saves. Not while nobody sees it: a hidden tab hears it when the player is back (_checkTaken). */
   _tellTaken() {
     if (this._toldTaken || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
-    if (this.ui?.modalOpen) { this._autosaveT = 61; return; } // the line would lie behind the open window: said when it is closed (the autosave comes due then)
+    if (this.ui?.modalOpen) { this._autosaveT = 58; return; } // the line would lie behind the open window: the autosave, due in two seconds of play, says it when that is closed
     this._toldTaken = true;
     this.whenShown(() => this.ui?.toast?.(`다른 탭에서 이 기록을 이어 했다. 이 탭은 이제 저장하지 않는다. ${this.keyLabel('pause')} 메뉴에서 고를 수 있다.`, '', 9000));
   }

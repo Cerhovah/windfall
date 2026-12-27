@@ -316,7 +316,7 @@ section('one slot in two tabs');
   g.sys = { screens: { _pauseNote: () => { noted++; } } }; g.save(); ok(noted === 2, 'a save made while the pause menu is open: the menu says how it ended'); g.sys = {};
   // the book or the shelter's menu lies over the messages: he hears it when it is closed
   ({ g, t } = begin()); OTHER.writeSlot(1, make(99, 2000)); Object.defineProperty(g.ui, 'modalOpen', { value: true, writable: true, configurable: true }); g.mode = 'paused'; g._autosaveT = 5; g._checkTaken();
-  ok(!t.toasts.length && !t.paused && !g._toldTaken && g._autosaveT > 60, 'back in this tab with another window open: not said behind it, and the autosave is due');
+  ok(!t.toasts.length && !t.paused && !g._toldTaken && g._autosaveT > 55 && g._autosaveT <= 60, 'back in this tab with another window open: not said behind it, but soon after (not a save every frame while it is open)');
   g.ui.modalOpen = false; g.mode = 'play'; g.save(); ok(t.toasts.length === 1 && g._toldTaken, 'said as soon as it is closed');
 
   // the two ways out
