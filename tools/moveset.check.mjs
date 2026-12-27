@@ -1,5 +1,5 @@
 // Weapon look, sound and move set check, plus the air actions: per-weapon stances and poses, tip clearance, signatures, swing
-// pitch and trail class, the mace split, the damage table, weapon-skill scaling with sense, Space-to-glide and the plunge attack.
+// pitch and trail class, the drawn weapon against the hit line, the mace split, the damage table, weapon-skill scaling with sense, Space-to-glide and the plunge attack.
 // Real Walker + combat + Avatar + weaponFx on flat ground (unbaked heightfield = y 0).
 // Run: node --import ./tools/_nocss.mjs tools/moveset.check.mjs   (VERBOSE=1 prints every check)
 import './_seed.mjs';
@@ -173,6 +173,64 @@ section('hit timing and hitboxes');
     if (a !== b || !a.includes('/')) diff.push(id);
   }
   ok(!diff.length, 'the drawn body never changes the weapon segment or the hits: ' + diff.join(', '));
+}
+
+// ---------------------------------------------------------------- 3b. what is seen swinging is where it hits
+// Angle between the drawn weapon (hand to tip) and the hit line (weaponSeg, chest to tip) over the live frames, drawn at 60 frames/s. The plunge has
+// no segment: it hits straight below, so its line is the way down while it drops. The wind-up brings the weapon round before the first live frame.
+section('drawn weapon and hit line (mean/peak degrees over the live frames; left hand: largest gap to the shaft)');
+{
+  const FR = 1 / 60, MEAN = 15, PEAK = 30, RAD = 180 / Math.PI;
+  const hand = new THREE.Vector3(), tip = new THREE.Vector3(), line = new THREE.Vector3(), lh = new THREE.Vector3(), ph = new THREE.Vector3();
+  const DOWN = new THREE.Vector3(0, -1, 0), bad = [], loose = [], jumps = [], rows = [];
+  /** Run one input sequence; look(attack, drawn) is called after every drawn frame, press(i) before it. */
+  const film = (m, frames, press, look) => {
+    const { w, game } = m, av = game.avatar;
+    for (let i = 0; i < frames; i++) {
+      if (press(i) === false) return;
+      w.stamina = 100; w.exhaustT = 0; w.skillCd = 0;
+      m.step(FR, () => { fx.fixed(DT, game); });
+      fx.update(FR, game); av.update(FR, w, 0);
+      const off = av._S.off && w.attack && av._strikes(w, true) && !av._strikes(w, false); // the left dagger strikes
+      (off ? av.offHandSocket : av.handSocket).getWorldPosition(hand);
+      if (off) { fx.offMesh.updateWorldMatrix(true, false); tip.set(0, fx.tips[w.weaponId], 0).applyMatrix4(fx.offMesh.matrixWorld); } else fx.tipWorld(tip);
+      look(w.attack, off);
+    }
+  };
+  const start = (id) => { const m = mk(id); m.game.avatar = new Avatar(m.scene); fx.init(m.game); m.game.sys.weaponFx = fx; film(m, 30, () => {}, () => {}); return m; };
+  const stat = (a) => [a.reduce((q, x) => q + x, 0) / a.length, Math.max(...a)];
+  for (const id of IDS) {
+    const W = WEAPONS[id], got = new Map(), two = W.hand === 'two'; let gap = 0, gapAt = '', jump = 0, jumpAt = '', last = null;
+    const label = (a) => (a.kind === 'light' ? 'light ' + (W.light.indexOf(a.move) + 1) : a.kind === 'skill' ? 'skill.' + (a.stage + 1) : a.kind);
+    const look = (m) => (a, off) => {
+      const { w } = m, l = a && !a.move.noHit ? label(a) : '';
+      if (w.weaponSeg.active) { if (!got.has(l)) got.set(l, []); line.copy(w.weaponSeg.tip).sub(w.weaponSeg.base); got.get(l).push(tip.clone().sub(hand).angleTo(line) * RAD); }
+      if (two && a && (a.phase === 'active' || (a.phase === 'windup' && a.t > 0.1))) {
+        m.game.avatar.offHandSocket.getWorldPosition(lh).sub(hand); const d = tip.clone().sub(hand).normalize(), g = lh.addScaledVector(d, -lh.dot(d)).length(); if (g > gap) { gap = g; gapAt = l; }
+      }
+      // the striking hand never jumps: way in one drawn frame, relative to the body (a full turn carries it further)
+      const h = hand.clone().sub(w.pos); if (last && !off && last.off === off && w.state === 'attack' && !m.game.avatar._spins(a.move)) { const d = h.distanceTo(last.h); if (d > jump) { jump = d; jumpAt = l; } } last = { h, off };
+    };
+    const lights = start(id); film(lights, 300, () => { const a = lights.w.attack; if (!lights.w.buffer && (!a || a.phase === 'recovery')) lights.w.input.attackLPressed = true; }, look(lights));
+    const heavy = start(id); last = null; film(heavy, 110, (i) => { if (i === 0) heavy.w.input.attackHPressed = true; }, look(heavy));
+    const run = start(id); last = null; film(run, 130, (i) => { run.w.input.move.y = i < 60 ? 1 : 0; run.w.input.sprint = i < 60; if (i === 60) run.w.input.attackLPressed = true; }, look(run));
+    const roll = start(id); last = null; film(roll, 120, (i) => { roll.w.input.move.y = 1; if (i === 0) roll.w.input.dodgePressed = true; if (i === 16) roll.w.input.attackLPressed = true; }, look(roll));
+    const skill = start(id); last = null; film(skill, 200, (i) => { if (i === 0) skill.w.input.skillPressed = true; }, look(skill));
+    // plunge: every frame of the drop and the frame of the landing
+    const pl = start(id), down = []; pl.drop(14); film(pl, 6, () => {}, () => {}); pl.w.input.attackLPressed = true;
+    film(pl, 200, () => pl.w.state === 'air', () => { if (pl.w.plunge?.phase === 'drop') down.push(tip.clone().sub(hand).angleTo(DOWN) * RAD); });
+    if (down.length) got.set('plunge', down);
+    const WANT = ['light 1', 'light 2', 'light 3', 'heavy', 'run', 'roll', 'plunge'];
+    for (const n of WANT) if (!got.get(n)?.length) bad.push(`${id} ${n} not measured`);
+    for (const [n, a] of got) { const [mean, peak] = stat(a); if (!(mean <= MEAN && peak <= PEAK)) bad.push(`${id} ${n} ${mean.toFixed(0)}/${peak.toFixed(0)}`); }
+    if (two && !(gap <= 0.1)) loose.push(`${id} ${gapAt} ${gap.toFixed(2)}`);
+    if (!(jump <= 0.5)) jumps.push(`${id} ${jumpAt} ${jump.toFixed(2)}`);
+    rows.push(`  ${id.padEnd(11)}${[...got].map(([n, a]) => { const [q, k] = stat(a); return `${n.replace('light ', 'L')} ${q.toFixed(0)}/${k.toFixed(0)}`; }).join('  ')}${two ? `  left hand ${gap.toFixed(2)} m` : ''}  hand step ${jump.toFixed(2)} m`);
+  }
+  console.log(rows.join('\n'));
+  ok(!bad.length, `the drawn weapon stays within ${MEAN} deg of the hit line on average and ${PEAK} deg at worst: ` + bad.join(', '));
+  ok(!loose.length, 'two-handed swings keep the left hand on the shaft (0.1 m): ' + loose.join(', '));
+  ok(!jumps.length, 'the hand never jumps more than 0.5 m in a drawn frame: ' + jumps.join(', '));
 }
 
 // ---------------------------------------------------------------- 4. meshes and draw calls
