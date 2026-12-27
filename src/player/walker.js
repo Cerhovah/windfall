@@ -76,7 +76,11 @@ export class Walker {
     this.flaskT = 0; this.flaskHealLeft = 0;
     this.executeTarget = null;
     this.plunge = null;          // 내리찍기(state 'air'): { phase:'fold'|'drop', t, y0, vy0, fall0, steer (m left), target }
-    this.weaponSeg = { base: new THREE.Vector3(), tip: new THREE.Vector3(), prevTip: new THREE.Vector3(), active: false };
+    // tip / prevTip: the drawn line, which leans toward a target standing lower or higher (_leanGoal). hitTip / hitPrev: the same swing kept level;
+    // combat sweeps that one and reaches down (up) to the target itself (combat.slopeReach). On level ground the two are the same.
+    this.weaponSeg = { base: new THREE.Vector3(), tip: new THREE.Vector3(), prevTip: new THREE.Vector3(), hitTip: new THREE.Vector3(), hitPrev: new THREE.Vector3(), active: false };
+    this._lean = 0;              // rise per metre of the drawn swing
+    this._foot = new THREE.Vector3(0, -1e9, 0); // last walkable spot stood on (_atFoot)
     this.time = 0;
 
     this.input = {
@@ -886,6 +890,7 @@ export class Walker {
       this.yaw = tgt ? Math.atan2(tgt.pos.x - this.pos.x, tgt.pos.z - this.pos.z) : want;
     }
     this.attack.target = tgt || null;
+    this._lean = this._leanGoal(tgt);
     this.attack.lunge = this._lungeFor(move, tgt);
     this.noise = Math.max(this.noise, 18);
     this.setState('attack');
@@ -908,6 +913,7 @@ export class Walker {
     a.t += dt;
     const tgt = a.target && a.target.alive !== false && a.target.pos ? a.target : null;
     const tgtYaw = tgt ? Math.atan2(tgt.pos.x - this.pos.x, tgt.pos.z - this.pos.z) : null;
+    if (tgt) this._lean += (this._leanGoal(tgt) - this._lean) * (1 - Math.exp(-14 * dt));
     // early aim correction
     if (prevT < W.attackAimWindow) {
       const want = tgtYaw != null ? tgtYaw : (dir.lengthSq() > 0.01 ? Math.atan2(dir.x, dir.z) : null);
@@ -1002,18 +1008,27 @@ export class Walker {
     if (a.phase !== 'active' || m.noHit) {
       // keep prevTip at the swing start so the first active step sweeps from there
       const k0 = 0;
-      this._tipAt(m, a, k0, seg.prevTip);
-      seg.tip.copy(seg.prevTip);
+      this._tipAt(m, a, k0, seg.prevTip); this._tipAt(m, a, k0, seg.hitPrev, 0);
+      seg.tip.copy(seg.prevTip); seg.hitTip.copy(seg.hitPrev);
       seg.active = false;
       return;
     }
-    seg.prevTip.copy(seg.tip);
+    seg.prevTip.copy(seg.tip); seg.hitPrev.copy(seg.hitTip);
     const k = clamp((a.t - tA) / Math.max(1e-3, tR - tA), 0, 1);
-    this._tipAt(m, a, k, seg.tip);
+    this._tipAt(m, a, k, seg.tip); this._tipAt(m, a, k, seg.hitTip, 0);
     seg.active = true;
   }
 
-  _tipAt(m, a, k, out) {
+  /** How much the drawn swing leans toward its target: rise per metre from the feet of one to the feet of the other. 0 on level ground and for bosses. */
+  _leanGoal(tgt) {
+    if (!tgt?.pos || tgt.isBoss) return 0;
+    const dy = tgt.pos.y - this.pos.y, h = Math.abs(dy) - 0.1;
+    if (!(h > 0) || h > 2) return 0;
+    return Math.sign(dy) * Math.min(0.55, h / Math.max(1, Math.hypot(tgt.pos.x - this.pos.x, tgt.pos.z - this.pos.z)));
+  }
+
+  /** End of the weapon at k (0..1) of the swing. lean: rise per metre ahead (thrusts and level sweeps only; an overhead blow comes down to the ground anyway). */
+  _tipAt(m, a, k, out, lean = this._lean) {
     const reach = m.reach;
     const yaw = this.yaw;
     const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -Math.cos(yaw), rz = Math.sin(yaw);
@@ -1032,6 +1047,7 @@ export class Walker {
       const dx = fx * Math.cos(ang) + rx * Math.sin(ang), dz = fz * Math.cos(ang) + rz * Math.sin(ang);
       out.set(cx + dx * reach, cy - (m.low ? 0.75 : 0.15), cz + dz * reach);
     }
+    if (lean && !m.overhead) out.y += lean * ((out.x - cx) * fx + (out.z - cz) * fz);
     return out;
   }
 

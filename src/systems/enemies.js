@@ -16,6 +16,7 @@ import {
 import { difficultyOf } from './director.js';
 import { chapterEq, isOpen } from './progress.js';
 import * as ST from './steer.js';
+import { wallBetween } from './combat.js';
 import { ShotPool } from './projectiles.js';
 import { height as terrainHeight, normal as terrainNormal, regionAt } from '../world/heightfield.js';
 import { patchCharacter } from '../world/restore.js';
@@ -2673,8 +2674,11 @@ export const enemiesSystem = {
     return ang <= (a.arc / 2) * D2R + Math.atan2(tr, Math.max(0.3, d));
   },
 
+  /** 벽 너머로는 닿지 않는다(combat.wallBetween). 땅을 타고 오는 것(두더지의 솟구침, 발구름 고리)과 제 검사를 하는 것(drawR)은 빼고. */
+  _walled(e, a, q) { return !a.drawR && !a.tags.includes('aoe') && !a.tags.includes('ring') && wallBetween(this.game.physics, e.pos, q); },
+
   _attackHit(e, a, p) {
-    if (!e.atkHit && p.state !== 'dead' && this._inAttack(e, a, p.pos, PLAYER_R)) {
+    if (!e.atkHit && p.state !== 'dead' && this._inAttack(e, a, p.pos, PLAYER_R) && !this._walled(e, a, p.pos)) {
       e.atkHit = true;
       this._hitPlayer(e, a, p);
     }
@@ -2687,7 +2691,7 @@ export const enemiesSystem = {
         for (const t of list) {
           const q = t?.pos || t?.entity?.pos;
           if (!q || t.entity?.downed) continue;
-          if (!this._inAttack(e, a, q, t.entity?.radius || 0.4)) continue;
+          if (!this._inAttack(e, a, q, t.entity?.radius || 0.4) || this._walled(e, a, q)) continue;
           e.atkHitC = true;
           const atk = { id: a.id, dmg: a.dmg * e.dmgMul, poiseDmg: a.poiseDmg, unparryable: !!a.unparryable, knockdown: !!a.knockdown, kind: 'melee', attacker: e, enemyKind: e.kind };
           try {
