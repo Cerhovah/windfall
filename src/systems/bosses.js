@@ -615,7 +615,7 @@ class BossBase {
     this.invulnT = 0; this.transT = 0; this.introT = 0; this.brokenT = 0; this.poiseIdle = 0;
     this.redT = 0; this.flashT = 0; this.violetT = 0; this.hitFlashT = 0; this.flinchT = 0; this.flinchCd = 0;
     this.dyingT = 0; this._parriedAt = -9;
-    this.breaks = 0; this._plunge = { t: -9, dmg: 0, poise: 0 };
+    this.breaks = 0; this._plunge = { t: -9, dmg: 0, poise: 0 }; this._swing = { id: null, dmg: 0, poise: 0 };
   }
   get stage() { return this.game.state?.sys?.stage || 1; }
   get player() { return this.game.player; }
@@ -877,6 +877,10 @@ class BossBase {
       const one = this._plungeOnce(dmg, hitPoise);
       if (!one) return { killed: false, broke: false, ignored: true, dmg: 0 };
       dmg = one.dmg; hitPoise = one.poise;
+    } else if (hit.swing && this.openTune) {
+      const one = this._swingOnce(hit.swing, dmg, hitPoise);
+      if (!one) return { killed: false, broke: false, ignored: true, touched: true, dmg: 0 }; // 닿기는 했다(저울이 접시에 닿은 횟수를 센다)
+      dmg = one.dmg; hitPoise = one.poise;
     }
     let broke = false;
     const executing = hit.kind === 'execute';
@@ -914,6 +918,18 @@ class BossBase {
     if (this.time < P.t || this.time - P.t > C.window) { P.t = this.time; P.dmg = 0; P.poise = 0; }
     const cap = Math.min(dmg, this.hpMax * C.hpFrac);
     const d = Math.max(0, cap - P.dmg), q = Math.max(0, poise - P.poise);
+    if (d <= 0 && q <= 0) return null;
+    P.dmg += d; P.poise += q;
+    return { dmg: d, poise: q };
+  }
+  /**
+   * 자유 탐험: 한 번 휘두른 무기가 몸과 접시, 몸통과 지느러미처럼 여러 부위에 닿아도 가장 센 부위 하나의 피해다.
+   * 나중에 닿은 부위가 더 세면 그 차이만 더한다. 더할 것이 없으면 null. swing: 한 번의 휘두름을 가리키는 표(combat이 넘긴다).
+   */
+  _swingOnce(swing, dmg, poise) {
+    const P = this._swing;
+    if (P.id !== swing) { P.id = swing; P.dmg = 0; P.poise = 0; }
+    const d = Math.max(0, dmg - P.dmg), q = Math.max(0, poise - P.poise);
     if (d <= 0 && q <= 0) return null;
     P.dmg += d; P.poise += q;
     return { dmg: d, poise: q };
@@ -1270,7 +1286,7 @@ class ScaleBoss extends BossBase {
   applyHit(hit = {}, part = null) {
     const r = super.applyHit(hit, part);
     const W = this.weigh;
-    if (W && W.target !== 'player' && part && part.partId?.startsWith('plate') && !r.ignored) {
+    if (W && W.target !== 'player' && part && part.partId?.startsWith('plate') && (!r.ignored || r.touched)) {
       W.plateHits++;
       if (W.plateHits >= this.def.attacks.weigh.switchHits) {
         W.target = 'player';
@@ -1486,6 +1502,8 @@ class NeulbomBoss extends BossBase {
     this.summoned = [];
     this.finLift = [0, 0]; this.headPitch = 0; this.jaw = 0; this.roll = 0; this.breath = 0;
     this.choice = null; this.sinkT = 0;
+    this.blow = this.partList.find((q) => q.partId === 'blowhole');
+    this._backReset();
   }
   placeAtSpawn() {
     const A = this.A;
@@ -1526,6 +1544,12 @@ class NeulbomBoss extends BossBase {
     const body = new THREE.Mesh(b.build(), this.matSkin);
     body.castShadow = true; body.receiveShadow = true;
     this.body = new THREE.Group(); this.body.add(body); R.add(this.body);
+    // 닫힌 숨구멍의 덮개(자유 탐험: 등에 탄 사람을 털어 낸 뒤 약점이 아닌 동안만 보인다)
+    const lid = new GeoBuilder();
+    lid.add(new THREE.CylinderGeometry(0.42, 0.95, 0.4, 7), COL.rot, 0, 6.24, 8.5);
+    lid.add(new THREE.BoxGeometry(1.5, 0.12, 0.14), COL.rotDark, 0, 6.46, 8.5, 0, 0.35, 0);
+    this.lid = new THREE.Mesh(lid.build(), this.matSkin); this.lid.receiveShadow = true; this.lid.visible = false;
+    this.body.add(this.lid);
     // head (pivot at the neck)
     this.head = new THREE.Group(); this.head.position.set(0, 2.4, 15); this.body.add(this.head);
     const hb = new GeoBuilder();
@@ -1600,11 +1624,16 @@ class NeulbomBoss extends BossBase {
       part.pos.y = (s.y > 5 ? this.pos.y : this.sys.groundY(part.pos.x, part.pos.z, this.pos.y)) + (s.y > 5 ? s.y - 0.8 : 0) + (part.partId === 'head' ? this.headPitch * -3 : 0);
       part.yaw = this.yaw;
     }
+    if (this.openTune?.back && this.onBack()) { // 등 위에는 앞뒤가 없다: 어디에 서든 뒤치기(×1.5)가 아니다
+      const p = this.player.pos;
+      for (const part of this.partList) part.yaw = yawTo(part.pos.x, part.pos.z, p.x, p.z);
+    }
   }
   blowholePos(out) { const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw); return out.set(this.pos.x + fx * 8.5, this.pos.y + 6.1, this.pos.z + fz * 8.5); }
   onResetStats() {
     this.slide = 0; this.finLift[0] = this.finLift[1] = 0; this.headPitch = 0; this.jaw = 0; this.roll = 0;
     this.surgeT = 8; this.summonedOnce = false;
+    this._backReset();
   }
   onBegin(short) {
     this._addColliders();
@@ -1632,6 +1661,70 @@ class NeulbomBoss extends BossBase {
     }
     this.summoned.length = 0;
   }
+  // ---- 등에 올라탄 사람(자유 탐험만: data/bosses.js open.back)
+  _backReset() { this.ride = { t: 0, dmg: 0 }; this.shutT = 0; this._offBack = false; if (this.lid) this.lid.visible = false; }
+  /** 등에서 벤 것은 열린 숨구멍과 꺾기만 제 값이다. 닫힌 숨구멍과 두꺼운 등가죽은 hide배. 땅에서 벤 것은 부위 값 그대로다. */
+  applyHit(hit = {}, part = null) {
+    const B = this.openTune?.back;
+    if (B) {
+      const on = this.onBack(), shut = this.shutT > 0;
+      for (const q of this.partList) q.dmgMul = (q === this.blow ? shut : on) ? B.hide : q.spec.dmgMul;
+      this.blow.plungeMul = shut ? 1 : this.blow.spec.plungeMul;
+      if (on && !part && hit.kind !== 'execute') hit = { ...hit, back: false, dmg: (hit.dmg || 0) * B.hide / (hit.back ? 1.5 : 1) }; // 부위가 아니라 몸 전체로 맞은 것(부위와 달리 뒤치기가 이미 곱해져 있다)
+    }
+    return super.applyHit(hit, part);
+  }
+  /** 등을 밟고 있거나 등 바로 위에 떠 있는가(제자리에서 뛰어오른 것도 등 위로 친다). pad: 옆으로 이만큼 벗어나도 등 위다. */
+  onBack(pad = 0.3) {
+    if (!this._colAdded) return false;
+    const p = this.player.pos, over = this.openTune.back.over;
+    for (const c of this.colliders) { const h = p.y - c.y - c.hy; if (h > -0.7 && h < over && physics._contains(c, p.x, p.z, pad)) return true; }
+    return false;
+  }
+  /** 싸우는 동안 매 걸음: 참는 시간을 재고, 다 차면 털기 시작한다. 털기 시작했으면 true. */
+  _backStep(dt) {
+    const B = this.openTune?.back;
+    if (!B || this.act?.id === 'shake') return false;
+    const R = this.ride;
+    if (!this.onBack()) { R.t = Math.max(0, R.t - B.rest * dt); return false; }
+    R.t += dt;
+    if (R.t < B.stay && R.dmg < this.hpMax * B.share) return false;
+    if (this.act?.phase === 'active') return false; // 휩쓸거나 들이받는 중이면 그 동작이 끝난 다음에
+    if (this.act) this.cancelAct();
+    this.startAct('shake', {}, B);
+    return true;
+  }
+  /** 물기둥이 솟는 순간: 등 위의 사람을 옆구리 밖으로 던진다. 구른 사람은 다치지 않을 뿐 함께 떨어진다. */
+  _throwOff(A) {
+    const B = A.a, p = this.player, q = p.pos;
+    if (A.hits.has('p') || !p.alive || p.state === 'locked') return;
+    this.blowholePos(_v1);
+    const inColumn = Math.hypot(q.x - _v1.x, q.z - _v1.z) < B.column && q.y > _v1.y - 1 && q.y < _v1.y + B.columnUp;
+    const on = this.onBack(0.6);
+    if (!on && !inColumn) return;
+    this.hitOnce(A, B, { dir: _up });
+    if (!on || !p.alive) return; // 물기둥에 맞은 활공은 그대로 날아간다
+    const L = this._playerLocal(), s = L.side >= 0 ? 1 : -1, rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
+    let hx = 0; for (const c of this.colliders) if (Math.abs(L.along - c._z) < c.hz + 0.6) hx = Math.max(hx, c.hx);
+    // 등 높이까지 되떨어지기 전에 옆구리 밖으로 나가게 옆 속도를 정한다(제 무게로 떨어지는 시간: 2 × up ÷ 중력 22)
+    const v = (Math.max(0, hx - Math.abs(L.side)) + 1.6) / (2 * B.up / 22);
+    p.setState('air'); p.airTime = 0; p.coyoteT = 0;
+    p.plunge = null; this._offBack = true; // 내려찍던 사람도, 등 바로 위를 날던 사람도 똑같이 던져지고 부드럽게 내려선다
+    p.pos.y += 0.05; p.vel.set(rx * s * v, B.up, rz * s * v); p.speed = v;
+  }
+  /** 등에서 떨어지는 사람은 갯벌에 부드럽게 내려선다: 땅에 닿을 때까지 떨어지는 빠르기를 묶는다(낙하 피해 없음). 날개를 폈다 접어도 같고, 등보다 훨씬 높이 날아오르면 끝난다. */
+  _softFall() {
+    const p = this.player, B = this.openTune?.back;
+    if (!B) return;
+    if (p.state === 'glide') { if (p.pos.y > this.pos.y + B.softH) this._offBack = false; return; }
+    if (p.state !== 'air') { this._offBack = p.grounded && p.platform?.tag === 'neulbom'; return; }
+    if (this._offBack && !p.plunge && p.vel.y < -B.fall) p.vel.y = -B.fall;
+  }
+  onDamaged(dmg, hit, part) {
+    if (!this.openTune?.back || !this.onBack()) return;
+    this.ride.dmg += dmg;
+    if (part === this.blow && this.shutT > 0 && this.act?.id !== 'shake') this.game.sys.hud?.cue?.(this.openTune.back.shutText, { key: 'neulbom.shut', sec: 2 });
+  }
   // local coords of the player relative to the body
   _playerLocal() {
     const p = this.player.pos, fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
@@ -1639,6 +1732,7 @@ class NeulbomBoss extends BossBase {
     return { along: dx * fx + dz * fz, side: dx * fz - dz * fx, dist: Math.hypot(dx, dz) };
   }
   think(dt) {
+    if (this._backStep(dt)) return;
     const def = this.def;
     const L = this._playerLocal();
     const want = yawTo(this.pos.x, this.pos.z, this.player.pos.x, this.player.pos.z);
@@ -1678,6 +1772,11 @@ class NeulbomBoss extends BossBase {
       this.sys.sparks.burst(_v1.x, _v1.y, _v1.z, 10, COL.poison, 3, 0.8, 2, 1.2);
     } else if (A.id === 'surge') {
       snd(this.game, 'roar');
+    } else if (A.id === 'shake') {
+      snd(this.game, 'roar', 0.8);
+      this.shutT = A.windup + a.shut;
+      this.game.rig?.shake?.(0.1, A.windup);
+      this.game.sys.hud?.cue?.(a.warn, { tone: 'warn', key: 'neulbom.back', sec: 2.2 });
     }
   }
   onActive(A) {
@@ -1704,6 +1803,13 @@ class NeulbomBoss extends BossBase {
       }
     } else if (A.id === 'surge') {
       this._startSurge(A.data.side);
+    } else if (A.id === 'shake') {
+      snd(this.game, 'spout', 1.2); snd(this.game, 'slam', 0.7);
+      this.game.rig?.shake?.(0.28, 0.45);
+      this.spoutT = 1.6; // 물기둥(보이는 것만: 떠오르는 바람은 물 뿜기 동작에서만 생긴다)
+      this.blowholePos(_v1);
+      this.sys.sparks.burst(_v1.x, _v1.y + 0.5, _v1.z, 34, COL.salt, 9, 1.1, 9, 1.2);
+      this.ride.t = Math.max(0, a.stay - a.again); this.ride.dmg = 0;
     }
   }
   actTick(A, dt) {
@@ -1727,6 +1833,12 @@ class NeulbomBoss extends BossBase {
         this.slide = Math.min(a.lunge, this.slide + (a.lunge / A.active) * dt);
         const fx = Math.sin(A.data.yaw), fz = Math.cos(A.data.yaw);
         if (this.testRect(this.pos.x + fx * 12, this.pos.z + fz * 12, A.data.yaw, a.length, a.width, null, this.pos.y, 6)) this.hitOnce(A, a, { dir: _v4.set(fx, 0, fz) });
+      }
+    } else if (A.id === 'shake') {
+      if (A.phase === 'active') this._throwOff(A);
+      else if (A.phase === 'windup' && ((A.t * 60) | 0) % 5 === 0) { // 숨구멍에서 물보라가 새고 갈수록 거세진다
+        this.blowholePos(_v1);
+        this.sys.sparks.burst(_v1.x, _v1.y + 0.3, _v1.z, 2, COL.salt, 2.5 + 3 * (A.t / A.windup), 0.7, 5, 1.2);
       }
     }
   }
@@ -1755,6 +1867,8 @@ class NeulbomBoss extends BossBase {
     if (instant) { this.surge = null; if (this.surgeMesh) this.surgeMesh.visible = false; this.sys.setSlow('neulbom.surge', 1); }
   }
   hazardsFixed(dt) {
+    if (this.shutT > 0) this.shutT -= dt;
+    this._softFall();
     // spout updraft timer
     if (this.spoutT > 0) {
       this.spoutT -= dt;
@@ -1865,16 +1979,18 @@ class NeulbomBoss extends BossBase {
     let hp = 0, jaw = 0.08 + Math.sin(t * 0.5) * 0.03;
     if (A?.id === 'headRam') { hp = A.phase === 'windup' ? -0.28 : A.phase === 'active' ? 0.12 : 0.05; jaw = A.phase === 'windup' ? 0.35 : 0.05; }
     if (A?.id === 'spout' && A.phase === 'windup') hp = -0.08;
+    if (A?.id === 'shake') hp = A.phase === 'windup' ? 0.03 * Math.sin(A.t * 24) : -0.1;
     if (this.broken) { hp = 0.12; jaw = 0.4; }
     if (this.state === 'dying' || this.state === 'dead') { hp = 0.16; jaw = 0.45; }
     this.headPitch += (hp - this.headPitch) * Math.min(1, dt * (A?.phase === 'active' ? 10 : 3));
     this.jaw += (jaw - this.jaw) * Math.min(1, dt * 4);
     this.head.rotation.x = this.headPitch;
+    this.lid.visible = this.shutT > 0 && (this.state === 'fight' || this.state === 'transition');
     this.jawG.rotation.x = this.jaw;
     let roll = this.phase >= 2 && this.fighting ? 0.06 * Math.sin(t * 0.6) : 0;
     if (A?.id === 'surge' && A.phase === 'windup') roll = 0.16 * Math.sin(A.t * 9);
     this.roll += (roll - this.roll) * Math.min(1, dt * 3);
-    this.body.rotation.z = this.roll;
+    this.body.rotation.z = this.roll + (A?.id === 'shake' && A.phase !== 'recovery' ? Math.min(0.07, 0.02 + 0.05 * A.t / A.windup) * Math.sin(A.t * 26) : 0);
     const br = this.choice === 'sleep' ? 1 + Math.sin(this.breath * 0.8) * 0.015 : this.state === 'dead' ? 0.93 : 1;
     this.body.scale.set(1, br, 1);
     // spout column

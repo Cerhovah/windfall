@@ -355,7 +355,7 @@ ok(!Object.values(B.bosses).some((b) => !finite(b)), 'all bosses finite after si
 // ------------------------------------------------------------------ 3. open world (P5)
 // A fresh system per case (Object.create + init) with the real Walker and the real combat system.
 section('open world: values');
-const { combatSystem } = await import('../src/systems/combat.js');
+const { combatSystem, isBehind } = await import('../src/systems/combat.js');
 const { WEAPONS } = await import('../src/data/weapons.js');
 const inPhysics = (c) => physics.moving.includes(c) || [...physics.static.values()].some((a) => a.includes(c));
 // panels, whale and fog-wall colliders of one system leave the shared physics world
@@ -485,6 +485,172 @@ section('open world: plunge cap');
     const b = W0.enter('neulbom'), t = b.parts.find((p) => p.partId === 'blowhole'), mul = (t.dmgMul ?? 1) * t.plungeMul;
     for (let i = 0; i < 2; i++) { const h0 = b.hp; t.applyHit({ dmg: 200, poiseDmg: 0, kind: 'plunge', bossReduced: true }); ok(Math.abs(h0 - b.hp - 200 * mul) < 1e-6 && 200 * mul > b.hpMax * 0.12, `story: blowhole plunge takes ${(h0 - b.hp).toFixed(0)} as before`); }
     release(W0.S);
+  }
+}
+
+section('open world: one swing, one blow');
+{
+  const hit = (dmg, poiseDmg, swing) => ({ dmg, poiseDmg, kind: 'light', source: 'player', bossReduced: true, swing });
+  const fresh = (b) => { b.hp = b.hpMax; b.poise = 0; b.broken = false; if ('parryCd' in b) { b.parryCd = 99; b.rollT = 0; } };
+  for (const id of ['scale', 'neulbom']) {
+    const W0 = world({ level: 9, weapon: 'chain', lv: 2, dex: 18 }), b = W0.enter(id), list = targetsOf(b), mul = (t) => t.dmgMul ?? 1;
+    const best = Math.max(...list.map(mul)), up = [...list].sort((p, q) => mul(p) - mul(q));
+    for (const [label, order] of [['weak parts first', up], ['strong parts first', [...up].reverse()]]) {
+      fresh(b); const s = new Set();
+      for (const t of order) t.applyHit(hit(20, 8, s));
+      ok(Math.abs(b.hpMax - b.hp - 20 * best) < 1e-6 && b.poise <= 8 + 1e-6, `${id}: ${list.length} parts in one swing (${label}) take ${(b.hpMax - b.hp).toFixed(1)}, best part ${(20 * best).toFixed(1)}, poise ${b.poise}`);
+      const h1 = b.hp; order[0].applyHit(hit(20, 8, new Set()));
+      ok(Math.abs(h1 - b.hp - 20 * mul(order[0])) < 1e-6, `${id}: the next swing lands in full (${label})`);
+    }
+    fresh(b); for (const t of list) t.applyHit(hit(20, 0, null)); // blows that are not a swing (skills of the voice, contracts) keep adding up
+    ok(b.hpMax - b.hp > 20 * best + 1, `${id}: blows without a swing still add up`);
+    release(W0.S);
+  }
+  { // the real weapon: a chain sweep in front of the scale touches several targets and costs one blow
+    const W0 = world({ level: 5, weapon: 'chain', lv: 4, dex: 18 }), { w } = W0, b = W0.enter('scale'), sw = new Map(), old = b.applyHit;
+    b.applyHit = function (h, part) { const h0 = this.hp, r = old.call(this, h, part), q = sw.get(h.swing) || { n: 0, lost: 0, best: 0 }; q.n++; q.lost += h0 - this.hp; q.best = Math.max(q.best, h.dmg * (part?.dmgMul ?? 1)); sw.set(h.swing, q); return r; };
+    W0.run(14, () => { w.hp = w.hpMax; w.stamina = 100; const d = Math.hypot(b.pos.x - w.pos.x, b.pos.z - w.pos.z); w.input.camYaw = Math.atan2(b.pos.x - w.pos.x, b.pos.z - w.pos.z); w.input.move.y = d > b.radius + 1.4 ? 1 : 0; if (d < b.radius + 1.9) w.input.attackLPressed = true; });
+    const all = [...sw.entries()], many = all.filter(([, q]) => q.n > 1);
+    ok(all.length >= 5 && many.length >= 2 && all.every(([k]) => k instanceof Set), `chain: ${all.length} swings on the scale, ${many.length} touch more than one part`);
+    ok(all.every(([, q]) => q.lost <= q.best + 1e-6), `chain: no swing takes more than its best part (${many.map(([, q]) => q.lost.toFixed(0) + '/' + q.best.toFixed(0)).join(' ')})`);
+    release(W0.S);
+  }
+  { // the weighed companion is saved by three touches of a plate, also when the same swing has already hit the body for as much
+    const W0 = world({ level: 5, weapon: 'chain', lv: 4, dex: 18 }), b = W0.enter('scale'), plate = b.plateParts[0];
+    b.weigh = { target: { id: 'mate', name: '동기', pos: b.pos.clone(), downed: false }, phase: 'mark', t: 0, strikes: 0, plateHits: 0 };
+    const h0 = b.hp; let n = 0;
+    while (n < 6 && b.weigh.target !== 'player') { const s = new Set(); b.applyHit(hit(20, 0, s)); plate.applyHit(hit(20, 0, s)); n++; }
+    ok(n === 3 && Math.abs(h0 - b.hp - 60) < 1e-6, `scale: ${n} swings through body and plate free the companion and cost ${(h0 - b.hp).toFixed(0)}`);
+    release(W0.S);
+  }
+  { // the cores of the root have their own health: one swing may hurt two of them
+    const W0 = world({ level: 17, weapon: 'chain', lv: 4, dex: 24 }), b = W0.enter('root');
+    b.applyHit({ dmg: b.hp + 1, poiseDmg: 0, kind: 'heavy', bossReduced: true }); W0.run(1.6);
+    const s = new Set(), two = b.cores.slice(0, 2), h0 = two.map((c) => c.hp); for (const c of two) c.applyHit(hit(20, 0, s));
+    ok(two.every((c, i) => c.hp < h0[i]), 'root: one swing hurts two cores');
+    release(W0.S);
+  }
+  { // story mode: every part counts, as before
+    const W0 = world({ mode: 'story', weapon: 'chain', lv: 4, dex: 18 }), b = W0.enter('scale'), list = targetsOf(b), s = new Set(), h0 = b.hp;
+    for (const t of list) t.applyHit(hit(20, 0, s));
+    ok(Math.abs(h0 - b.hp - 20 * list.reduce((q, t) => q + (t.dmgMul ?? 1), 0)) < 1e-6, `story scale: ${list.length} parts in one swing take ${(h0 - b.hp).toFixed(0)}`);
+    release(W0.S);
+  }
+}
+
+section('open world: the back of the whale');
+{
+  const K = BOSSES.neulbom.open.back, build = { level: 9, weapon: 'mace', lv: 2, str: 14 };
+  ok(K.stay >= 4 && K.stay <= 6 && K.windup >= BOSS_COMMON.minWindup && K.tell === 'red' && K.unparryable && K.fall < 14, `whale back: ${K.stay} s of patience, ${K.windup} s of warning`);
+  // a rider: put on the back at (along, side) of the body, hurt events and cue lines counted
+  const rider = (o = {}) => {
+    const W0 = world({ ...build, ...o }), { g, w } = W0, R = { hurt: [], cues: [], acts: [] };
+    if (o.mode === 'story') g.setFlag('boss.neulbom.open', true);
+    g.sys.hud = { cue: (t) => R.cues.push(t) };
+    g.events.on('player:hurt', (e) => R.hurt.push([e.src?.id || e.src?.kind || '', e.dmg]));
+    const b = W0.enter('neulbom');
+    // the fight stands still except for the back: no other attack comes while a check is running
+    if (o.calm !== false) { const old = b.startAct; b.startAct = function (id, ...a) { if (id !== 'shake') return null; R.acts.push(R.t); return old.call(this, id, ...a); }; }
+    const at = (along, side) => [b.pos.x + Math.sin(b.yaw) * along + Math.cos(b.yaw) * side, b.pos.z + Math.cos(b.yaw) * along - Math.sin(b.yaw) * side];
+    const top = (x, z) => { let y = null; for (const c of b.colliders) if (physics._contains(c, x, z, 0)) y = Math.max(y ?? -1e9, c.y + c.hy); return y; };
+    R.t = 0; R.maxFall = 0;
+    const go = (sec, each) => W0.run(sec, () => { R.t += DT; if (w.state === 'air') R.maxFall = Math.max(R.maxFall, -w.vel.y); return each?.(); });
+    const up = (along = 5.6, side = 0) => { const [x, z] = at(along, side); w.teleport(x, top(x, z) + 0.02, z, b.yaw); };
+    return { ...W0, b, R, at, top, go, up };
+  };
+  const inside = (Q) => Q.b.colliders.some((c) => physics._contains(c, Q.w.pos.x, Q.w.pos.z, 0) && Q.w.pos.y < c.y + c.hy - 0.05);
+  { // standing still: patience, warning, throw; the fall itself costs nothing and the back is free again for a moment
+    const Q = rider(), { b, w, R } = Q; Q.up(); w.hp = 60; let warn = null, thrown = null;
+    Q.go(8, () => { if (warn == null && b.act?.id === 'shake') warn = R.t; if (thrown == null && R.hurt.length) thrown = R.t; return thrown != null; });
+    ok(warn >= 4 && warn <= 6.5, `whale back: the warning comes after ${warn?.toFixed(1)} s`);
+    ok(thrown - warn >= 1 && thrown - warn < 2, `whale back: thrown ${(thrown - warn).toFixed(2)} s after the warning`);
+    ok(R.cues[0] === K.warn, `whale back: cue text (${R.cues[0]})`);
+    ok(R.hurt.length === 1 && R.hurt[0][0] === 'neulbom.shake' && R.hurt[0][1] > 20 && R.hurt[0][1] < 40, `whale back: hurt by ${R.hurt.map((h) => h.join(' ')).join(', ')}`);
+    ok(w.state === 'air' && w.vel.y > 5, `whale back: in the air (${w.state}, ${w.vel.y.toFixed(1)} m/s up), wings may open`);
+    Q.go(2.5);
+    ok(w.grounded && !b.onBack() && !inside(Q) && w.pos.y < b.pos.y + 1, `whale back: lands beside the body (y ${(w.pos.y - b.pos.y).toFixed(2)})`);
+    ok(R.hurt.length === 1 && w.alive && R.maxFall <= K.fall + 0.2, `whale back: no fall damage (fastest ${R.maxFall.toFixed(1)} m/s, ${R.hurt.length} hurt)`);
+    const n = R.acts.length, t0 = R.t; Q.up(); Q.go(6, () => R.acts.length > n);
+    ok(R.t - t0 >= K.again - 0.1 && R.acts.length > n, `whale back: straight back up, the next warning after ${(R.t - t0).toFixed(1)} s`);
+    release(Q.S);
+  }
+  { // from anywhere on the back, with next to no health: the throw may hurt, the fall never kills (at the very edge and on the thin tail the turning body may slip away underfoot first)
+    const Q = rider(), { b, w, R } = Q, bad = []; let n = 0;
+    for (const along of [-17, -10, -4, 0, 4, 8.5, 12, 18]) for (const k of [-0.95, -0.4, 0, 0.6, 0.95]) {
+      const c = b.colliders.find((q) => Math.abs(along - q._z) <= q.hz) || b.colliders[0], side = k * c.hx;
+      Q.up(along, side); w.hp = 32; R.hurt.length = 0; b.ride.t = K.stay; b.ride.dmg = 0; n++;
+      Q.go(4.5); // warning, throw, landing
+      const d = Math.hypot(w.pos.x - b.A.x, w.pos.z - b.A.z);
+      if (R.hurt.length > 1 || (Math.abs(k) < 0.9 && along > -15 && !R.hurt.length) || !w.alive || !w.grounded || inside(Q) || b.onBack(0) || d > b.A.r) bad.push(`${along}/${side.toFixed(1)}: ${R.hurt.map((h) => h.join(' '))} ${w.state} y ${(w.pos.y - b.pos.y).toFixed(1)}`);
+      if (b.act) b.cancelAct();
+    }
+    ok(!bad.length, `whale back: ${n} places, every rider lands alive beside the body: ${bad.slice(0, 5).join(' | ')}`);
+    release(Q.S);
+  }
+  { // wings: a glider just above the back is thrown too, and falls as softly as anyone else. Folding and opening the wings on the way down changes nothing
+    const Q = rider(), { b, w, R } = Q, bad = []; w.abilities.cloak = true; let n = 0, thrown = 0, folds = 0;
+    for (const [along, side] of [[5, 0], [1, 2], [-6, 0], [14, 0]]) for (const h of [0.6, 2.2]) for (const mash of [0, 0.3, 0.5]) {
+      if (b.act) b.cancelAct();
+      const [x, z] = Q.at(along, side); w.teleport(x, Q.top(x, z) + h, z, b.yaw + Math.PI / 2); w.hp = 32; R.hurt.length = 0; Q.b.startAct('shake', {}, K); b.act.t = b.act.windup - 0.02;
+      w.setState('air'); w.vel.set(Math.sin(w.yaw) * 9, 0, Math.cos(w.yaw) * 9); w.startGlide(); let next = 0.2, up = false; n++; const t0 = R.t;
+      Q.go(6, () => { if (w.vel.y > 9) up = true; if (up && mash && R.t - t0 > next && !w.grounded) { w.input.jumpPressed = true; next += mash; if (w.state === 'glide') folds++; } return up && w.grounded && w.state !== 'air' && w.state !== 'glide'; });
+      if (up) thrown++;
+      if (!w.alive || R.hurt.length !== 1 || inside(Q)) bad.push(`${along}/${side}+${h} mash ${mash}: ${R.hurt.map((q) => q.join(' '))} ${w.state}`);
+    }
+    ok(thrown === n && folds > 0 && !bad.length, `whale back: ${thrown} of ${n} gliders thrown, wings folded ${folds} times, no fall damage: ${bad.slice(0, 4).join(' | ')}`);
+    // a plunge caught by the throw is thrown like a standing rider
+    if (b.act) b.cancelAct(); const [x, z] = Q.at(6, 0); w.teleport(x, Q.top(x, z) + 1.5, z, b.yaw); w.hp = w.hpMax; R.hurt.length = 0; b.startAct('shake', {}, K); b.act.t = b.act.windup - 0.02;
+    w.setState('air'); w.plunge = { phase: 'drop', t: 0, y0: w.pos.y, vy0: 0, fall0: 0, steer: 0, target: null }; Q.go(3);
+    ok(R.hurt.length === 1 && !b.onBack() && w.grounded && w.pos.y < b.pos.y + 1, `whale back: a plunge caught by the throw goes over the side (${R.hurt.map((q) => q.join(' '))}, y ${(w.pos.y - b.pos.y).toFixed(1)})`);
+    // wings that climb well above the back end the soft landing: a real fall is a real fall
+    w.teleport(...Q.at(5, 0).flatMap((v, i) => (i ? [b.pos.y + 6.2, v] : [v])), b.yaw); Q.go(0.05); w.setState('glide'); w.pos.y = b.pos.y + K.softH + 1; b._softFall(); ok(!b._offBack, 'whale back: flying high above the back ends the soft landing');
+    w.setState('idle'); release(Q.S);
+  }
+  { // leaving in time costs nothing (from the middle of the back, half a second after the warning, just running), a jump on the spot does not help
+    const Q = rider(), { b, w, R } = Q;
+    for (const [label, side, hurt] of [['off the left side', -1, 0], ['off the right side', 1, 0], ['a jump on the spot', 0, 1]]) {
+      Q.up(5.6, side * 0.2); R.hurt.length = 0; b.ride.t = K.stay;
+      Q.go(4.5, () => {
+        w.input.move.y = 0; if (b.act?.id !== 'shake' || b.act.phase !== 'windup') return false;
+        if (side && b.onBack() && b.act.t > 0.5) { w.input.camYaw = Math.atan2(Math.cos(b.yaw) * side, -Math.sin(b.yaw) * side); w.input.move.y = 1; w.input.sprint = true; }
+        if (!side && b.act.t > b.act.windup - 0.25 && w.grounded) w.input.jumpPressed = true;
+        return false;
+      });
+      ok(R.hurt.length === hurt, `whale back: ${label}: ${R.hurt.length} hurt (${R.hurt.map((h) => h.join(' ')).join(', ')})`);
+      if (b.act) b.cancelAct();
+    }
+    release(Q.S);
+  }
+  { // blows from the back: the open blowhole is the weak point, enough of them end the patience early, then it stays shut for a while
+    const Q = rider(), { b, w, R } = Q, B = b.blow, body = b.parts.find((p) => p.partId?.startsWith('body')), fin = b.parts.find((p) => p.partId === 'finL');
+    const lose = (t, dmg = 10, more = {}) => { const h0 = b.hp; t.applyHit({ dmg, poiseDmg: 0, kind: 'light', source: 'player', bossReduced: true, swing: new Set(), ...more }); return +(h0 - b.hp).toFixed(3); };
+    ok(lose(B) === 15 && lose(body) === 8 && lose(fin) === 11 && lose(b) === 10 && lose(b, 15, { back: true }) === 15, 'whale from the ground: every part as before');
+    Q.up(); Q.go(0.1);
+    ok(lose(B) === 15 && lose(body) === 10 * K.hide && lose(b) === 10 * K.hide && lose(b, 15, { back: true }) === 10 * K.hide, `whale back: open blowhole x1.5, hide x${K.hide}, no backstab`);
+    ok(b.parts.every((p) => !isBehind(p.pos.x, p.pos.z, p.yaw, w.pos.x, w.pos.z)), 'whale back: a rider stands behind no part');
+    ok(!b.act, 'whale back: a few light blows do not wake it'); lose(B, b.hpMax * K.share / 1.5 + 1); Q.go(0.1);
+    ok(b.act?.id === 'shake', `whale back: ${Math.round(K.share * 100)} % of its health from the back starts the warning at once`);
+    ok(lose(B) === 10 * K.hide && lose(B, 30, { kind: 'plunge', swing: null }) === 30 * K.hide, 'whale back: the blowhole is shut from the warning on');
+    Q.go(4); ok(!b.onBack() && lose(B) === 10 * K.hide && lose(body) === 8, 'whale back: still shut after the throw, the flanks are as before');
+    b.time += 5; Q.up(); Q.go(0.1); lose(B); ok(R.cues.includes(K.shutText), `whale back: cue for the shut blowhole (${K.shutText})`);
+    Q.go(K.shut + 1, () => { w.hp = w.hpMax; return false; }); ok(b.shutT <= K.shut && b.shutT > 0 || lose(B) === 15, 'whale back: the blowhole opens again');
+    release(Q.S);
+  }
+  { // it opens again by itself, and a fresh fight starts with an open one
+    const Q = rider(), { b } = Q, h = () => { const h0 = b.hp; b.blow.applyHit({ dmg: 10, poiseDmg: 0, kind: 'light', bossReduced: true, swing: new Set() }); return h0 - b.hp; };
+    Q.go(0.1); ok(b.lid.visible === false, 'whale: no lid on the open blowhole');
+    b.shutT = 2; ok(h() === 5, 'whale: shut'); Q.go(0.1); ok(b.lid.visible === true, 'whale: a lid shows that the blowhole is shut'); Q.go(2.1); ok(h() === 15 && b.lid.visible === false, 'whale: open again after the time, the lid is gone');
+    b.shutT = 9; b.ride.t = 4; b.lid.visible = true; b.resetStats(); ok(b.shutT === 0 && b.ride.t === 0 && b.ride.dmg === 0 && !b.lid.visible, 'whale: a new try starts fresh');
+    release(Q.S);
+  }
+  { // story mode: the old back, no throw, no hide, no soft landing
+    const Q = rider({ mode: 'story', calm: false }), { b, w, R } = Q, ids = new Set(); let off = 0;
+    const lose = (t, more = {}) => { const h0 = b.hp; t.applyHit({ dmg: 10, poiseDmg: 0, kind: 'light', bossReduced: true, swing: new Set(), ...more }); return h0 - b.hp; };
+    Q.up(); Q.go(25, () => { if (b.act) ids.add(b.act.id); if (w.pos.y < b.pos.y + 3) { off++; Q.up(); } return false; });
+    ok(!ids.has('shake') && ids.size > 0 && !R.cues.length, `story whale: 25 s on the back, attacks ${[...ids].join()}`);
+    ok(Math.abs(lose(b.blow) - 15) < 1e-9 && Math.abs(lose(b) - 10) < 1e-9 && b.parts.every((p) => p.yaw === b.yaw), 'story whale: part values on the back as before');
+    ok(!b.openTune && b.shutT === 0 && b.lid.visible === false, 'story whale: no open values, no lid');
+    release(Q.S);
   }
 }
 
