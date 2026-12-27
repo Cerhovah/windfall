@@ -1116,6 +1116,24 @@ export const enemiesSystem = {
     return best;
   },
 
+  /**
+   * 조준하던 적(cur)이 쓰러지거나 땅속으로 들어갔을 때 이어서 조준할 적(자유 탐험, player/walker.js _lockStep): 가까이에서 지금 덤비고 있고,
+   * 화면 안에 있고, 사이가 막히지 않은 가장 가까운 것. 보스는 조금 더 멀어도 된다. 없으면 null(조준이 풀린다).
+   */
+  nextAttacker(cur, pos, range = 9) {
+    let best = null, bestD = Infinity;
+    const consider = (e, far) => {
+      if (e === cur || Math.abs(e.pos.y - pos.y) > 4) return;
+      const d = hyp(e.pos.x - pos.x, e.pos.z - pos.z) - (e.radius || 0);
+      if (d > far || d >= bestD || !this._onScreen(e)) return;
+      if (!ST.lineOfSight(pos.x, pos.y + 1.3, pos.z, e.pos.x, e.pos.y + (e.height || 1) * 0.7, e.pos.z, this.game.physics)) return;
+      bestD = d; best = e;
+    };
+    for (const e of this.ents) if (this._hittable(e) && e.aggro && !e.passive && e.state !== 'return' && e.state !== 'flee' && e.state !== 'dig') consider(e, range);
+    for (const b of this.bosses) if (b.pos && !b.isPart && b.alive !== false && !b.hidden && b.fighting !== false) consider(b, range * 1.6);
+    return best;
+  },
+
   findExecutable(pos, yaw, range = 2.4) {
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     let best = null, bestD = Infinity;

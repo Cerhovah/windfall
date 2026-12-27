@@ -54,6 +54,7 @@ export class Walker {
     this.iframe = 0;             // >0 while invulnerable
     this.hurtGuard = 0;          // >0: enemy hits are ignored silently (downed / just staggered, no follow-up chains)
     this.lockBlockedT = 0; this._lockLosT = 0; this._lockLosOk = true;
+    this._lockAutoT = -9;        // last time the lock moved on by itself (the enemy it was on went down)
     this.parryT = 0; this.parryT0 = 0; this.parrySpam = false; this.lastParryPress = -9;
     this.parryGapT = 0;          // >0 after a parry press that met no blow: the guard is not up yet (hits land in full)
     this._parryPaid = 0;         // stamina the last guard press cost (given back when it turns out to be the skill chord)
@@ -303,7 +304,11 @@ export class Walker {
     const E = this.game?.sys?.enemies;
     const L = TUNING.combat.lock;
     if (inp.lockPressed) {
-      if (this.lockTarget) this.lockTarget = null;
+      // pressed right after the lock moved on by itself: the press was meant to lock the next enemy, not to let go of it
+      const auto = this.lockTarget && this.time - this._lockAutoT < 0.6 ? this.lockTarget : null;
+      this._lockAutoT = -9;
+      if (auto) this.lockTarget = E?.findLockTarget?.(this.pos, inp.aimDir, L.range, L.coneDeg) || auto;
+      else if (this.lockTarget) this.lockTarget = null;
       else this.lockTarget = E?.findLockTarget?.(this.pos, inp.aimDir, L.range, L.coneDeg) || null;
       this._resetLockLos();
       this.events.emit('player:lock', { target: this.lockTarget });
@@ -322,7 +327,10 @@ export class Walker {
         this.lockBlockedT = this._lockLosOk ? 0 : this.lockBlockedT + dt;
       }
       if (gone || t.pos.distanceTo(this.pos) > L.lose || this.lockBlockedT >= (L.loseBlocked ?? 1.5)) {
-        this.lockTarget = null; this._resetLockLos(); this.events.emit('player:lock', { target: null });
+        // open world: the enemy went down (or dug in) and another one is attacking close by and in view: the lock moves on to it
+        const next = gone && this.game?.state?.mode === 'open' ? E?.nextAttacker?.(t, this.pos) || null : null;
+        if (next) this._lockAutoT = this.time;
+        this.lockTarget = next; this._resetLockLos(); this.events.emit('player:lock', { target: next });
       } else if (inp.lockSwitch) {
         const n = E?.nextLockTarget?.(t, inp.lockSwitch, this.pos, inp.aimDir);
         if (n) { this.lockTarget = n; this._resetLockLos(); this.events.emit('player:lock', { target: n }); }
