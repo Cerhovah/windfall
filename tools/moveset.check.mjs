@@ -321,6 +321,8 @@ for (const mode of ['open', 'story']) {
   const g = mk('pipe', { mode }); g.w.input.dodgePressed = true; g.step(DT); ok(g.w.state === 'dodge', `${mode}: on the ground Space is the roll`);
   const e = mk('pipe', { mode }); e.w.input.jumpPressed = true; e.step(DT); e.step(0.05); e.w.input.dodgePressed = true; e.step(DT); ok(e.w.state === 'air' && e.w.airTime < 0.15, `${mode}: not in the first 0.15 s of a jump`);
   const k = mk('pipe', { mode, contracts: { plunging: true, signed: () => true } }); k.drop(30); k.step(0.1); k.w.input.dodgePressed = true; k.step(DT); ok(k.w.state === 'air' && k.w.buffer?.type === 'dodge', `${mode}: the contract's plunge is not cut short by Space`);
+  { const x = mk('pipe', { mode }); x.drop(30); x.step(0.1); x.w.exhaustT = 1; x.w.input.dodgePressed = true; x.step(DT); ok(x.w.state === 'glide' && !x.names('player:nostamina').length, `${mode}: opening the wings costs nothing, so an exhausted player gets no refusal cue`);
+    const y = mk('pipe', { mode }); y.w.exhaustT = 1; y.w.input.dodgePressed = true; y.step(DT); ok(y.w.state !== 'dodge' && y.names('player:nostamina').length === 1, `${mode}: a refused roll on the ground still does`); }
   const n = mk('pipe', { mode }); n.w.abilities.cloak = false; n.drop(1); n.step(0.1); n.w.input.dodgePressed = true; n.step(DT); ok(n.w.state === 'air' && n.w.buffer?.type === 'dodge', `${mode}: without the ability it stays a buffered roll`);
 }
 

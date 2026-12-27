@@ -255,7 +255,9 @@ export class Walker {
     }
     if (inp.jumpPressed) this.jumpBufT = TUNING.walk.jumpBuffer;
     if (this.buffer) {
-      if (this.exhaustT > 0 && this.buffer.t === C.inputBuffer && this.buffer.type !== 'guard') this._noStamina(this.buffer.type);
+      // (Space in the air opens the wings, which needs no stamina: no refusal cue for it)
+      const wings = this.buffer.type === 'dodge' && this.state === 'air' && this.abilities.cloak && this.airTime > 0.15;
+      if (this.exhaustT > 0 && this.buffer.t === C.inputBuffer && this.buffer.type !== 'guard' && !wings) this._noStamina(this.buffer.type);
       this.buffer.t -= dt; if (this.buffer.t <= 0) this.buffer = null;
     }
 
