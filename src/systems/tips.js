@@ -20,6 +20,7 @@ export const TIP_RULES = {
   dropAt: [4, 7, 10], // 바라보는 쪽으로 이만큼(m) 앞의 땅 높이를 본다
   dusk: 18.5,       // 첫 해 질 녘(시). 새벽 4시까지를 밤으로 본다
   seeR: 16,         // 이 안에서 벌어진 적의 예비동작만(m)
+  flyGap: 2,        // 첫 활공의 조종법은 앞 도움말에서 이만큼(초)만 지나면 띄운다: 활공이 끝나기 전에 읽어야 한다
   retry: 2,         // 뜬 지 이만큼(초) 안에 다른 신호가 덮으면 한 번 더 보여 준다
 };
 
@@ -57,6 +58,8 @@ export const TIPS = {
   execute: { text: (k) => `균형이 무너진 적은 바로 앞에서 마무리 일격${k('interact')}을 넣을 수 있다` },
   heavy: { text: (k) => `강공격${k('attackH')}은 누르고 있으면 모아 친다. 무기 기술${k('weaponSkill')}도 함께 써 본다` },
   glide: { text: (k) => `벼랑 끝이다. 점프${k('jump')}하고 공중에서 한 번 더 누르면 활공한다`, ttl: 4 },
+  // 설정 '활공 상하 반전'을 켰으면 앞뒤가 바뀐다
+  fly: { text: (k, g) => { const F = `앞${k('forward')}`, B = `뒤${k('back')}`, inv = !!g?.settings?.invertAir; return `손을 떼면 멀리 난다 · ${inv ? B : F} 내려간다 · ${inv ? F : B} 느려진다 · 좌우${k('left')}${k('right')} 돈다`; }, ttl: 4, now: true },
   lantern: { text: (k) => `날이 어둡다. 등불${k('lantern')}을 켜면 둘레가 보인다`, ttl: 4 },
   equip: { text: (k) => `새 무기를 얻었다. 무기 교체${k('swap')}로 꺼내 들고, 가방${k('inventory')}에서 장비를 바꾼다` },
   plunge: { text: (k) => `적의 머리 위다. 활공하다가 약공격${k('attackL')}을 누르면 내리찍는다`, ttl: 4, ready: hasPlunge },
@@ -92,7 +95,7 @@ export const tipsSystem = {
     return P.hints;
   },
   seen(id) { return !!this._hints()['tip.' + id]; },
-  text(id) { return TIPS[id]?.text((a) => { const k = keyOf(this.game, a); return k ? `(${k})` : ''; }) || ''; },
+  text(id) { return TIPS[id]?.text((a) => { const k = keyOf(this.game, a); return k ? `(${k})` : ''; }, this.game) || ''; },
   /** 도움말을 줄에 세운다. 이미 보여 줬거나 꺼져 있으면 false. */
   push(id) {
     const T = TIPS[id];
@@ -150,17 +153,19 @@ export const tipsSystem = {
   _look(game) {
     if (game.interior || game.physics?.interior) return;
     if (!this.seen('glide') && this._atDrop(game)) this.push('glide');
+    if (!this.seen('fly') && game.player?.state === 'glide') this.push('fly');
     if (!this.seen('lantern')) { const h = game.sky?.hours ?? 12; if ((h >= TIP_RULES.dusk || h < 4) && !(game.sys.lantern?.on ?? game.player?.lantern)) this.push('lantern'); }
     if (!this.seen('plunge') && hasPlunge(game) && this._overEnemy(game)) this.push('plunge');
   },
 
   // ------------------------------------------------------------------ 띄우기
-  /** 지금 도움말을 띄워도 되는가. */
-  _free(game) {
+  /** 지금 도움말을 띄워도 되는가. over: 앞서 띄운 활공 도움말은 덮어도 된다(벌써 날고 있다). */
+  _free(game, over = false) {
     if (game.mode !== 'play' || game.hudVisible === false || game.cutsceneDepth > 0 || game.ui?.modalOpen || game.sys.bosses?.active) return false;
     const s = game.player?.state;
     if (s === 'dead' || s === 'locked') return false;
     try { if (game.sys.regression?.isRewinding?.()) return false; } catch (_) { /* 선택 */ }
+    if (over && this._last?.id === 'glide' && game.sys.hud?._cue?.text === this._last.text) return true;
     return !(game.sys.hud?._cue?.t > 0); // 다른 한 줄 신호가 떠 있으면 끝나기를 기다린다
   },
   update(dt, game) {
@@ -178,8 +183,11 @@ export const tipsSystem = {
     for (let i = this.queue.length - 1; i >= 0; i--) { const q = this.queue[i]; q.age += dt; if (q.age > (TIPS[q.id].ttl ?? TIP_RULES.ttl) || this.seen(q.id)) this.queue.splice(i, 1); }
     this._t -= dt;
     if (this._t <= 0) { this._t = 0.5; this._look(game); }
-    if (!this.queue.length || this._since < TIP_RULES.gap || !this._free(game)) return;
-    const q = this.queue.shift(), text = this.text(q.id);
+    if (!this.queue.length) return;
+    let i = this.queue.findIndex((e) => TIPS[e.id].now); // 지금이 아니면 쓸모없는 것은 앞으로 뺀다
+    if (this._since < (i >= 0 ? TIP_RULES.flyGap : TIP_RULES.gap) || !this._free(game, i >= 0)) return;
+    if (i < 0) i = 0;
+    const q = this.queue.splice(i, 1)[0], text = this.text(q.id);
     this._hints()['tip.' + q.id] = true;
     this._since = 0;
     this._last = { id: q.id, text, again: !!q.again };
