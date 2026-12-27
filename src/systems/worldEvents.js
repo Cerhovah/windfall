@@ -358,7 +358,11 @@ export const worldEventsSystem = {
       if (E.kind !== 'hunt') this.beam.rotation.y += dt * 1.9; // 꾸러미가 천천히 돈다(빛기둥은 돌아도 티가 나지 않는다)
       this._fade(0.12 + 0.88 * Math.min(1, Math.max(0, (d - 15) / 45))); // 가까이서는 옅게: 싸우는 적을 가리지 않는다
     }
-    if (E.kind !== 'hunt' && E.fall <= 0 && p && p.state !== 'dead' && !inside && d < W.reach && Math.abs(p.pos.y - E.y) < 3) { sfx(game, 'pickup', { volume: 0.7 }); this._done(); return; }
+    if (E.kind !== 'hunt' && E.fall <= 0 && p && p.state !== 'dead' && !inside && d < W.reach && Math.abs(p.pos.y - E.y) < 3) {
+      sfx(game, 'pickup', { volume: 0.7 });
+      this._done();
+      return;
+    }
     this._t -= dt;
     if (this._t > 0) return;
     this._t = 0.5;
