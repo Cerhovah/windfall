@@ -329,6 +329,11 @@ ok('quota: 3 helped → cull choice keeps one', ['byeongtae', 'boreum', 'yunchae
     for (let i = 0; i < 20; i++) c.update(1 / 30); ok(`${b.id}: left outside the closed wall: the fight ends`, aborts.join() === 'left');
     starts.length = 0; walk(c, 2, A.r + 10); ok(`${b.id}: and starts again inside`, starts.length === 1 && starts[0] < A.r - BOSS_COMMON.triggerInset + 0.01);
     c.dispose();
+    // bosses._gates() watches the same line and can be a step earlier than the quest: the same fight all the same
+    const mates = [], vars = {}; game.sys.bosses.active = null; game.sys.bosses.registerMate = (m) => { mates.push(m.id); }; game.sys.npcs = { get: (id) => ({ name: id, pos: p.pos }) };
+    c = CONTROLLERS.boss(S, { step: s, vars, advance() {} }); game.sys.bosses.active = { bossId: b.id }; c.on['boss:start']({ id: b.id }); c.update(1 / 30);
+    ok(`${b.id}: started by the boss system itself: the mates are in it, the next try has the short start`, mates.length === (b.id === 'scale' ? 3 : 0) && vars.bossTried === 1, mates.join());
+    c.dispose();
   }
 }
 

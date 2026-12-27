@@ -1661,10 +1661,17 @@ export const CONTROLLERS = {
       if (B.interior) return !!g.physics?.interior && S._abyssFloor() >= B.interior;
       return inside(B.x, B.z, B.r);
     };
+    // the trial's mates stand in the ring with him: the scale weighs them too
+    const joinMates = () => {
+      if (B.id !== 'scale' || mates) return;
+      mates = true;
+      try { for (const id of ['jihan', 'minkyu', g.flag('party.fourth') || 'yunchae']) { const n = g.sys.npcs?.get?.(id); if (n) bosses.registerMate?.({ id, name: n.name, pos: n.pos }); } } catch (_) { /* ignore */ }
+    };
     try { bosses?.open?.(B.id); } catch (_) { /* ignore */ }
     if (bosses?.isDead?.(B.id)) { setTimeout(() => ctx.advance(), 0); }
     return {
-      on: { 'player:revive': () => { started = false; }, 'boss:start': (e) => { if (e?.id === B.id) started = true; } },
+      // bosses._gates() watches the same line and is sometimes a step earlier: the fight is the same then
+      on: { 'player:revive': () => { started = false; }, 'boss:start': (e) => { if (e?.id === B.id) { started = true; v.bossTried = 1; joinMates(); } } },
       update(dt) {
         if (B.interior && !g.sys.abyss && !g.physics?.interior) {
           // no abyss interior: fight at the throat's rim
@@ -1673,10 +1680,7 @@ export const CONTROLLERS = {
         const near = B.interior && !g.sys.abyss ? true : inArena();
         if (typeof bosses?.start === 'function') {
           if (near && !bosses.active && !started && !bosses.isDead?.(B.id)) {
-            if (B.id === 'scale' && !mates) {
-              mates = true;
-              try { for (const id of ['jihan', 'minkyu', g.flag('party.fourth') || 'yunchae']) { const n = g.sys.npcs?.get?.(id); if (n) bosses.registerMate?.({ id, name: n.name, pos: n.pos }); } } catch (_) { /* ignore */ }
-            }
+            joinMates();
             try { bosses.start(B.id, { short: !!v.bossTried }); } catch (e) { console.error('[boss start]', e); }
             started = true; v.bossTried = 1;
           }
