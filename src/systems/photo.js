@@ -381,11 +381,13 @@ const CSS = `
 .twp-root.clean .twp-bar { transform: translate(-50%, 20px); }
 .twp-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; }
 .twp-row .lab { font-weight: 800; color: var(--ink-soft); font-size: 12.5px; margin-right: 2px; min-width: 52px; }
-.twp-chip { font-family: var(--font); font-size: 13.5px; padding: 5px 11px; border-radius: 999px; border: 2px solid #eadcc2; background: #fff; color: var(--ink); cursor: pointer; }
-.twp-chip.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+/* 종이색 단추: 글자색은 화면 바탕(어두운 주제)과 따로 정한다 */
+.twp-chip { font-family: var(--font); font-size: 13.5px; padding: 5px 11px; border-radius: 999px; border: 2px solid #eadcc2; background: #fff8ec; color: #2b2620; cursor: pointer; }
+.twp-chip.on { background: #2b2620; color: #fff8ec; border-color: #ff8a5b; }
 .twp-row input[type=range] { width: 150px; accent-color: #ff8a5b; }
-.twp-row input[type=text] { flex: 1; min-width: 160px; font-family: var(--font); font-size: 14px; padding: 7px 10px; border-radius: 8px; border: 2px solid #eadcc2; background: #fff; color: var(--ink); }
-.twp-row select { font-family: var(--font); font-size: 13.5px; padding: 5px 8px; border-radius: 8px; border: 2px solid #eadcc2; background: #fff; color: var(--ink); max-width: 170px; }
+.twp-row input[type=text] { flex: 1; min-width: 160px; font-family: var(--font); font-size: 14px; padding: 7px 10px; border-radius: 8px; border: 2px solid #eadcc2; background: #fff8ec; color: #2b2620; }
+.twp-row input[type=text]::placeholder { color: #75695a; }
+.twp-row select { font-family: var(--font); font-size: 13.5px; padding: 5px 8px; border-radius: 8px; border: 2px solid #eadcc2; background: #fff8ec; color: #2b2620; max-width: 170px; }
 .twp-row .btn { padding: 7px 14px; font-size: 14px; }
 .twp-row .val { font-variant-numeric: tabular-nums; min-width: 44px; font-weight: 700; }
 .twp-sep { width: 1px; align-self: stretch; background: #eadcc2; margin: 0 6px; }
