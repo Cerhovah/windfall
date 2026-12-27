@@ -306,9 +306,10 @@ section('레벨 업: 경험치만 든다');
   ok(statsSystem.levelUp('str') === true && st().ripen === 3 && st().perks.pending === 1, 'perk choice at level 3');
   ok(statsSystem.levelUp('nope') === false, 'unknown stat refused');
   ok(charmSlotsForLevel(1) === 2 && charmSlotsForLevel(6) === 3 && charmSlotsForLevel(12) === 4, 'charm slots by level 2 → 4');
-  const c = openUpgradeCost(UPGRADE_COSTS[0]);
-  ok(c.essence === 0 && c.salt === 30, 'upgrade +1 costs coins only: ' + c.salt);
+  // the price the smith really asks (whatever table it comes from), and the open conversion of the shared table when it exists
   const info = itemsSystem.upgradeInfo(0);
+  ok(info.cost.lv === 1 && !info.cost.essence && info.cost.salt === 30, 'upgrade +1 costs coins only: ' + info.cost.salt);
+  if (openUpgradeCost && UPGRADE_COSTS?.[0]) { const c = openUpgradeCost(UPGRADE_COSTS[0]); ok(c.essence === 0 && c.salt === info.cost.salt, 'the shared cost table converts to the same price: ' + c.salt); }
   ok(info.cost.essence === 0 && info.reason !== 'essence' && info.reason !== 'trust', 'upgradeInfo: no XP cost, no trust gate');
   const C = st().contracts;
   ok(C.open === 1, 'one contract slot at first');
@@ -499,9 +500,9 @@ section('경험치 곡선');
   const kills = (n) => Math.round(perKill.reduce((a, v) => a + v * (n / 6), 0));
   console.log(`  탐험 장소 경험치 합: 표 ${poiRaw} × ${POI_RULES.xpMul ?? 1} = ${poiAll} · 60% = ${Math.round(poiAll * 0.6)} · 보스 4체 ${bossXp} · 봉화 5개 ${5 * 300}`);
   console.log(`  처치 한 번 평균(지역별, 자유 탐험): ${perKill.map((v) => v.toFixed(0)).join(' / ')}   (이야기 모드: ${perKillStory.map((v) => v.toFixed(0)).join(' / ')})`);
-  // ---- 초반: 탐험 장소 없이 들판 적만 잡았을 때. 들판 구역 표(SPAWN_ZONES region 0, 정예 제외)의 가중치대로 섞는다.
+  // ---- 초반: 탐험 장소 없이 들판 적만 잡았을 때. 들판 구역 표(SPAWN_ZONES region 0, 정예 제외. 자유 탐험용 표 open이 있으면 그것)의 가중치대로 섞는다.
   const mix = {};
-  for (const Z of SPAWN_ZONES) if (Z.region === 0 && !Z.elite) { const w = Z.table.reduce((a, t) => a + t[1], 0); for (const t of Z.table) mix[t[0]] = (mix[t[0]] || 0) + (t[1] / w) * Z.n; }
+  for (const Z of SPAWN_ZONES) if (Z.region === 0 && !Z.elite) { const T = Z.open || Z.table, w = T.reduce((a, t) => a + t[1], 0); for (const t of T) mix[t[0]] = (mix[t[0]] || 0) + (t[1] / w) * Z.n; }
   const mixW = Object.values(mix).reduce((a, b) => a + b, 0);
   const fieldAvg = Object.entries(mix).reduce((a, [k, w]) => a + scaleStats(ENEMIES[k], 0, 0, 1, 1, true).essence * (w / mixW), 0);
   const firstBonus = Object.keys(mix).reduce((a, k) => a + firstKillEssence(k), 0);
@@ -708,7 +709,8 @@ section('QA 후속: 보스전 저장 · 균형 · 낱말 · 길가 조우');
       for (const id of ['scale', 'neulbom', 'minkyu']) { const Ar = B.arenaOf(id); minArena = Math.min(minArena, Math.hypot(q.x - Ar.x, q.z - Ar.z) - Ar.r); }
     }
     ok(minRest >= ROADSIDE.restClear - 1 && minApart >= ROADSIDE.apart - 1 && minArena > 30, `clear of rest sites (${minRest.toFixed(0)} m), each other (${minApart.toFixed(0)} m) and boss arenas (${minArena.toFixed(0)} m)`);
-    ok(R.every((q) => q.foes.reduce((a, f2) => a + f2[1], 0) <= 3 && q.foes.every(([k]) => ENEMIES[k].regions.includes(q.region))), 'small packs (≤ 3) of enemies native to the region');
+    const native = (k, r) => (ENEMIES[k].regions || []).includes(r) || (ENEMIES[k].openRegions || []).includes(r); // openRegions: regions a kind lives in only in open mode
+    ok(R.every((q) => (q.foes || []).reduce((a, f2) => a + f2[1], 0) <= 3 && (q.foes || []).every(([k]) => native(k, q.region))), 'small packs (≤ 3) of enemies native to the region');
   }
   // ---- slopes steeper than 55°: no standing, no hop-climbing (open mode)
   {
