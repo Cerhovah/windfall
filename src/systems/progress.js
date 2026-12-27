@@ -87,18 +87,31 @@ export function hintLines(game) {
 
 /**
  * 다음 할 일(nextGoal)의 수치. L = 지금 레벨. 앞 번호가 먼저다.
- *   1 rest     레벨을 올릴 수 있다 → 가장 가까운 열린 쉼터
+ *   1 rest     레벨을 올릴 수 있다 → 쉼터. 길을 되돌리게 하지 않는 때에만 권한다(_restGoal, 수치는 REST)
  *   2 poi      near m 안의 끝내지 않은 장소(권장 레벨 ≤ L + poiL), 가까운 것부터
- *   3 village  지금 지역의 아직 들르지 않은 마을(= 그 마을의 쉼터가 꺼져 있다). 지역 레벨 ≤ L + villageL 일 때만
- *   3.5 boss   미뤄 둔 보스: 어디 있든 L ≥ 권장 레벨 + lateL 이면 먼 장소보다 먼저(보스를 잡아야 상점·정예·의뢰의 단계가 오른다)
+ *   3 village  지금 지역의 아직 들르지 않은 마을(= 그 마을의 쉼터가 꺼져 있다). 지역 레벨 ≤ L + villageL 일 때만. near m 안이고 2의 장소보다 가까우면 2로 친다
+ *   3.5 boss   미뤄 둔 보스: 어디 있든 L ≥ 권장 레벨 + lateL 이면 먼 장소보다 먼저(보스를 잡아야 상점·정예·의뢰의 단계가 오른다). L ≥ 권장 레벨 + overL 이면 가까운 장소보다도 먼저
  *   4 poi      far m 안의 끝내지 않은 장소
  *   5 boss     지금 지역의 보스(L ≥ 권장 레벨 − bossL)
  *   6 beacon   꺼져 있는 봉화(지역 레벨 ≤ L + regionL). 활공해야 닿는 봉화(LATE_BEACONS)는 맨 뒤
  *   7 region   아직 가 보지 않은 지역 중 레벨이 가장 낮은 곳(≤ L + regionL)
  *   8 boss     다른 지역의 보스(최종 던전 포함)      9 poi  더 먼 장소      10  남은 것 중 권장 레벨이 가장 낮은 것
+ * 같은 자리(장소·보스)에서 SETBACK.deaths번 쓰러지면 그곳은 레벨이나 무기 강화가 오르거나 SETBACK.sec초가 지날 때까지 권하지 않는다. 달리 알맞은 것이 없으면 그대로 둔다.
  * 한 번 고른 것은 끝내거나 더 앞 번호가 생길 때까지 바꾸지 않는다. keep* 는 고른 장소를 놓아주는 거리(m)로, 경계에서 뒤집히지 않게 조금 넓다.
  */
-export const GOAL = { every: 2, near: 250, far: 500, keepNear: 300, keepFar: 600, keepOpen: 60, keepArea: 450, poiL: 1, villageL: 3, bossL: 1, lateL: 2, regionL: 2 };
+export const GOAL = { every: 2, near: 250, far: 500, keepNear: 300, keepFar: 600, keepOpen: 60, keepArea: 450, poiL: 1, villageL: 3, bossL: 1, lateL: 2, overL: 3, regionL: 2 };
+/**
+ * 레벨 업 안내(_restGoal)의 수치(m). 올릴 수 있는 단계가
+ *   하나면   쉼터가 near(아직 켜지 않은 쉼터는 fresh) 안이고, 들렀다 다음 할 일로 가도 detour보다 덜 돌 때
+ *   둘이면   쉼터가 near(fresh) 안일 때. 더 멀면 둘레에 할 일이 없을 때만(다음 할 일의 번호가 busy보다 뒤). 가는 길에 있는 쉼터는 가까워진 다음에
+ *   셋부터는 어디에 있든
+ * 권한다. 다른 할 일이 없으면 언제나 권한다.
+ *   more   켜진 쉼터가 near보다 멀 때, 켜지 않은 쉼터가 이만큼만 더 멀면 그쪽을 고른다. 켜진 것에서 apart보다 멀어야 한다(바로 옆이면 가 볼 뜻이 없다)
+ *   hold   이 안에 할 일이 있으면 그것부터 끝낸다    keep 놓아주는 거리의 여유    tail 이보다 멀면 지도에서 바로 가는 법을 함께 적는다
+ */
+export const REST = { near: 150, fresh: 180, detour: 180, busy: 5, more: 60, apart: 120, hold: 80, keep: 70, tail: 100 };
+/** 같은 자리에서 거듭 쓰러졌을 때(next goal에서 잠시 뺀다). r: 장소의 둘레(지키는 적의 활동 범위) */
+export const SETBACK = { deaths: 2, sec: 600, r: 60, arena: 15 };
 const LATE_BEACONS = [2, 5];
 const BOSS_REGION = { scale: 0, neulbom: 1, minkyu: 2, root: 5 };
 /** 마을 → 그 마을의 쉼터(restSites id). 쉼터가 켜져 있으면 들른 마을이다(전망 지점이 멀리서 드러낸 것은 들른 것이 아니다). */
@@ -117,7 +130,7 @@ export const progressSystem = {
   name: 'progress',
   hudWidget: true,
   _t: 0, _endT: 0, _hintT: 0, _lastTier: 0, _questKey: null, _wKey: '',
-  _goal: null, _goalT: 0, _goalSig: '', _canLv: 0,
+  _goal: null, _goalT: 0, _goalSig: '', _canLv: 0, _restFrom: 0,
 
   init(game) {
     this.game = game;
@@ -127,6 +140,8 @@ export const progressSystem = {
     ev.on('boss:dead', (p) => this._onBossDead(p));
     ev.on('game:play', () => { if (this._hintPending && this.isOpenWorld()) { this._hintPending = false; this.showHint(); } });
     ev.on('rest:discover', () => { this._questKey = null; });
+    ev.on('player:death', (p) => this._onDeath(p));
+    ev.on('weapon:upgrade', () => { const P = isOpen(this.game) && this.game.state.progress; if (P?.setbacks) P.setbacks = {}; });
   },
 
   // ------------------------------------------------------------------ 조회
@@ -192,16 +207,55 @@ export const progressSystem = {
     return c ? { kind: 'boss', text: '뿌리에 도전한다', x: c.x, z: c.z, id: 'root', name: '뿌리' } : null;
   },
   /**
-   * 고른 것이 낡았는지 보는 값: 레벨 업 가능, 레벨, 보스, 봉화, 쉼터, 끝낸 장소.
+   * 고른 것이 낡았는지 보는 값: 올릴 수 있는 단계 수, 레벨, 보스, 봉화, 쉼터, 끝낸 장소, 거듭 쓰러져 미뤄 둔 곳.
    * 걷기만 해도 바뀌는 것(지역·장소의 발견)은 넣지 않는다: 지역 경계를 넘는 순간 2초를 기다리지 않고 목표가 바뀌게 된다.
    */
   _goalState(g) {
     const st = g.state;
     let c = 0, o = 0;
     for (const k in st.pois || {}) { const s = st.pois[k]; if (s?.c) c++; if (s?.o) o++; }
-    return `${this._canLevel() ? 1 : 0}|${st.ripen}|${this.bossesDown()}|${this.beaconsLit()}|${st.rest?.visited?.length | 0}|${c}.${o}`;
+    return `${this._levelsReady()}|${st.ripen}|${this.bossesDown()}|${this.beaconsLit()}|${st.rest?.visited?.length | 0}|${c}.${o}|${this._putOff().join()}`;
   },
   _canLevel() { try { return !!this.game.sys.stats?.canLevelUp?.(); } catch (_) { return false; } },
+  /** 지금 가진 경험치로 올릴 수 있는 단계 수(3까지만 센다). */
+  _levelsReady() {
+    if (!this._canLevel()) return 0;
+    const st = this.game.state;
+    let L = st.ripen || 1, xp = st.essence || 0, n = 0;
+    while (n < 3 && xp >= levelNeed(L)) { xp -= levelNeed(L); L++; n++; }
+    return Math.max(1, n);
+  },
+  // ---- 거듭 쓰러진 자리: state.progress.setbacks = {장소·보스 id: {n 횟수, lv 그때 레벨, t 마지막 때(playTime)}}
+  /** 이 자리는 어느 장소의 둘레인가. 보스전이면 그 보스, 아니면 지금 목표인 장소, 아니면 가장 가까운 장소(끝낸 곳은 빼고). */
+  _placeAt(pos) {
+    const g = this.game, B = g.sys.bosses, G = this._goal;
+    const id = B?.active?.id || (G?.kind === 'boss' ? G.id : null);
+    if (MAIN_BOSSES.includes(id) && !this.bossDown(id)) {
+      let A = null;
+      try { A = B?.arenaOf?.(id) || null; } catch (_) { A = null; }
+      if (A && Math.hypot(A.x - pos.x, A.z - pos.z) <= (A.r || 20) + SETBACK.arena) return id;
+    }
+    let L = [];
+    try { L = g.sys.pois?.list?.() || []; } catch (_) { L = []; }
+    const near = L.filter((P) => !P.cleared).map((P) => ({ id: P.id, d: Math.hypot(P.x - pos.x, P.z - pos.z) })).filter((q) => q.d <= SETBACK.r).sort((a, b) => a.d - b.d);
+    return (near.find((q) => G?.kind === 'poi' && q.id === G.id) || near[0])?.id || null;
+  },
+  _onDeath(p) {
+    const g = this.game, pos = p?.pos || g.player?.pos;
+    if (!isOpen(g) || !pos || g.interior || g.physics?.interior) return;
+    const id = this._placeAt(pos);
+    if (!id) return;
+    const P = this._P(), S = P.setbacks && typeof P.setbacks === 'object' ? P.setbacks : (P.setbacks = {});
+    S[id] = { n: (this._stale(S[id]) ? 0 : S[id].n) + 1, lv: this.level(), t: Math.round(g.state.playTime || 0) };
+  },
+  /** 그 뒤로 레벨이 올랐거나 시간이 지났으면 옛일이다. */
+  _stale(r) { return !r || !(r.n > 0) || this.level() > (r.lv | 0) || (this.game.state.playTime || 0) - (r.t || 0) > SETBACK.sec; },
+  /** 지금은 권하지 않을 곳 [id] */
+  _putOff() {
+    const S = this.game.state?.progress?.setbacks, out = [];
+    if (S && typeof S === 'object') for (const id in S) if (S[id]?.n >= SETBACK.deaths && !this._stale(S[id])) out.push(id);
+    return out;
+  },
   /** 지상의 쉼터 [{id, name, x, z, open, d}] (가까운 순서) */
   _surfaceSites(g) {
     let L = [];
@@ -222,7 +276,7 @@ export const progressSystem = {
     try { region = regionAt(p.x, p.z); } catch (_) { region = -1; }
     try { pois = g.sys.pois?.list?.() || []; } catch (_) { pois = []; }
     pois = pois.map((P) => { let o = !!P.cleared; try { const s = g.sys.pois.state?.(P.id); if (s) o = !!s.o; } catch (_) { /* 상태를 못 읽으면 cleared로 본다 */ } return { ...P, opened: o, d: Math.hypot(P.x - p.x, P.z - p.z) }; });
-    return { g, p, L, region, pois, sites: this._surfaceSites(g), can: this._canLevel(), dist: (x, z) => Math.hypot(x - p.x, z - p.z) };
+    return { g, p, L, region, pois, sites: this._surfaceSites(g), ready: this._levelsReady(), off: this._putOff(), dist: (x, z) => Math.hypot(x - p.x, z - p.z) };
   },
   _mk(kind, id, name, text, at) { return { kind, text, x: at.x, z: at.z, id, name }; },
   _goalPoi(P) {
@@ -238,25 +292,65 @@ export const progressSystem = {
   _villageOf(region) { return MAP_VILLAGES.find((v) => { try { return regionAt(v.x, v.z) === region; } catch (_) { return false; } }) || null; },
   /** 마을에 닿는 자리: 그 마을의 쉼터(다가가면 불이 켜지고, 그러면 들른 것이 된다) */
   _villageSite(C, v) { const s = C.sites.find((q) => q.id === VILLAGE_SITE[v.id]); return s || { id: v.id, x: v.x, z: v.z, open: false }; },
-  _bossReady(C, id) { return !this.bossDown(id) && C.L >= bossLevel(id) - GOAL.bossL && (id !== 'root' || this.abyssOpen()); },
-  _bossLate(C, id) { return this._bossReady(C, id) && C.L >= bossLevel(id) + GOAL.lateL; },
+  _bossReady(C, id) { return !this.bossDown(id) && !C.off.includes(id) && C.L >= bossLevel(id) - GOAL.bossL && (id !== 'root' || this.abyssOpen()); },
+  /** 미뤄 둔 보스의 번호: 먼 장소보다 먼저(3.5), 더 미뤘으면 가까운 장소보다도 먼저(1.5), 아직이면 0 */
+  _bossLate(C, id) { const over = C.L - bossLevel(id); return !this._bossReady(C, id) || over < GOAL.lateL ? 0 : over >= GOAL.overL ? 1.5 : 3.5; },
+  /**
+   * 레벨 업을 권할 쉼터의 목표, 지금은 권하지 않으면 null. o: 레벨 업이 아닌 다른 할 일(없으면 null).
+   * 처음에는 레벨이 빨리 올라, 오를 때마다 켜진 쉼터로 돌려보내면 걷는 시간의 셋 중 하나가 쉼터로 되돌아가는 길이 된다. 그래서
+   *   가까운 새 쉼터가 있으면 그쪽을 고르고(다가가면 켜지고 거기서도 레벨이 오른다), 먼 쉼터는 올릴 것이 쌓였을 때만 권한다.
+   * 권하지 않는 동안에도 HUD의 '쉼터에서 레벨 업' 표시와 한 번 뜨는 알림(_canTick)은 그대로다.
+   */
+  _restGoal(C, o, rank) {
+    if (!C.ready) return null;
+    const lit = C.sites.find((q) => q.open), nu = C.sites.find((q) => !q.open && this.regionLevel(regionAt(q.x, q.z)) <= C.L + GOAL.villageL);
+    const news = nu && (!lit || nu.d < lit.d || (lit.d > REST.near && nu.d <= lit.d + REST.more && C.sites.every((q) => !q.open || Math.hypot(nu.x - q.x, nu.z - q.z) > REST.apart)));
+    const s = news ? nu : lit;
+    if (!s) return null;
+    if (o) {
+      const od = C.dist(o.x, o.z);
+      if (o.kind === 'poi' && od <= REST.hold && s.d > od) return null; // 눈앞의 일부터
+      const extra = s.d + Math.hypot(o.x - s.x, o.z - s.z) - od;
+      const near = s.d <= (s.open ? REST.near : REST.fresh), onWay = extra <= REST.detour;
+      if (C.ready === 1 && !(near && onWay)) return null;
+      if (C.ready === 2 && !near && (rank <= REST.busy || onWay)) return null;
+    }
+    this._restFrom = s.d;
+    return this._mkRest(C, s);
+  },
+  _mkRest(C, s) {
+    if (!s.open) {
+      const v = MAP_VILLAGES.find((q) => VILLAGE_SITE[q.id] === s.id);
+      return this._mk('rest', s.id, s.name, v ? `마을 쉼터에서 레벨을 올린다 (${v.name})` : `새 쉼터에 들러 레벨을 올린다 (${s.name})`, s);
+    }
+    // 켜진 쉼터는 지도에서 눌러 바로 갈 수 있다(싸우는 중만 아니면). 멀 때는 그 길을 알려 준다
+    const k = keyOf(this.game, 'map'), go = s.d > REST.tail && typeof this.game.sys.restSites?.fastTravel === 'function';
+    return this._mk('rest', s.id, s.name, `쉼터에서 레벨을 올린다 (${s.name})${go ? ` · 지도${k ? `(${k})` : ''}에서 누르면 바로 간다` : ''}`, s);
+  },
   /** 앞 번호부터 훑어 처음 맞는 것 [번호, 목표]. 아무것도 없으면 null(섬에 남은 일이 없다). */
   _bestGoal(C) {
+    let o = this._nextBest(C);
+    // 거듭 쓰러져 미뤄 둔 곳뿐이면(남은 것이 없거나 레벨에 벅찬 것뿐이면) 그대로 그곳을 준다
+    if (C.off.length && (!o || o[0] >= 10)) o = this._nextBest({ ...C, off: [] }) || o;
+    const r = this._restGoal(C, o && o[1], o && o[0]);
+    return r ? [1, r] : o;
+  },
+  /** 레벨 업 다음의 것들(번호 2부터). */
+  _nextBest(C) {
     const { L } = C;
-    // 1 레벨 업
-    if (C.can) { const s = C.sites.find((q) => q.open); if (s) return [1, this._mk('rest', s.id, s.name, `쉼터에서 레벨을 올린다 (${s.name})`, s)]; }
     // 활공해야 닿는 장소는 걸어서 닿는 장소가 없을 때만
-    const left = C.pois.filter((P) => !P.cleared).sort((a, b) => (a.glide ? 1 : 0) - (b.glide ? 1 : 0) || a.d - b.d);
+    const left = C.pois.filter((P) => !P.cleared && !C.off.includes(P.id)).sort((a, b) => (a.glide ? 1 : 0) - (b.glide ? 1 : 0) || a.d - b.d);
     const easy = left.filter((P) => P.level <= L + GOAL.poiL);
-    // 2 가까운 장소
+    // 3.5 미뤄 둔 보스(오래 미뤘으면 여기서 먼저 고른다)
+    const late = MAIN_BOSSES.find((id) => this._bossLate(C, id)), ln = late ? this._bossLate(C, late) : 0;
+    if (ln === 1.5) return [ln, this._goalBoss(late)];
+    // 2 가까운 장소, 3 지금 지역의 마을(바로 앞까지 왔으면 더 먼 장소로 돌려세우지 않는다)
     const a = easy.find((P) => P.d <= GOAL.near);
-    if (a) return [2, this._goalPoi(a)];
-    // 3 지금 지역의 마을
     const v = C.region >= 0 && this.regionLevel(C.region) <= L + GOAL.villageL ? this._villageOf(C.region) : null;
-    if (v) { const s = this._villageSite(C, v); if (!s.open) return [3, this._goalVillage(v, s)]; }
-    // 3.5 미뤄 둔 보스
-    const late = MAIN_BOSSES.find((id) => this._bossLate(C, id));
-    if (late) return [3.5, this._goalBoss(late)];
+    const vs = v ? this._villageSite(C, v) : null, vg = vs && !vs.open ? this._goalVillage(v, vs) : null;
+    if (a && !(vg && C.dist(vs.x, vs.z) < a.d)) return [2, this._goalPoi(a)];
+    if (vg) return [a ? 2 : 3, vg];
+    if (late) return [ln, this._goalBoss(late)];
     // 4 조금 먼 장소
     const b = easy.find((P) => P.d <= GOAL.far);
     if (b) return [4, this._goalPoi(b)];
@@ -281,14 +375,18 @@ export const progressSystem = {
     if (far) return [8, this._goalBoss(far)];
     if (easy.length) return [9, this._goalPoi(easy[0])];
     // 10 남은 것 중 가장 쉬운 것
-    const rest = [...left.map((P) => ({ lv: P.level, d: P.d, P })), ...MAIN_BOSSES.filter((id) => !this.bossDown(id) && (id !== 'root' || this.abyssOpen())).map((id) => ({ lv: bossLevel(id), d: 1e6, id }))].sort((x, y) => x.lv - y.lv || x.d - y.d)[0];
+    const rest = [...left.map((P) => ({ lv: P.level, d: P.d, P })), ...MAIN_BOSSES.filter((id) => !this.bossDown(id) && !C.off.includes(id) && (id !== 'root' || this.abyssOpen())).map((id) => ({ lv: bossLevel(id), d: 1e6, id }))].sort((x, y) => x.lv - y.lv || x.d - y.d)[0];
     return rest ? [10, rest.P ? this._goalPoi(rest.P) : this._goalBoss(rest.id)] : null;
   },
   _goalVillage(v, s) { return this._mk('village', v.id, v.name, `마을에 들른다 (${v.name}) · 쉼터와 게시판이 있다`, s); },
   /** 지금 목표를 그대로 둘 때의 번호와 새로 쓴 글. 끝났거나 너무 멀어졌으면 null. */
   _keepGoal(C, G) {
     const d = C.dist(G.x, G.z), F = C.g.state.flags || {};
-    if (G.kind === 'rest') return C.can && C.sites.some((s) => s.id === G.id && s.open) ? [1, G] : null;
+    if (G.kind === 'rest') { // 등을 돌리고 멀어진 사람을 따라가지 않는다(세 단계부터는 그대로 둔다)
+      const s = C.ready && C.sites.find((q) => q.id === G.id);
+      return s && (C.ready >= 3 || s.d <= Math.max(s.open ? REST.near : REST.fresh, this._restFrom || 0) + REST.keep) ? [1, this._mkRest(C, s)] : null;
+    }
+    if (C.off.includes(G.id)) return null;
     if (G.kind === 'poi') {
       const P = C.pois.find((q) => q.id === G.id);
       if (!P || (P.cleared && (P.opened || d > GOAL.keepOpen))) return null; // 지키는 적만 쓰러뜨린 상자는 열 때까지(멀어지면 놓아준다)
@@ -296,9 +394,9 @@ export const progressSystem = {
     }
     if (G.kind === 'village') {
       const v = MAP_VILLAGES.find((q) => q.id === G.id), s = v && this._villageSite(C, v);
-      return s && !s.open && (d <= GOAL.keepArea || this._villageOf(C.region) === v) ? [3, G] : null;
+      return s && !s.open && (d <= GOAL.keepArea || this._villageOf(C.region) === v) ? [d <= GOAL.near ? 2 : 3, G] : null;
     }
-    if (G.kind === 'boss') return this.bossDown(G.id) ? null : [this._bossLate(C, G.id) ? 3.5 : BOSS_REGION[G.id] === C.region || d <= GOAL.keepArea ? 5 : 8, G];
+    if (G.kind === 'boss') return this.bossDown(G.id) ? null : [this._bossLate(C, G.id) || (BOSS_REGION[G.id] === C.region || d <= GOAL.keepArea ? 5 : 8), G];
     if (G.kind === 'beacon') return F[G.id] ? null : [LATE_BEACONS.includes(+G.id.slice(7)) ? 6.5 : 6, G];
     if (G.kind === 'region') return (C.g.state.progress?.regions || []).includes(+G.id.slice(7)) ? null : [7, G];
     return null;
@@ -452,6 +550,7 @@ export const progressSystem = {
     const P = this._P(state);
     this._endT = 0; this._questKey = null; this._wKey = ''; this._lastTier = tierOfState(state);
     this._goal = null; this._goalT = 0;
+    if (isOpen(game) && (!P.setbacks || typeof P.setbacks !== 'object' || Array.isArray(P.setbacks))) P.setbacks = {}; // 거듭 쓰러진 자리: 옛 기록에는 없다
     if (typeof P.graceNight !== 'boolean') P.graceNight = false; // 옛 기록에는 첫 밤 유예가 없다
     this._canLv = (state.essence || 0) >= this.xpNeed() ? state.ripen || 1 : 0; // 불러온 순간 이미 올릴 수 있던 레벨은 다시 알리지 않는다
     this._hideHint();
