@@ -223,7 +223,7 @@ const { contractsSystem: CT, OPEN_CURSE_RESTS } = await import('../src/systems/c
 const { restSitesSystem: RS, untilHour, REST_UNTIL, SMITH_SITES_OPEN, SHOP_VILLAGE_OPEN, SITES } = await import('../src/systems/restSites.js');
 const { tierFrom } = await import('../src/systems/progress.js');
 const { WEAPONS } = await import('../src/data/weapons.js');
-const { ARMOR, CHARMS, LAMPS } = await import('../src/data/items.js');
+const { ARMOR, CHARMS, LAMPS, NATIVE_SHOP } = await import('../src/data/items.js');
 const { EventBus } = await import('../src/core/events.js');
 const { mulberry32 } = await import('../src/core/noise.js');
 globalThis.document = { createElement: (x) => new El(x), createTextNode: (x) => ({ t: x }), body: new El('body'), head: null, documentElement: new El('html'), addEventListener() {}, getElementById: () => null };
@@ -320,11 +320,15 @@ await t('shops: 빈울 counter and workbench only in open mode, previews before 
   const card = g.modal.all().find((e) => e.has('tw-good') && e.textContent.includes('굽은 낫'));
   assert.ok(card.all().some((e) => e.has('tw-delta') && /공격력 \d+ → \d+/.test(e.textContent)), '사기 전에 비교가 보인다: ' + card.textContent);
   card.btn(/사기/).click(); assert.ok(g.state.gear.weapons.some((w) => w.id === 'sickle') && g.state.salt === 0);
+  // 진열 순서: 남는 물건(무기·부적) → 쓰고 없어지는 것 → 이미 가진 것 → 부적 조각
+  const L = I.shopList('native', 'binul'), kinds = L.map((e) => (e.kind === 'shard' ? 3 : e.reason === 'owned' ? 2 : ['consumable', 'mat'].includes(e.kind) ? 1 : 0));
+  assert.deepEqual(kinds, kinds.slice().sort((a, b) => a - b), L.map((e) => e.key).join()); assert.ok(kinds[0] === 0 && L.find((e) => e.id === 'sickle').reason === 'owned');
   const s = openGame('story'); s.sys.villages = vill; SC._registerShops();
   const st = (x) => s.its.find((i) => i.pos().x === x);
   assert.ok(!st(4).enabled() && !st(5).enabled() && !st(1).enabled() && !st(3).enabled(), '이야기 모드: 화 번호 조건 그대로');
   s.state.chapter = 5; assert.ok(st(1).enabled() && st(3).enabled() && !st(4).enabled());
   assert.ok(I.shopList('native', 'yeommak').every((e) => !e.key.startsWith('ow_')));
+  assert.deepEqual(I.shopList('native', 'yeommak').map((e) => e.key), NATIVE_SHOP.filter((e) => !e.village || e.village === 'yeommak').map((e) => e.key), '이야기 모드의 진열 순서는 표 그대로');
 });
 await t('gear screen: weapon comparison, weight line and lamp buttons (open), old rows in story', () => {
   const g = openGame(); g.state.gear.weapons.push({ id: 'axe', lv: 0 }); g.state.gear.owned.lamps = ['old', 'saltlamp', 'keeper']; g.state.gear.owned.armor.push('miner');

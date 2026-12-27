@@ -1112,7 +1112,11 @@ export const itemsSystem = {
       if (e.kind === 'consumable' && e.id === 'flaskShard' && st.items.flaskMax >= FLASK_MAX) reason = 'full';
       return { key: e.key, kind: e.kind, id: e.id, name, desc, price: { salt: price }, can: !reason, reason };
     });
-    return isOpen(g) && village === SHARD_SHOP.village ? list.concat(this._shardGoods()) : list;
+    if (!isOpen(g)) return list;
+    // 자유 탐험: 한 번 사면 남는 것(무기·방어구·등불·부적)을 위에, 쓰고 없어지는 것은 그 아래, 이미 가진 것은 맨 아래에 둔다.
+    const place = (e) => (e.reason === 'owned' ? 2 : e.kind === 'consumable' || e.kind === 'mat' ? 1 : 0);
+    list.sort((a, b) => place(a) - place(b));
+    return village === SHARD_SHOP.village ? list.concat(this._shardGoods()) : list;
   },
   /** 빈울의 부적 조각: 가진 부적 가운데 아직 3단계가 아닌 것. 한 번 쉴 때마다 합쳐서 perRest개까지 판다. left = 이번에 더 살 수 있는 수. */
   _shardGoods() {
