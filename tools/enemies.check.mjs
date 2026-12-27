@@ -1796,5 +1796,38 @@ section('연출가 멈춤 · 미리 준비');
   events.emit = emit0; E.despawnAll();
 }
 
+section('뒷발질 · 벽 · 이어지는 조준');
+{
+  const DT = 1 / 60, { x: HX, z: HZ } = flatSite, mode0 = game.state.mode, combat0 = game.sys.combat, rig0 = game.rig, gy = (x, z) => physics.groundAt(x, z, 9999).y;
+  E.spawning = false; game.sys.director = undefined; let got = [];
+  game.sys.combat = { hitPlayer(e, atk) { got.push(atk.id); return { result: 'hit' }; } };
+  const reset = (mode) => { E.despawnAll(); E._endFight(); E.tokens.clear(); game.state.mode = mode; got = []; p.pos.set(HX, gy(HX, HZ), HZ); p.vel.set(0, 0, 0); p.setState('idle'); p.hp = p.hpMax; p.iframe = 0; };
+  /** 상대가 e의 yaw에서 side(라디안)만큼 돈 쪽 d m에 서 있을 때 a로 한 번 친다. walk: 예비동작 동안 옆으로 걷는 속도 */
+  const strike = (mode, kind, aid, side, d, { col = null, walk = 0 } = {}) => {
+    reset(mode); const c = col && physics.addCollider({ y: gy(HX, HZ) + 1.5, hy: 1.5, hx: 3, hz: 0.15, type: 'box', x: HX, z: HZ + d / 2, ...col });
+    const e = E.spawn(kind, HX, HZ + d, { aggro: true, noBurrow: true, affixes: false, yaw: Math.PI - side }); E.update(0, game); e.pos.set(HX, gy(HX, HZ + d), HZ + d); e.yaw = Math.PI - side; e.token = true; E.tokens.holders.add(e); E._startAttack(e, e.def.attackById[aid]); let warned = -1, at = -1;
+    for (let t = 0; t < 1.2 && e.attack; t += DT) { if (walk) { p.pos.x += walk * DT; p.vel.x = walk; } if (warned < 0 && e.warned !== false && e.atkT >= e.flashAt) warned = t; E.update(DT, game); if (at < 0 && got.length) at = t; }
+    if (c) physics.removeCollider(c); return { hit: got.length, lead: at - warned };
+  };
+  for (const mode of ['open', 'story']) {
+    const back = strike(mode, 'deer', 'kick', Math.PI, 1.9), front = [0, 0.6, -0.6].map((s) => strike(mode, 'deer', 'gore', s, 1.7).hit);
+    ok(back.hit === 1 && back.lead >= 0.36, `${mode}: 사슴의 뒷발질은 뒤에 선 사람을 맞힌다 (신호 뒤 ${back.lead.toFixed(2)}초)`);
+    ok(strike(mode, 'deer', 'kick', Math.PI, 1.9, { walk: 2 }).hit === 1 && strike(mode, 'deer', 'kick', Math.PI, 3.6).hit === 0, `${mode}: 천천히 걸어서는 벗어나지 못하고, 물러나 있으면 맞지 않는다`);
+    ok(front[0] === 1, `${mode}: 앞의 공격은 그대로`);
+    { reset(mode); const e = E.spawn('deer', HX, HZ + 1.8, { aggro: true, noBurrow: true, affixes: false, yaw: Math.PI }); E.update(0, game); ok(E._inAttack(e, e.def.attackById.kick, { x: e.pos.x, y: e.pos.y, z: e.pos.z + 1.8 }, 0.4) && !E._inAttack(e, e.def.attackById.kick, { x: e.pos.x, y: e.pos.y, z: e.pos.z - 1.8 }, 0.4), `${mode}: 뒷발질은 등 쪽에만 닿는다`); }
+    // 벽: 막힌 벽 너머로는 닿지 않는다. 낮은 울타리·기둥 옆·지붕 밑·움직이는 것은 막지 않는다
+    ok(strike(mode, 'shell', 'slash1', 0, 1.7).hit === 1 && strike(mode, 'shell', 'slash1', 0, 1.7, { col: {} }).hit === 0, `${mode}: 벽 너머로 베지 못한다`);
+    const lost = Object.entries({ fence: { y: gy(HX, HZ) + 0.4, hy: 0.4 }, post: { type: 'cyl', x: HX + 0.1, r: 0.12, y0: gy(HX, HZ), y1: gy(HX, HZ) + 4 }, corner: { x: HX + 3.2 }, roof: { y: gy(HX, HZ) + 3, hy: 0.4, hz: 2, walkable: false }, moving: { moving: true } }).filter(([, col]) => strike(mode, 'shell', 'slash1', 0, 1.7, { col }).hit !== 1).map(([k]) => k);
+    ok(!lost.length, `${mode}: 낮은 울타리·기둥·모서리·지붕·움직이는 것은 막지 않는다 ${lost.join()}`);
+  }
+  // 이어지는 조준: 가까이에서 덤비는, 화면 안의 적만
+  reset('open'); game.rig = { ...rig0, viewYaw: () => 0 }; p.yaw = 0;
+  const put = (dx, dz, o = {}) => { const e = E.spawn('shell', HX + dx, HZ + dz, { aggro: true, noBurrow: true, affixes: false, ...o }); e.active = true; return e; };
+  const cur = put(0, 2), far = put(1, 13), behind = put(0, -4), calm = put(-1, 4, { aggro: false }), nextTo = () => E.nextAttacker(cur, p.pos);
+  ok(!calm.aggro && nextTo() === null, '먼 적 · 등 뒤의 적 · 덤비지 않는 적으로는 옮겨 가지 않는다');
+  const a = put(-1.5, 6), b = put(1.5, 4); calm.aggro = false; ok(nextTo() === b, '둘이면 가까운 쪽'); b.passive = true; ok(nextTo() === a, '싸울 뜻이 없는 것은 빼고'); a.hidden = true; ok(nextTo() === null, '땅속에 있는 것도 빼고'); void far; void behind;
+  E.despawnAll(); game.sys.combat = combat0; game.state.mode = mode0; game.rig = rig0; E.spawning = true;
+}
+
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

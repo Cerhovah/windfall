@@ -10,6 +10,9 @@ import { heartBpm } from '../src/systems/playerFx.js';
 import { Avatar, mergeParts } from '../src/player/avatar.js';
 import { FxPool, weaponFxSystem } from '../src/systems/weaponFx.js';
 import { WEAPONS } from '../src/data/weapons.js';
+import { CameraRig } from '../src/player/camera.js';
+import { bake, height, normal } from '../src/world/heightfield.js';
+import { physics } from '../src/world/physicsWorld.js';
 
 let fails = 0, passes = 0;
 const ok = (c, msg) => { if (c) { passes++; if (process.env.VERBOSE) console.log('ok  ', msg); } else { fails++; console.error('FAIL', msg); } };
@@ -284,6 +287,56 @@ for (const [id, W] of Object.entries(WEAPONS)) {
     const lk = mk('pipe', [e]).w; lk.lockTarget = e; lk.yaw = -2;
     lk.input.attackLPressed = true; run(lk, DT * 2);
     ok(Math.abs(lk.yaw - 0.7) < 0.02 && lk.attack.target === e, 'locked attack snaps to the lock target');
+  }
+  // slopes: the same swing hits the same way when the target stands lower or higher, and never somebody at the foot of a cliff
+  {
+    const go = (id, mv, dy, d, wall = null) => {
+      const e = foe(0, d), { w, game } = mk(id, [e]); game.physics = physics; combatSystem.init(game); game.sys.combat = combatSystem; e.pos.y = dy; e.height = 0.9; // as low as a crab
+      if (wall) physics.addCollider(wall);
+      if (mv === 'run') { w.state = 'move'; w.speed = 6.8; w._startAttack('light'); } else w.input[{ light: 'attackLPressed', heavy: 'attackHPressed', skill: 'skillPressed' }[mv]] = true;
+      let lean = 0, off = 0;
+      run(w, 1.6, () => { combatSystem.fixed(DT, game); e.pos.set(0, dy, d); w.pos.x = 0; w.pos.z = Math.min(w.pos.z, d - 0.9); const s = w.weaponSeg, level = s.hitTip || s.tip; if (s.active) { off = Math.max(off, s.tip.distanceTo(level)); lean = Math.min(lean, s.tip.y - level.y); } });
+      if (wall) physics.removeCollider(wall);
+      return { n: e.hits.length, key: e.hits.map((h) => h.dmg + '/' + h.poiseDmg).join(), lean, off };
+    };
+    const miss = [], cliff = []; let flatOff = 0, low = 0;
+    for (const id of Object.keys(WEAPONS)) for (const mv of ['light', 'heavy', 'run', 'skill']) {
+      const flat = go(id, mv, 0, 1.5); flatOff = Math.max(flatOff, flat.off); if (!flat.n) miss.push(`${id} ${mv} level`);
+      for (const deg of [-25, -14, 14, 25]) { const r = go(id, mv, Math.tan(deg * Math.PI / 180) * 1.5, 1.5); if (r.key !== flat.key) miss.push(`${id} ${mv} ${deg} deg (${r.key} / ${flat.key})`); }
+      for (const dy of mv === 'light' || mv === 'run' ? [-2.4, 3.2] : [-2.4]) if (go(id, mv, dy, 1.5).n) cliff.push(`${id} ${mv} ${dy} m`);
+      if (id === 'spear' && mv === 'light') low = go(id, mv, -0.7, 1.5).lean;
+    }
+    ok(!miss.length, 'every weapon, attack and skill hits 14 and 25 deg downhill and uphill exactly as on level ground: ' + miss.join(', '));
+    ok(!cliff.length, 'nobody 2.4 m below is hit (nor 3.2 m above by a level swing): ' + cliff.join(', '));
+    ok(flatOff === 0 && low < -0.3, `the drawn swing leans down to a lower target (${low.toFixed(2)} m at the tip) and is the level one on level ground`);
+    // walls: no blow through a wall, but over a fence, past a post and round a corner as before
+    const box = (o) => ({ type: 'box', x: 0, y: 1.5, z: 0.75, hx: 3, hy: 1.5, hz: 0.15, ...o });
+    ok(!go('pipe', 'light', 0, 1.5, box({})).n && !go('spear', 'light', 0, 1.5, box({})).n && !go('mace', 'heavy', 0, 1.5, box({})).n, 'a 3 m wall between the two stops the blow');
+    const pass = { fence: box({ y: 0.4, hy: 0.4 }), post: { type: 'cyl', x: 0.1, z: 0.75, r: 0.12, y0: 0, y1: 4 }, corner: box({ x: 3.2 }), roof: box({ y: 3, hy: 0.4, hz: 2 }), floor: box({ y: -0.1, hy: 0.1, hz: 3 }), lift: box({ moving: true }) };
+    const lost = Object.entries(pass).filter(([, c]) => go('pipe', 'light', 0, 1.5, c).key !== go('pipe', 'light', 0, 1.5).key).map(([k]) => k);
+    ok(!lost.length, 'a low fence, a post, a corner, a roof, a floor and a moving body do not: ' + lost.join(', '));
+  }
+  // flask: a press during a stagger or a swing is used at the first free moment, once, and never in the middle of something
+  {
+    const drink = (setup, at, sec = 1.2) => { const { w, log, game } = mk(); let left = 3; game.sys.items.consumeFlask = () => { if (!left) return false; left--; return true; }; w.hp = 40; setup(w); const seen = []; run(w, sec, (t) => { for (const a of [].concat(at)) if (Math.abs(t - a) < DT / 2) w.input.flaskPressed = true; if (w.state !== seen.at(-1)) seen.push(w.state); }); return { w, seen, used: 3 - left, n: names(log, 'player:flask').length }; };
+    const st = drink((w) => { w.stunT = 0.45; w.setState('hitstun'); }, 0.12);
+    ok(st.used === 1 && st.seen.join().replace(/idle,/g, '').startsWith('hitstun,flask'), 'pressed 0.33 s before the stagger ends: drunk the moment it ends (' + st.seen.join() + ')');
+    const sw = drink((w) => { w.input.attackLPressed = true; }, 0.3);
+    ok(sw.used === 1 && sw.seen.join().replace(/idle,/g, '') === 'attack,flask', 'pressed during a swing: drunk after it, not instead of it (' + sw.seen.join() + ')');
+    ok(drink((w) => { w.input.attackLPressed = true; }, 0.02).used === 0, 'a press long before the end of the swing is forgotten');
+    ok(drink(() => {}, [0.05, 0.2, 0.4, 0.6, 0.8]).used === 1, 'mashing the key drinks one flask, not two');
+    ok(drink((w) => { w.pos.y = 6; w.setState('air'); }, 0.05, 1.5).used === 0, 'not in the air');
+    ok(drink((w) => { w.stunT = 0.3; w.setState('hitstun'); run(w, 0.05, () => { w.input.flaskPressed = true; }); w.input.dodgePressed = true; }, 9, 0.5).used === 0, 'a later key press replaces it');
+    ok(drink((w) => { w.exhaustT = 1; }, 0.05).used === 1, 'an exhausted player can drink');
+  }
+  // open world: the lock moves on to the next attacker when its enemy goes down
+  {
+    const go = (mode, next) => { const a = foe(0, 3), b = foe(1, 4), c = mk('pipe', [a, b]), { w, game } = c; game.state.mode = mode; game.sys.enemies.findLockTarget = () => (a.alive ? a : b); game.sys.enemies.nextAttacker = (cur) => (next && cur === a ? b : null); w.input.lockPressed = true; run(w, 0.1); a.alive = false; run(w, 0.05); return { w, a, b, c }; };
+    const o = go('open', true);
+    ok(o.w.lockTarget === o.b && names(o.c.log, 'player:lock').at(-1)[1].target === o.b, 'the lock moves to the next attacker');
+    o.w.input.lockPressed = true; run(o.w, 0.1); ok(o.w.lockTarget === o.b, 'the key pressed at that moment does not let go of it');
+    run(o.w, 0.8); o.w.input.lockPressed = true; run(o.w, 0.05); ok(o.w.lockTarget === null, 'later the key releases as always');
+    ok(go('open', false).w.lockTarget === null && go('story', true).w.lockTarget === null, 'nobody near: released; story mode: released as before');
   }
   // just dodge -> slow motion, events, counter bonus on the next hit
   {
@@ -773,6 +826,42 @@ for (const [id, W] of Object.entries(WEAPONS)) {
     const dur = (m) => m.windup + m.active + m.recovery;
     ok(dur(WEAPONS.axe.light[0]) > dur(WEAPONS.pipe.light[0]) * 1.6 && dur(WEAPONS.axe.heavy) > dur(WEAPONS.pipe.heavy) * 1.25 && WEAPONS.axe.lightCommit, 'axe is slow and committed (not a faster pipe)');
   }
+}
+
+// ---- on the real terrain (last: the checks above need flat ground)
+bake();
+{
+  const DT = 1 / 120, steepY = Math.cos(TUNING.walk.blockSlopeDeg * Math.PI / 180);
+  const mk = () => { const w = new Walker({ emit() {}, on() {} }); w.game = { frame: 0, mode: 'play', player: w, state: { mode: 'open', gear: { weapons: [{ id: 'pipe', lv: 0 }] } }, sys: { items: { currentWeaponId: () => 'pipe' } }, settings: {}, hitstop() {}, audio: { sfx() {} }, rig: null }; w.abilities.cloak = true; return w; };
+  // foot of a wall: jumping works, climbing the wall by jumping does not
+  const spots = [[-760, 432], [564, -292], [-489, -304], [-16, -672]], held = [], climbed = [];
+  for (const [x, z] of spots) for (const glide of [false, true]) {
+    let yaw = null; for (let d = 0.5; yaw == null && d <= 8; d += 0.5) for (let k = 0; k < 16; k++) { const q = normal(x + Math.sin(k * 0.3927) * d, z + Math.cos(k * 0.3927) * d, 1.5); if (q.y < steepY - 0.02 && height(x + Math.sin(k * 0.3927) * d, z + Math.cos(k * 0.3927) * d) > height(x, z) + 0.8) { yaw = Math.atan2(-q.x, -q.z); break; } }
+    const w = mk(); w.teleport(x, undefined, z, yaw); w.input.camYaw = yaw; let jumps = 0, tries = 0, foot = w.pos.y, up = 0, air = false;
+    for (let i = 0; i < 20 / DT; i++) {
+      const g = w.state === 'idle' || w.state === 'move'; w.input.move.y = 1; w.stamina = 100; w.hp = w.hpMax;
+      if (i > 240 && i % 36 === 0) { if (g) tries++; w.input.jumpPressed = g || glide; }
+      w.step(DT); if (w.state === 'air' && !air && w.vel.y > 1) jumps++; air = w.state === 'air';
+      if (w.state === 'idle' || w.state === 'move') { if (normal(w.pos.x, w.pos.z, 1.5).y >= steepY) foot = w.pos.y; else up = Math.max(up, w.pos.y - foot); }
+    }
+    if (jumps < Math.min(5, tries * 0.3)) held.push(`${x},${z} ${jumps}/${tries}`);
+    if (up > 1.6) climbed.push(`${x},${z} ${up.toFixed(1)} m`);
+  }
+  ok(!held.length, 'at the foot of a wall, pushing against it, the hero jumps: ' + held.join(', '));
+  ok(!climbed.length, 'and never gets more than one jump up a slope he cannot walk: ' + climbed.join(', '));
+  // camera: never farther away than its own distance, and the hero stays in the picture
+  const far = [], lost = [], T = new THREE.Vector3(); let turned = 0;
+  for (const [x, z] of [[427.2, -302.7], [410.1, -320.5], [-706.7, 381.8], [696, -190], [724, -200], [471.5, -440], [644, -556], [258, -335], [497, -465], [538, -537], [668, -72], [-600, 225]]) for (let k = 0; k < 8; k++) {
+    const w = mk(), cam = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 3000), rig = new CameraRig(cam), yaw = k * Math.PI / 4 + 0.1; w.teleport(x, undefined, z, yaw); rig.snap(w); rig.freeYaw = yaw;
+    for (let i = 0; i < 90; i++) rig.update(1 / 60, w, null);
+    cam.updateMatrixWorld(); const d = cam.position.distanceTo(w.pos); T.set(w.pos.x, w.pos.y + 1.1, w.pos.z).project(cam);
+    if (d > 6.4) far.push(`${x},${z} yaw ${yaw.toFixed(1)} ${d.toFixed(0)} m`);
+    if (!(T.z < 1 && Math.abs(T.x) < 1 && Math.abs(T.y) < 1)) lost.push(`${x},${z} yaw ${yaw.toFixed(1)}`);
+    if (Math.abs(Math.atan2(Math.sin(rig.viewYaw() - yaw), Math.cos(rig.viewYaw() - yaw))) > 0.35) turned++;
+  }
+  ok(!far.length, 'canyon feet, crevices and flat ground: the camera stays within 6.4 m: ' + far.join(', '));
+  ok(!lost.length, 'and the hero stays in the picture: ' + lost.join(', '));
+  ok(turned === 0, `and "forward" stays forward (${turned} views turned by more than 20 deg)`);
 }
 
 console.log(`combat-core: ${passes} passed, ${fails} failed`);
