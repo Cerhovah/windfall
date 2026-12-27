@@ -6,6 +6,32 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// ---- 야영지 비용(따로 띄운 프로세스에서 돈다: 굽지 않은 평지, 이 파일의 콜라이더 없음). openpace.sim 의 싸움에 두 가지를 더한다:
+//   플레이어가 가까운 적에게 걸어 붙고(멀리서 던지는 적이 끝나지 않는다), 튕겨 나간 경직에서 깨어난다. 쓰러지지 않게 체력을 크게 두고 받은 피해를 168(레벨 9)로 나눈다.
+//   쓰러지면 거기서 피해가 끊겨, 빨리 죽는 구성이 싸게 나온다.
+if (process.argv.includes('--camps')) {
+  const { run } = await import('./openpace.sim.mjs');
+  const { enemiesSystem: E } = await import('../src/systems/enemies.js');
+  const { POI_BY_ID: T, POI_RULES: R0 } = await import('../src/data/pois.js');
+  const step = E.update;
+  E.update = function (dt, g) {
+    const p = g.player;
+    if (p.state === 'hitstun' || p.state === 'knockdown') { p.stunT -= dt; if (!(p.stunT > 0)) p.state = 'idle'; }
+    if (p.state === 'idle') {
+      let b = null; for (const e of E.list) if (e.alive && !e.hidden && (!b || e.dist < b.dist)) b = e;
+      if (b && b.dist > 2.6) { const d = Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) || 1; p.pos.x += (b.pos.x - p.pos.x) / d * 5 * dt; p.pos.z += (b.pos.z - p.pos.z) / d * 5 * dt; p.pos.y = g.physics.groundAt(p.pos.x, p.pos.z, p.pos.y + 3).y; }
+    }
+    return step.call(this, dt, g);
+  };
+  const HP = 168, seeds = Array.from({ length: 32 }, (_, i) => 11 + i * 13);
+  const cost = (foes, elite) => { // 레벨 9: 체력 108 + 10 × 6, 0.8초마다 50, 닿는 공격의 35%를 맞는다
+    const rs = seeds.map((s) => run({ mode: 'open', level: 9, foes: [...foes.map(([k, n]) => [k, n, { region: 2 }]), [elite[0], 1, { region: 2, affixes: elite[1], levelMul: 1.25, leader: true, hpx: R0.campEliteHp }]], hpx: R0.campHp, hp: 20000, hit: 0.35, dmg: 28 * 1.78, flasks: 0, max: 240 }, s));
+    return { cost: rs.reduce((a, r) => a + r.taken, 0) / rs.length / HP, hits: rs.reduce((a, r) => a + r.hits, 0) / rs.length, open: rs.filter((r) => r.t > 239).length };
+  };
+  const OLD = { camp06: [[['shell', 3], ['chaff', 2]], ['hunter', ['sturdy']]], camp07: [[['mole', 2], ['shell', 2]], ['shell', ['plate']]] }; // 79f175d 의 구성
+  console.log(JSON.stringify(Object.fromEntries(Object.entries(OLD).map(([id, o]) => [id, { old: cost(...o), now: cost(T[id].foes, T[id].elite) }]))));
+  process.exit(0);
+}
 const ctx = new Proxy({}, {
   get: (t, k) => (k in t ? t[k] : (k === 'createLinearGradient' || k === 'createRadialGradient') ? () => ({ addColorStop() {} }) : () => {}),
   set: (t, k, v) => { t[k] = v; return true; },
@@ -97,6 +123,18 @@ section('장소 표: 생성기와 같은가 · 접사 · 야영지 구성');
     for (const [k, n] of P.foes) xp += n * scaleStats(ENEMIES[k], P.region, 0, 1, 1, true).essence;
     ok(Math.abs(xp / OLD_XP[P.id] - 1) <= 0.05, `${P.id}: 적 경험치 ${OLD_XP[P.id]} → ${xp}`);
   }
+}
+
+// ---------------------------------------------------------------- 야영지 비용
+section('야영지 비용: 고원의 두 야영지가 옛 구성보다 비싸지 않다');
+{
+  const C = JSON.parse(execFileSync(process.execPath, ['--import', path.join(ROOT, 'tools/_nocss.mjs'), fileURLToPath(import.meta.url), '--camps'], { cwd: ROOT, encoding: 'utf8' }).trim().split('\n').pop());
+  const pc = (v) => Math.round(v * 100) + '%';
+  for (const [id, c] of Object.entries(C)) console.log(`  ${id}: 치우는 데 드는 체력(방어 없이) 옛 구성 ${pc(c.old.cost)} → ${pc(c.now.cost)}, 맞은 수 ${c.old.hits.toFixed(1)} → ${c.now.hits.toFixed(1)}`);
+  ok(Object.values(C).every((c) => c.old.open === 0 && c.now.open === 0), '모든 싸움이 끝까지 간다');
+  // 껍데기 병사를 뺀 까닭: 토박이 셋에 병사와 쭉정이 하나씩이면 옛 구성의 88~95%, 병사 대신 쭉정이면 70~75%다(흔들림 ±5%). 0.85는 그 사이에 둔 선이다.
+  ok(C.camp06.now.cost <= C.camp06.old.cost * 0.85, `서쪽 고원 야영지: 옛 구성의 ${pc(C.camp06.now.cost / C.camp06.old.cost)}`);
+  ok(C.camp07.now.cost <= C.camp07.old.cost, `벼랑 위 야영지: 옛 구성의 ${pc(C.camp07.now.cost / C.camp07.old.cost)}`);
 }
 
 // ---------------------------------------------------------------- 빛기둥
