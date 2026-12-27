@@ -117,8 +117,10 @@ section('장소 표: 생성기와 같은가 · 접사 · 야영지 구성');
   }
   ok(POI_BY_ID.boss03.boss.affixes.join() === 'swift,sturdy' && POI_BY_ID.boss05.boss.affixes.join() === 'command,plate' && POI_BY_ID.boss06.boss.affixes.join() === 'plate,volatile', '숨은 우두머리 셋의 새 접사');
   // 토박이 절반 이상. 적에게서 얻는 경험치는 바꾸기 전 구성과 5% 안쪽(바꾸기 전 값을 그대로 적어 둔다).
-  // camp06만 25%: 한 대에 체력의 절반을 넘게 깎던 우두머리 사냥꾼을 무리의 하나로 내렸다(경험치 360 → 192).
-  const XP_TOL = { camp06: 0.25 };
+  // 네 곳은 더 줄어도 된다: 한 대에 체력의 절반을 넘게 깎던 우두머리 사냥꾼을 무리의 하나로 내렸다(사냥꾼 경험치 360 → 192).
+  // 닿는 공격의 25%를 맞고 물병 넷을 든 권장 레벨이 서른두 판에 쓰러진 횟수: camp04 19 → 0, camp06 19 → 2, camp11 29 → 4, camp12 29 → 8.
+  const XP_TOL = { camp04: 0.3, camp06: 0.25, camp11: 0.3, camp12: 0.3 };
+  ok(POIS.every((q) => q.type !== 'camp' || q.elite[0] !== 'hunter'), '야영지의 우두머리는 사냥꾼이 아니다');
   const OLD_XP = { camp01: 164, camp02: 125, camp03: 215, camp04: 515, camp05: 239, camp06: 525, camp07: 250, camp08: 212, camp09: 322, camp10: 326, camp11: 689, camp12: 831 };
   for (const P of POIS.filter((q) => q.type === 'camp')) {
     const own = (k) => D.NATIVE_KINDS[P.region].includes(k), all = P.foes.reduce((a, f) => a + f[1], 0), nat = P.foes.reduce((a, f) => a + (own(f[0]) ? f[1] : 0), 0);
