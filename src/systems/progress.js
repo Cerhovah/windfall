@@ -171,7 +171,7 @@ export const progressSystem = {
     ev.on('poi:trial', (p) => this._onTrial(p));
     ev.on('enemy:dead', (p) => this._onTrialKill(p));
     ev.on('player:death', (p) => this._onDeath(p));
-    ev.on('weapon:upgrade', () => { const P = isOpen(this.game) && this.game.state.progress; if (P?.setbacks) P.setbacks = {}; });
+    ev.on('weapon:upgrade', () => { const P = isOpen(this.game) && this.game.state.progress; for (const id in P?.setbacks || {}) if (!P.setbacks[id]?.way) delete P.setbacks[id]; }); // 길이 없어 미룬 곳은 무기로 열리지 않는다
   },
 
   // ------------------------------------------------------------------ 조회
@@ -417,13 +417,15 @@ export const progressSystem = {
   _villageOf(region) { return MAP_VILLAGES.find((v) => { try { return regionAt(v.x, v.z) === region; } catch (_) { return false; } }) || null; },
   /** 마을에 닿는 자리: 그 마을의 쉼터(다가가면 불이 켜지고, 그러면 들른 것이 된다) */
   _villageSite(C, v) { const s = C.sites.find((q) => q.id === VILLAGE_SITE[v.id]); return s || { id: v.id, x: v.x, z: v.z, open: false }; },
-  /** 아직 가 보지 않은 지역인가. 가장자리를 스치기만 했으면(마을 쉼터가 꺼져 있고 끝낸 장소가 없다) 가 본 것으로 치지 않는다. 지금 서 있는 지역은 그 마을과 장소가 앞 번호에서 맡는다(kept: 가는 중이면 그대로 둔다). */
+  /** 아직 자리 잡지 않은 지역인가: 가 보지 않았거나, 마을이 있는데 그 지역의 쉼터를 하나도 켜지 않았다(가장자리를 스치거나 장소 하나만 끝낸 지역). 지금 서 있는 지역은 그 마을과 장소가 앞 번호에서 맡는다(kept: 가는 중이면 그대로 둔다). 마을로 가 보려다 막혀 미뤄 두었으면 아니다. */
   _newRegion(C, id, kept = false) {
-    if (!(C.g.state.progress?.regions || []).includes(id)) return true;
-    if (id === C.region && !kept) return false;
     const v = this._villageOf(id), s = v && this._villageSite(C, v);
-    return !!s && !s.open && !C.pois.some((P) => P.region === id && P.cleared);
+    if (s && (C.off.includes(v.id) || C.off.includes('rest.' + s.id))) return false;
+    if (!this._knownRegion(C, id)) return true;
+    if (id === C.region && !kept) return false;
+    return !!s && !C.sites.some((q) => q.open && regionAt(q.x, q.z) === id);
   },
+  _knownRegion(C, id) { return (C.g.state.progress?.regions || []).includes(id); },
   _bossReady(C, id) { return !this.bossDown(id) && !C.off.includes(id) && C.L >= bossLevel(id) - GOAL.bossL && (id !== 'root' || this.abyssOpen()); },
   /** 미뤄 둔 보스의 번호: 먼 장소보다 먼저(3.5), 더 미뤘으면 가까운 장소보다도 먼저(1.5), 아직이면 0 */
   _bossLate(C, id) { const over = C.L - bossLevel(id); return !this._bossReady(C, id) || over < GOAL.lateL ? 0 : over >= GOAL.overL ? 1.5 : 3.5; },
@@ -435,9 +437,9 @@ export const progressSystem = {
    */
   _restGoal(C, o, rank) {
     if (C.hurt) { // 병도 체력도 없다: 쉼터부터(눈앞의 상자나 전망은 마저 본다). 켜진 쉼터보다 가까운 새 쉼터가 걸어서 fresh의 1.4배 안에 있으면 그쪽(다가가면 켜진다)
-      const lit = C.sites.find((q) => q.open), nu = C.sites.find((q) => !q.open && q.d <= REST.fresh * 1.4 && !(C.to(q.x, q.z).foot === Infinity) && !C.off.includes('rest.' + q.id) && this.regionLevel(regionAt(q.x, q.z)) <= C.L + GOAL.villageL);
-      if (nu && !(lit && lit.d <= nu.d)) { this._restFrom = nu.d; return this._mkRest(C, nu); }
-      const h = lit, P = o?.kind === 'poi' && C.pois.find((q) => q.id === o.id), safe = P && P.d <= REST.hold && (P.cleared || P.type === 'vista' || P.type === 'chest');
+      const P = o?.kind === 'poi' && C.pois.find((q) => q.id === o.id), safe = P && P.d <= REST.hold && (P.cleared || P.type === 'vista' || P.type === 'chest');
+      const h = C.sites.find((q) => q.open), nu = C.sites.find((q) => q.d <= REST.fresh * 1.4 && this._freshWay(C, q) && this.regionLevel(regionAt(q.x, q.z)) <= C.L + GOAL.villageL);
+      if (nu && !safe && !(h && h.d <= nu.d)) { this._restFrom = nu.d; return this._mkRest(C, nu); }
       if (h && (h.d <= REST.hurt * (this._goal?.hurt ? 1.3 : 1) || typeof C.g.sys.restSites?.fastTravel === 'function') && !safe) { this._restFrom = h.d; return this._mkRest(C, h); }
     }
     const s = C.ready ? this._restSite(C) : null;
@@ -447,6 +449,9 @@ export const progressSystem = {
       if (o.kind === 'poi' && od <= REST.hold && s.d > od) return null; // 눈앞의 일부터
       const so = f < Infinity ? f : Math.hypot(o.x - s.x, o.z - s.z), near = s.d <= (s.open ? REST.near : REST.fresh), extra = s.d + so - od, onWay = extra <= REST.detour;
       if ((C.ready < 3 || od <= REST.ahead) && o.kind === 'village' && s.id !== VILLAGE_SITE[o.id] && extra > REST.hold) return null; // 가고 있는 마을에도 쉼터가 있다
+      // 이 지역의 새 마을이 멀지 않으면, 그 사이의 장소를 먼저 권하는 동안에도 되돌아가지 않는다(가는 길의 상자 때문에 첫 마을 앞에서 등을 돌렸다)
+      const v = s.open && s.d > REST.near && C.region >= 0 ? this._villageOf(C.region) : null, vs = v && !C.off.includes(v.id) ? this._villageSite(C, v) : null;
+      if (vs && vs.id !== s.id && this._freshWay(C, vs) && this.regionLevel(C.region) <= C.L + GOAL.villageL && C.to(vs.x, vs.z).d <= REST.ahead) return null;
       if (C.ready === 1 && !(near && onWay)) return null;
       if (!near) {
         // 둘이 쌓였고 쉼터가 다음 할 일보다 가까우면 거기부터(길을 너무 많이 되짚지는 않는다). 가는 길에 들르게 되는 쉼터는 가까워진 다음에
@@ -459,6 +464,8 @@ export const progressSystem = {
     this._restFrom = s.d;
     return this._mkRest(C, s);
   },
+  /** 아직 켜지 않은 쉼터로 걸어갈 수 있는가(길이 없거나, 가 보려다 막혀 미뤄 두었으면 아니다) */
+  _freshWay(C, s) { return !s.open && C.to(s.x, s.z).foot !== Infinity && !C.off.includes('rest.' + s.id); },
   /** 벼랑이나 물을 크게 돌아가야 닿는가 */
   _behind(C, s) { return s.d - C.dist(s.x, s.z) > ROUTE.more; },
   /**
@@ -523,12 +530,13 @@ export const progressSystem = {
       .map((q) => ({ q, late: this._beaconLate(C, q) ? 1 : 0, d: C.to(q.x, q.z).d })).sort((x, y) => x.late - y.late || x.d - y.d)[0];
     // 7 새 지역. 봉화가 선 지역보다 쉬운 새 지역이 있으면 그쪽부터(레벨 7에게 권장 10~14인 숲의 봉화를 먼저 권해, 4~8인 해안을 건너뛰었다)
     const R = REGIONS.filter((r) => this._newRegion(C, r.id) && !C.off.includes('region.' + r.id) && this.regionLevel(r.id) <= L + GOAL.regionL).sort((x, y) => this.regionLevel(x.id) - this.regionLevel(y.id))[0];
-    const bl = be ? this.regionLevel(regionAt(be.q.x, be.q.z)) : 0;
-    if (be && !(R && this.regionLevel(R.id) < bl)) return [be.late ? 6.5 : 6, this._mk('beacon', 'beacon.' + be.q.n, be.q.name, `봉화에 불을 붙인다 (${be.q.name})${bl > L ? ` · 권장 레벨 ${bl}` : ''}${be.late ? ` · ${GLIDE_TAIL}` : ''}`, be.q)];
+    // 그 지역에 선 먼 봉화보다도 그 지역의 마을이 먼저다. 활공해야 닿는 봉화는 새 지역보다도 뒤다
+    const br = be ? regionAt(be.q.x, be.q.z) : -1, bl = be ? this.regionLevel(br) : 0;
+    if (be && !(R && (this.regionLevel(R.id) < bl || (R.id === br && be.d > GOAL.far) || (be.late && be.d > GOAL.far)))) return [be.late ? 6.5 : 6, this._mk('beacon', 'beacon.' + be.q.n, be.q.name, `봉화에 불을 붙인다 (${be.q.name})${bl > L ? ` · 권장 레벨 ${bl}` : ''}${be.late ? ` · ${GLIDE_TAIL}` : ''}`, be.q)];
     if (R) {
       const rv = this._villageOf(R.id);
       const at = rv ? this._villageSite(C, rv) : C.sites.find((s) => s.id === RIM_SITE) || { x: R.center[0], z: R.center[1] };
-      return [7, this._mk('region', 'region.' + R.id, R.name, `새 지역에 가 본다 (${R.name}) · 권장 레벨 ${this.regionLevel(R.id)}`, at)];
+      return [7, this._mk('region', 'region.' + R.id, R.name, `${this._knownRegion(C, R.id) ? '덜 둘러본 지역에 간다' : '새 지역에 가 본다'} (${R.name}) · 권장 레벨 ${this.regionLevel(R.id)}`, at)];
     }
     // 8 다른 지역의 보스, 9 먼 장소
     const far = MAIN_BOSSES.find((id) => this._bossReady(C, id));
@@ -574,7 +582,10 @@ export const progressSystem = {
   _keepGoal(C, G) {
     const d = C.dist(G.x, G.z), F = C.g.state.flags || {};
     if (G.kind === 'board' || G.kind === 'smith') { const w = this._visitGoal(C); return w && w[1].kind === G.kind && w[1].id === G.id ? w : null; }
-    if (G.kind === 'rest' && G.hurt) { const s = C.hurt && C.sites.find((q) => q.id === G.id); return s ? [1, this._mkRest(C, s)] : null; }
+    if (G.kind === 'rest' && G.hurt) { // 켜지 않은 쉼터는 갈 수 있고, 켜진 것이 더 가까워지지 않은 동안만
+      const s = C.hurt && C.sites.find((q) => q.id === G.id), lit = s && !s.open && C.sites.find((q) => q.open);
+      return s && (s.open || (this._freshWay(C, s) && !(lit && lit.d < s.d - REST.swap))) ? [1, this._mkRest(C, s)] : null;
+    }
     if (G.kind === 'rest') { // 등을 돌리고 멀어진 사람을 따라가지 않는다(세 단계부터는 그대로 둔다). 걷다가 훨씬 가까운 쉼터가 생기면 그쪽으로 바꾼다
       const s = C.ready && C.sites.find((q) => q.id === G.id), n = s && this._restSite(C);
       if (n && n.id !== s.id && (n.d < s.d - REST.swap || (!s.open && (this._behind(C, s) || C.off.includes('rest.' + s.id))))) return null;
@@ -907,7 +918,7 @@ export const progressSystem = {
     }
     const note = document.createElement('div'); note.className = 'ow-end-note'; note.textContent = '다음 회차는 쉼터 메뉴에서도 시작할 수 있다.';
     panel.append(h2, sub, rows, credit, btns, note);
-    close = g.ui.openModal(panel, { escClose: false });
+    close = g.ui.openModal(panel, { escClose: false, keys: true });
   },
 
   // ------------------------------------------------------------------ 조작 안내 3줄

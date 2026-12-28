@@ -1187,20 +1187,19 @@ export const statsSystem = {
           root.appendChild(h('div.wf-line.wf-dim', { style: { margin: '10px 0 2px' } }, `최대 체력 ${this.derived.hpMax} → ${this.derived.hpMax - RIPEN_HP_COST}. 영구 적용. ${Math.floor(RIPEN_HP_CAP / RIPEN_HP_COST)}번까지만 낼 수 있다.`));
           root.appendChild(h('div.wf-line.wf-dim', { style: { margin: '0 0 10px' } }, `받은 포인트를 지구에 넣어도 체력은 +8이다. 결국 체력에서 ${RIPEN_HP_COST - 8}만큼 손해를 보는 선택이고, 그 값으로 기억과 이름을 지킨다.`));
         }
-        // 쭉정이 전직(GDD 10.6): 해금 후 흰 등의 숙성 화면에서 제안, 9화 이후 2클릭 확정
+        // 쭉정이 전직(GDD 10.6): 해금 후 흰 등의 숙성 화면에서 제안, 9화 이후 되묻고 확정
         if (g.flag('husk.unlocked') && !st.flags['husk.job']) {
           root.appendChild(h('div.wf-rule'));
           const okHusk = this.canTakeHusk();
           root.appendChild(h('div.wf-line.wf-warn', {}, okHusk ? '[경고] 분류 재검토 대상. 쭉정이로 남을 수 있습니다.' : `[경고] 분류 재검토 대상. ${HUSK_CONFIRM_CHAPTER}화 이후 확정 가능.`));
           root.appendChild(h('div.wf-line.wf-dim', {}, '숙성 영구 불가 · 당도 획득 −60% · 마름 스킬 사용 불가 · 마름 알림 차단 · 당도 −30. 되돌릴 수 없음.'));
           root.appendChild(h('div.wf-row', {},
-            h('button.wf-btn', { class: ui.huskArm ? 'wf-btn on' : 'wf-btn', disabled: !okHusk, onclick: () => {
-              if (!ui.huskArm) { ui.huskArm = performance.now(); render(); return; }
-              if (performance.now() - ui.huskArm < 1000) return; // 두 번 누르기: 되돌릴 수 없는 선택이다
-              ui.huskArm = false;
+            h('button.wf-btn', { disabled: !okHusk, onclick: async () => {
+              const S = g.sys.screens;
+              if (S?.confirm && !await S.confirm({ text: '쭉정이로 남는다. 되돌릴 수 없다.', fine: '숙성 영구 불가 · 당도 획득 −60% · 마름 스킬 사용 불가 · 당도 −30', yes: '쭉정이로 남는다', no: '취소', danger: true })) return;
+              if (!root.isConnected && 'isConnected' in root) return; // 묻는 사이에 창이 닫혔다
               if (this.takeHuskJob()) close(); else render();
-            } }, ui.huskArm ? '확정: 쭉정이로 남는다' : '쭉정이로 남기'),
-            ui.huskArm ? h('button.wf-btn', { onclick: () => { ui.huskArm = false; render(); } }, '취소') : null));
+            } }, '쭉정이로 남기')));
         }
         root.appendChild(h('div.wf-rule'));
         const ready = can && (ui.cost === 'hp' ? hpOk : !!ui.sel);

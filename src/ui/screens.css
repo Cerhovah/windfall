@@ -103,7 +103,8 @@
 
 /* dialogs */
 .tw-dialog:focus { outline: none; }
-.tw-dialog { padding: 1.2em 1.4em; width: min(460px, 92vw); text-align: center; }
+.tw-dialog { padding: 1.2em 1.4em; width: min(460px, 92vw); max-height: 96vh; overflow-y: auto; text-align: center; }
+@media (max-height: 420px) { .tw-dialog { padding: .6em 1em; } .tw-dlg-text { line-height: 1.35; } .tw-dlg-btns { margin-top: .5em; } .tw-dlg-btns .btn { padding-block: .3em; } }
 .tw-dialog.sys { border-color: var(--tw-sysline); background: rgba(8, 10, 16, .95); font-family: var(--mono); color: var(--tw-sys); }
 .tw-dlg-text { white-space: pre-line; margin: .3em 0 .6em; line-height: 1.6; }
 .tw-dlg-btns { display: flex; gap: .6em; justify-content: center; margin-top: .9em; }
@@ -168,7 +169,7 @@
 .tw-map-label b { font-size: .86em; font-weight: 600; }
 .tw-map-label i { font-style: normal; font-family: var(--sans, inherit); font-size: .66em; letter-spacing: .04em; color: #d8cfb8; }
 .tw-map-label.unk { color: rgba(214, 208, 196, .5); }
-.tw-map-go { position: absolute; z-index: 5; transform: translate(-50%, calc(-100% - 11px)); padding: .12em .5em; background: rgba(14, 13, 12, .9); border: 1px solid #8a7440; color: #ffe2a0; font-size: .86em; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.tw-map-go { position: absolute; z-index: 6; transform: translateX(-50%); padding: .12em .5em; background: rgba(14, 13, 12, .9); border: 1px solid #8a7440; color: #ffe2a0; font-size: .86em; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .tw-map-label.unk i { color: rgba(214, 208, 196, .45); }
 .tw-map-ic { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; line-height: 1; cursor: default; }
 .tw-map-ic span { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: rgba(14, 13, 12, .82); border: 1.5px solid var(--c, #c9c3b8); color: var(--c, #e9e4d8); font-size: 11px; box-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
@@ -290,7 +291,7 @@
 .wf-card { border: 1px solid rgba(143, 166, 200, .5); background: rgba(8, 10, 16, .86); padding: .8em; font-family: var(--mono); color: var(--tw-sys); font-size: .8em; line-height: 1.7; align-self: start; }
 .wf-card svg { width: 100%; height: auto; display: block; margin-bottom: .6em; background: #0c0d10; border: 1px solid rgba(143, 166, 200, .25); }
 .wf-small { font-size: .74em; color: var(--tw-faint); margin-top: .8em; font-family: var(--mono); }
-.wf-slots { width: min(520px, 94vw); padding: 1.2em 1.3em; }
+.wf-slots { width: min(520px, 94vw); max-height: 96vh; overflow-y: auto; padding: 1.2em 1.3em; }
 .wf-slot { display: flex; width: 100%; justify-content: space-between; align-items: center; margin-bottom: .45em; text-align: left; }
 .wf-slot .meta { color: var(--tw-faint); font-size: .8em; }
 

@@ -1360,6 +1360,7 @@ async function runEnding(S, id) {
     // 마지막 쉼터도 지상으로: 끝난 뒤 처음 쓰러지면 심연 바닥에서 깨어났다
     const RS = g.sys.restSites, last = RS?.lastSite?.();
     if (g.state.rest && (!last || last.interior != null)) { RS?.discover?.('yeommak'); g.state.rest.last = 'yeommak'; }
+    if (g.state.rest) g.state.rest.homed = true; // restSites._initRest: 옛 기록만 옮긴다
   }
   await C.blackout(0, 2);
   if (g.mode === 'play') g.save();

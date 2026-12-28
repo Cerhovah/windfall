@@ -223,9 +223,12 @@ section('다음 할 일 표(레벨 1 · 3 · 5 · 8 · 12)');
   ok(G.kind === 'region' && G.id === 'region.1', 'only its edge touched (village lamp dark, no place done): still the coast — ' + show(G));
   st().rest.visited.push('yeommak');
   G = goalAt(START.x, START.z);
+  ok(G.kind === 'region' && G.id === 'region.2' && /^새 지역에 가 본다/.test(G.text), 'then the next region (7): its village before the far beacon that stands in it — ' + show(G));
+  st().rest.visited.push('smithy'); st().progress.regions = [0, 1, 2];
+  G = goalAt(START.x, START.z);
   ok(G.kind === 'beacon' && G.id === 'beacon.3' && / · 권장 레벨 7/.test(G.text), 'then beacon 3 (beacon 2 is nearer in level but can only be glided to), with its level — ' + show(G));
   for (const n of [1, 3, 4]) st().flags['beacon.' + n] = true;
-  st().ripen = 12; st().progress.bosses.neulbom = 1; st().progress.regions = [0, 1, 2, 3, 4];
+  st().ripen = 12; st().progress.bosses.neulbom = 1; st().progress.regions = [0, 1, 2, 3, 4]; st().rest.visited.push('moss', 'icecamp');
   done(...POIS.map((P) => P.id));
   G = goalAt(START.x, START.z);
   ok(G.kind === 'beacon' && ['beacon.2', 'beacon.5'].includes(G.id) && /활공으로 닿는다$/.test(G.text), 'beacons 2 and 5 come last and say how: ' + show(G));
@@ -400,6 +403,7 @@ section('같은 자리에서 두 번 쓰러지면 잠시 미뤄 둔다');
   const two = () => { setup(); die(B1.x, B1.z); die(B1.x, B1.z); };
   two(); ok(goalAt(B1.x + 90, B1.z).id !== 'boss01', 'set aside'); st().ripen++; ok(goalAt().id === 'boss01', 'a level later it is back');
   two(); events.emit('weapon:upgrade', { idx: 0, id: 'pipe', lv: 1 }); ok(goalAt(B1.x + 90, B1.z).id === 'boss01', 'after a weapon upgrade too');
+  st().progress.setbacks = { a: { n: 2, lv: 1, t: 0 }, b: { n: 2, lv: 1, t: 0, way: 2 } }; events.emit('weapon:upgrade', { idx: 0, id: 'pipe', lv: 1 }); ok(!st().progress.setbacks.a && st().progress.setbacks.b?.way === 2, 'but it does not open a way: what was put off for want of one stays'); st().progress.setbacks = {};
   two(); st().playTime += SETBACK.sec - 5; ok(goalAt(B1.x + 90, B1.z).id !== 'boss01', 'not before ten minutes'); st().playTime += 10; ok(goalAt().id === 'boss01', 'and after ten minutes');
   die(B1.x, B1.z); ok(goalAt(B1.x + 90, B1.z).id === 'boss01', 'an old count starts over');
   // deaths elsewhere are not counted here, two different places are not one
@@ -571,6 +575,22 @@ section('쉼이 먼저인 때');
   st().items.flask = 3; p.hp = p.hpMax;
   // three levels waiting, the first village straight ahead: no turning back
   { const B = restSitesSystem.site('binul'); fresh(1); done(...POIS.filter((P) => P.region === 0).map((P) => P.id)); const x = B.x + 200, z = B.z - 200; know(x, z); st().essence = 9999; PR._goal = null; PR._goalT = 0; G = PR.nextGoal(); ok(G.kind === 'village' && G.id === 'binul', 'three levels waiting, 280 m from the first village: on to the village — ' + show(G)); st().essence = 0; }
+  // the reported spot on the way to the first village: levels waiting, a chest on the way comes within 250 m. Never back to the lamp, whatever comes up on the way
+  for (const lv of [2, 3, 4]) { const many = (n) => { let q = 0; for (let i = 0; i < n; i++) q += levelNeed(1 + i); return q; }, B = restSitesSystem.site('binul'); fresh(1); done('chest01', 'vista01'); const xp = many(lv), back = new Set(), seq = []; let left = 0; PR._goal = null; know(-222, 534); st().essence = xp; PR._goalT = 0;
+    for (let i = 0; i <= 30; i++) { p.pos.set(-222 + (B.x + 222) * i / 30, 5, 534 + (B.z - 534) * i / 30); if (i % 6 === 0) { PR._way.at = null; PR._way.flush(p.pos, PR._spots(game), PR._points(game)); } if (Math.hypot(B.x - p.pos.x, B.z - p.pos.z) < 28) break; PR._goalT = 0; const N = PR.nextGoal(); if (seq[seq.length - 1] !== N.id) seq.push(N.id); if (N.id === 'first' && Math.hypot(START.x - p.pos.x, START.z - p.pos.z) > REST.near) { back.add(i); left++; } }
+    ok(!left, `${lv} levels waiting, from (-222, 534) to 빈울: ${seq.join(' → ')}` + (left ? ` — back to the lamp at step ${[...back].join()}` : '')); }
+  // hurt: the unlit lamp is let go when a lit one is nearer, when there is no way, and when it was put off; the chest in front of him is opened first
+  { const M = restSitesSystem.site('moss'), F1 = restSitesSystem.site('first'), low = () => { p.hp = p.hpMax * 0.4; }, next = () => { low(); PR._goalT = 0; return PR.nextGoal(); };
+    fresh(8); st().rest.visited = ['first']; st().items.flask = 0; know(-541, -308); let N = next(); const at0 = N.id; st().progress.setbacks = { 'rest.moss': { n: 2, lv: 8, t: 0, way: 1 } }; N = next(); const off = N.id; st().progress.setbacks = {}; PR._goal = null; N = next(); know(-541, -308); N = next(); place(F1.x + 2, F1.z); N = next(); const lit = N.id;
+    ok(at0 === 'moss' && off !== 'moss' && lit === 'first', `hurt near 이끼사원 (${at0}); put off: ${off}; beside the lit lamp: ${lit}`); void M;
+    fresh(11); st().rest.visited = ['first']; st().items.flask = 0; const C = PID.chest10; for (const b of MAIN_BOSSES) st().progress.bosses[b] = 1; st().pois.chest10 = { d: true }; p.hp = p.hpMax; know(C.x + 6, C.z + 4); st().pois.chest10 = { d: true, c: true }; N = next(); ok(N.id === 'chest10', 'hurt, beside an unlocked chest: the chest first — ' + show(N)); }
+  st().items.flask = 3; p.hp = p.hpMax;
+  // regions touched only at the edge
+  { const field = () => { fresh(7); done(...POIS.filter((P) => P.region === 0).map((P) => P.id)); st().rest.visited.push('binul'); st().progress.bosses.scale = 1; st().flags['beacon.1'] = true; st().progress.regions = [0, 1]; };
+    field(); done('shrine02'); G = know(-540, 560); ok(G.kind === 'region' && G.id === 'region.1' && /덜 둘러본 지역/.test(G.text), 'one place done on the coast, no lamp lit there: still the coast — ' + show(G));
+    PR._goalT = 0; ok(PR.nextGoal().id === 'region.1', 'and it stays');
+    for (const id of ['yeommak', 'rest.yeommak']) { field(); st().progress.setbacks = { [id]: { n: 2, lv: 7, t: 0, way: 1 } }; G = know(-540, 560); ok(!(G.x === restSitesSystem.site('yeommak').x && G.z === restSitesSystem.site('yeommak').z), `its village put off for want of a way (${id}): not back as a region — ` + show(G)); }
+    fresh(1); st().rest.visited.push('yeommak'); st().progress.regions = [0, 1]; G = goalAt(638, 698); ok(!/지역/.test(G.text), 'level 1 on the coast, the first lamp lit: the field is not a new region — ' + show(G)); }
   // the boss of this region is ready: no chest of another region that is only near by the map
   { fresh(9); st().progress.bosses.scale = 1; st().rest.visited.push('binul', 'yeommak'); done(...POIS.filter((P) => P.region === 1 || P.level <= 7).map((P) => P.id)); const A = BOSSES.neulbom.open.arena; G = know(A.x + A.r + 30, A.z); ok(G.kind === 'boss' && G.id === 'neulbom', 'beside the boss of the region: the boss — ' + show(G)); }
 }

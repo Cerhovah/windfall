@@ -551,7 +551,7 @@ export const restSitesSystem = {
       h('div.sub', {}, open ? '쉬면 체력과 병이 차고, 쓰러뜨린 적이 돌아온다. 죽으면 마지막으로 쉰 쉼터에서 다시 시작한다.'
         : lamp ? byStage(g, ['마름 쉼터입니다. 편히 쉬십시오.', '마름 쉼터. 휴식 허가.', '쉬어라. 익어라.']) : '불이 낮게 타고 있다. 누군가 장작을 아껴 두었다.'),
       list, foot, note);
-    const close = g.ui.openModal(panel, { onClose: () => { this.menu = null; } });
+    const close = g.ui.openModal(panel, { keys: true, onClose: () => { this.menu = null; } });
     this.menu = { S, panel, list, foot, note, close, page: 'main' };
     this._renderMain();
   },
@@ -563,9 +563,13 @@ export const restSitesSystem = {
     M.page = name; M.note.textContent = ''; M.list.scrollTop = 0;
   },
   _back() {
-    return this._btn('돌아가기', '', () => { const M = this.menu; if (!M) return; M.confirmRest = M.confirmEat = M.confirmRespec = M.confirmEcho = false; M.page = ''; this._page('main'); this._renderMain(); });
+    return this._btn('돌아가기', '', () => { const M = this.menu; if (!M) return; M.page = ''; this._page('main'); this._renderMain(); });
   },
-  _fill(items, last) { const M = this.menu; M.list.replaceChildren(...items); M.foot.replaceChildren(last); },
+  _fill(items, last) {
+    const M = this.menu, had = HAS_DOM && !!M.panel?.contains?.(document.activeElement);
+    M.list.replaceChildren(...items); M.foot.replaceChildren(last);
+    if (had) this.game.ui.focusPanel?.(M.panel); // 다시 그리면 눌렀던 단추가 사라진다: 키보드로 이어서 고를 수 있게
+  },
   /** 쉼터에서 연 창을 닫으면 쉼터 메뉴로 돌아온다. */
   _reopen(S) { return () => { if (!this.menu && this.game.mode === 'play' && this._here(S)) this.openMenu(S.id); }; },
 
@@ -581,7 +585,7 @@ export const restSitesSystem = {
     const st = g.state;
     const items = [];
     const fight = !!g.sys.bosses?.active;
-    items.push(this._btn(M.confirmRest ? '그래도 쉰다' : '쉬기', fight && isOpen(g) ? '보스전 중에는 쉴 수 없다' : '', () => this._doRest(), fight));
+    items.push(this._btn('쉬기', fight && isOpen(g) ? '보스전 중에는 쉴 수 없다' : '', () => this._doRest(), fight));
     if (isOpen(g)) { this._renderMainOpen(items, fight); return; }
     if (lamp) {
       if (g.sys.stats?.ripen) items.push(this._btn('숙성', '레벨 업', () => this._handOff(() => g.sys.stats.ripen())));
@@ -589,15 +593,13 @@ export const restSitesSystem = {
       if (C?.openSwap) items.push(this._btn('계약', '', () => this._handOff(() => C.openSwap())));
       else if (C?.sign && C?.list) items.push(this._btn('계약 교체', '진액 200', () => this._renderContracts()));
       if (g.sys.screens?.openShop) items.push(this._btn('마름 상점', '최대 체력', () => this._handOff(() => g.sys.screens.openShop('maleum'))));
-      if (g.sys.abyss?.enterEchoRoom && S.interior == null && ch(g) >= 4) items.push(this._btn(M.confirmEcho ? '이송을 확정한다' : '이송 요청', '', () => {
-        if (M.confirmEcho && !this._again('confirmEcho')) return;
-        if (!M.confirmEcho) { M.confirmEcho = performance.now(); M.note.textContent = '잔향의 방으로 끌려간다. 돌아오는 길은 직접 찾아야 한다.'; this._renderMain(); return; }
-        this._handOff(() => g.sys.abyss.enterEchoRoom({ reason: 'request' }));
+      if (g.sys.abyss?.enterEchoRoom && S.interior == null && ch(g) >= 4) items.push(this._btn('이송 요청', '', async () => {
+        if (await this._ask({ text: '잔향의 방으로 끌려간다. 돌아오는 길은 직접 찾아야 한다.', yes: '이송을 요청한다', danger: true })) this._handOff(() => g.sys.abyss.enterEchoRoom({ reason: 'request' }));
       }));
     } else {
       if (g.sys.stats?.healScar) items.push(this._btn('흉터 치유', '소금 5', () => this._healScar(), saltOf(g) < 5));
       const ate = st.rest.meals?.[S.id] === day;
-      items.push(this._btn(ate ? `밥 — ${S.food} (먹었다)` : (M.confirmEat ? `그래도 먹는다 — ${S.food}` : `밥 — ${S.food}`), '', () => this._eat(), ate));
+      items.push(this._btn(ate ? `밥 — ${S.food} (먹었다)` : `밥 — ${S.food}`, '', () => this._eat(), ate));
       if (!S.fallen) {
         const done = st.rest.ritualDay === day;
         items.push(this._btn(done ? '소금 의식 (오늘은 끝났다)' : (S.priest ? `소금 의식 — ${S.priest}` : '소금 의식'), '소금 40', () => this._ritual(), done || saltOf(g) < 40));
@@ -645,11 +647,11 @@ export const restSitesSystem = {
     if (!lamp) {
       const day = g.sky?.day ?? 1;
       const ate = st.rest.meals?.[S.id] === day;
-      items.push(this._btn(ate ? `밥 — ${S.food} (먹었다)` : (M.confirmEat ? `그래도 먹는다 — ${S.food}` : `밥 — ${S.food}`), '체력 25%', () => this._eat(), ate));
+      items.push(this._btn(ate ? `밥 — ${S.food} (먹었다)` : `밥 — ${S.food}`, '체력 25%', () => this._eat(), ate));
       if (ST?.healScar) items.push(this._btn('흉터 치유', '은화 5', () => this._healScar(), saltOf(g) < 5));
       if (ST?.respecInfo && ST.respec) {
         const R = ST.respecInfo();
-        items.push(this._btn(M.confirmRespec ? `그래도 다시 나눈다 — ${R.points}점` : '능력치 다시 나누기', R.reason === 'none' ? '올린 능력치가 없다' : R.cost ? `은화 ${R.cost}` : '처음 한 번은 무료', () => this._respec(), !R.can));
+        items.push(this._btn('능력치 다시 나누기', R.reason === 'none' ? '올린 능력치가 없다' : R.cost ? `은화 ${R.cost}` : '처음 한 번은 무료', () => this._respec(), !R.can));
       }
       const SC = g.sys.screens;
       if (SMITH_SITES_OPEN.includes(S.id) && SC?.openSmith) items.push(this._btn('대장간', '은화로 강화', () => this._handOff(() => SC.openSmith())));
@@ -708,33 +710,27 @@ export const restSitesSystem = {
   _renderWait() {
     const M = this.menu;
     if (!M) return;
-    if (M.confirmRest) M.page = 'wait'; else this._page('wait'); // 금기 경고는 지우지 않는다
+    this._page('wait');
     const items = [];
     let blood = false;
     for (const [k, U] of Object.entries(REST_UNTIL)) {
       const w = this.waitInfo(k);
       if (w.reason === 'blood') { blood = true; continue; }
-      items.push(this._btn(M.confirmRest ? `그래도 ${U.label.replace('쉬기', '쉰다')}` : U.label, `${w.next ? '다음 날 ' : ''}${U.hour}시 · ${Math.max(1, Math.round(w.hours))}시간`, () => this._doRest(k), !w.ok));
+      items.push(this._btn(U.label, `${w.next ? '다음 날 ' : ''}${U.hour}시 · ${Math.max(1, Math.round(w.hours))}시간`, () => this._doRest(k), !w.ok));
     }
     this._fill(items, this._back());
     if (blood) M.note.textContent = '핏빛 달이 떠 있다. 이 밤이 지나야 시간을 보낼 수 있다. 그냥 쉬는 것은 된다.';
-    else if (!M.confirmRest) M.note.textContent = '쉬기와 같다. 체력과 병이 차고, 쓰러뜨린 적이 돌아온다.';
+    else M.note.textContent = '쉬기와 같다. 체력과 병이 차고, 쓰러뜨린 적이 돌아온다.';
   },
 
-  /** 능력치 다시 나누기(화덕). 한 번 더 눌러 확정하면 점수를 돌려받고 능력치 화면이 열린다. */
-  _respec() {
+  /** 능력치 다시 나누기(화덕). 되묻고 나서 점수를 돌려받고 능력치 화면을 연다. */
+  async _respec() {
     const M = this.menu, g = this.game, ST = g.sys.stats;
     if (!M || !ST?.respec) return;
     const R = ST.respecInfo();
-    if (M.confirmRespec && !this._again('confirmRespec')) return;
-    if (!M.confirmRespec) {
-      M.confirmRespec = performance.now();
-      this._renderMain();
-      M.note.textContent = `올린 능력치 ${R.points}점을 모두 돌려받아 처음부터 다시 나눈다. ${R.cost ? `은화 ${R.cost}이 든다.` : '이번은 무료다. 다음부터는 은화가 든다.'} 레벨과 특기는 그대로다.`;
-      return;
-    }
+    if (!await this._ask({ text: `올린 능력치 ${R.points}점을 모두 돌려받아 처음부터 다시 나눈다.`, fine: `${R.cost ? `은화 ${R.cost}이 든다.` : '이번은 무료다. 다음부터는 은화가 든다.'} 레벨과 특기는 그대로다.`, yes: '다시 나눈다', danger: true })) return;
     const r = ST.respec();
-    if (!r?.ok) { M.confirmRespec = false; M.note.textContent = r?.reason === 'salt' ? '은화가 모자라다.' : '돌려받을 능력치가 없다.'; this._renderMain(); return; }
+    if (!r?.ok) { M.note.textContent = r?.reason === 'salt' ? '은화가 모자라다.' : '돌려받을 능력치가 없다.'; this._renderMain(); return; }
     const S = M.S;
     this._handOff(() => ST.openLevelUp({ onClose: this._reopen(S) }));
   },
@@ -824,15 +820,16 @@ export const restSitesSystem = {
   /** 화면에 적는 키: 바꾼 키를 따른다. */
   _key(action, dflt) { return this.game.keyLabel?.(action) || dflt; },
 
-  /** 다음 회차: 되돌릴 수 없으므로 되묻는 창으로 묻는다(단추가 제자리에서 '확정'으로 바뀌면 두 번 누르기에 저절로 눌린다). */
-  async _askCycle(fine) {
+  /** 이 메뉴의 되묻기: 되묻는 창으로 묻는다(단추가 제자리에서 '확정'으로 바뀌면 두 번 누르기에 저절로 눌린다). true면 그대로 한다. 묻는 사이에 메뉴가 닫혔으면 false. */
+  async _ask(o) {
     const M = this.menu, SC = this.game.sys.screens;
-    if (!M) return;
-    if (SC?.confirm && !await SC.confirm({ text: '다음 회차를 시작한다. 되돌릴 수 없다.', fine, yes: '다음 회차 시작', no: '취소', danger: true })) return;
-    if (this.menu === M) this._handOff(() => this.game.sys.loot.startNextCycle());
+    if (!M || (SC?.confirm && !await SC.confirm({ no: '취소', ...o }))) return false;
+    return this.menu === M;
   },
-  /** 한 번 더 눌러 확정하는 단추(M[k]에 처음 누른 때를 적는다): 곧바로 이어진 누르기는 두 번 누르기로 보고 거른다. true면 확정. */
-  _again(k) { return performance.now() - this.menu[k] > 600; },
+  /** 다음 회차: 되돌릴 수 없다. */
+  async _askCycle(fine) {
+    if (await this._ask({ text: '다음 회차를 시작한다. 되돌릴 수 없다.', fine, yes: '다음 회차 시작', danger: true })) this._handOff(() => this.game.sys.loot.startNextCycle());
+  },
   _handOff(fn) {
     const M = this.menu;
     if (M) M.close();
@@ -842,13 +839,7 @@ export const restSitesSystem = {
   async _doRest(until = null) {
     const M = this.menu;
     if (!M) return;
-    if (M.confirmRest && !this._again('confirmRest')) return;
-    if (M.S.kind === 'lamp' && !M.confirmRest && this._taboo('restLamp')) {
-      M.confirmRest = performance.now();
-      M.note.textContent = '계약의 금기가 손목을 조인다. 흰 등 아래에서 쉬면 금기를 어기게 된다.';
-      if (until) this._renderWait(); else this._renderMain();
-      return;
-    }
+    if (M.S.kind === 'lamp' && this._taboo('restLamp') && !await this._ask({ text: '계약의 금기가 손목을 조인다. 흰 등 아래에서 쉬면 금기를 어기게 된다.', yes: '그래도 쉰다', danger: true })) return;
     const id = M.S.id;
     M.close();
     await this.rest(id, until ? { until } : {});
@@ -865,18 +856,11 @@ export const restSitesSystem = {
     this._renderMain();
   },
 
-  _eat() {
+  async _eat() {
     const M = this.menu, g = this.game;
     if (!M) return;
     const S = M.S, st = g.state;
-    if (M.confirmEat && !this._again('confirmEat')) return;
-    if (!S.fallen && !M.confirmEat && this._taboo('eatNative')) {
-      M.confirmEat = performance.now();
-      M.note.textContent = '계약의 금기가 목을 조인다. 원주민의 밥을 먹으면 금기를 어기게 된다.';
-      this._renderMain();
-      return;
-    }
-    M.confirmEat = false;
+    if (!S.fallen && this._taboo('eatNative') && !await this._ask({ text: '계약의 금기가 목을 조인다. 원주민의 밥을 먹으면 금기를 어기게 된다.', yes: '그래도 먹는다', danger: true })) return;
     if (!st.rest.meals) st.rest.meals = {};
     st.rest.meals[S.id] = g.sky?.day ?? 1;
     const p = g.player;
@@ -971,8 +955,11 @@ export const restSitesSystem = {
     if (!state.rest) state.rest = { last: 'first', visited: [] };
     if (!state.rest.last) state.rest.last = 'first';
     if (!state.rest.visited) state.rest.visited = [];
-    // 이야기의 끝을 본 옛 기록: 마지막 쉼터가 심연 아래로 남아 있으면 끝에서 깨어난 염막으로 옮긴다
-    if (state.mode !== 'open' && state.flags?.['ending.done'] && this.site(state.rest.last)?.interior != null) { state.rest.last = 'yeommak'; if (!state.rest.visited.includes('yeommak')) state.rest.visited.push('yeommak'); }
+    // 이야기의 끝을 본 옛 기록: 마지막 쉼터가 심연 아래로 남아 있으면 끝에서 깨어난 염막으로 옮긴다. 한 번만(homed): 끝을 본 뒤에 다시 내려가 쉰 것은 그대로 둔다
+    if (state.mode !== 'open' && state.flags?.['ending.done'] && !state.rest.homed) {
+      if (this.site(state.rest.last)?.interior != null) { state.rest.last = 'yeommak'; if (!state.rest.visited.includes('yeommak')) state.rest.visited.push('yeommak'); }
+      state.rest.homed = true;
+    }
     this.menu = null; this.resting = false; this._dirty = true;
     const L = this._hearthLook?.[state.mode === 'open' ? 'open' : 'story'];
     if (L) { this.hearthMesh.geometry = L.geometry; this.hearthMesh.material = L.material; }

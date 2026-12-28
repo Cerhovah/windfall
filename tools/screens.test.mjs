@@ -401,18 +401,24 @@ await t('rest sites: smiths, shops, respec and waiting in the open menu; story m
     const M = menu(openGame(), id);
     assert.equal(!!M.list.btn(/대장간/), !!smith, id + ' 대장간'); assert.equal(!!M.list.btn(/^상점/), !!shop, id + ' 상점'); assert.equal(!!M.list.btn(/능력치 다시 나누기/), !!respec, id + ' 능력치'); assert.ok(M.list.btn(/시간 보내기/), id + ' 시간 보내기');
   }
-  // 능력치 다시 나누기: 두 번 눌러야 하고 점수는 그대로 돌아온다
+  // 능력치 다시 나누기: 되묻고, 점수는 그대로 돌아온다
+  let ask = null, yes = false; SC.confirm = async (o) => { ask = o; return yes; };
   let g = openGame(); g.state.stats.str += 4; g.state.ripen = 5; const openLv = ST.openLevelUp; ST.openLevelUp = () => { g.opened = true; }; ST._recompute(g);
-  let M = menu(g, 'moss'); M.list.btn(/능력치 다시 나누기/).click(); assert.equal(g.state.stats.pts | 0, 0, '한 번으로는 바뀌지 않는다'); assert.ok(M.note.textContent.includes('4점') && M.note.textContent.includes('무료'));
-  M.list.btn(/그래도 다시 나눈다/).click(); assert.equal(g.state.stats.pts | 0, 0, '두 번 누르기로는 확정되지 않는다'); M.confirmRespec -= 700;
-  M.list.btn(/그래도 다시 나눈다/).click(); assert.equal(g.state.stats.pts, 4); assert.ok(g.opened); ST.openLevelUp = openLv;
+  let M = menu(g, 'moss'); M.list.btn(/능력치 다시 나누기/).click(); await 0; await 0; await 0; assert.equal(g.state.stats.pts | 0, 0, '취소하면 그대로다'); assert.ok(ask.text.includes('4점') && ask.fine.includes('무료') && RS.menu === M);
+  yes = true; M.list.btn(/능력치 다시 나누기/).click(); await 0; await 0; await 0; await 0; assert.equal(g.state.stats.pts, 4); assert.ok(g.opened); ST.openLevelUp = openLv;
   M = menu(g, 'moss'); assert.ok(M.list.btn(/^레벨 업/).textContent.includes('남은 능력치 점수 4'), '나누다 만 점수는 메뉴에 보인다: ' + M.list.btn(/^레벨 업/).textContent);
+  // 금기를 어기는 밥과 쉬기도 되묻는다. 메뉴가 그사이 닫혔으면 하지 않는다
+  { const g = openGame(), rest0 = RS.rest; let rested = 0; RS.rest = async () => { rested++; }; g.sys.contracts = { ...g.sys.contracts, wouldViolate: () => 'ippalmun', warn() {} }; const tick = async () => { for (let i = 0; i < 6; i++) await 0; };
+    let M = menu(g, 'smithy'); yes = false; ask = null; M.list.btn(/^밥/).click(); await tick(); assert.ok(ask.danger && /금기/.test(ask.text) && !g.state.rest.meals?.smithy, '취소: 먹지 않았다'); yes = true; M.list.btn(/^밥/).click(); await tick(); assert.ok(g.state.rest.meals.smithy);
+    M = menu(g, 'gate'); const lamp = SITES.find((x) => x.id === 'gate').kind === 'lamp'; assert.ok(lamp); yes = false; M.list.btn(/^쉬기/).click(); await tick(); assert.equal(rested, 0); yes = true; M.list.btn(/^쉬기/).click(); await tick(); assert.equal(rested, 1);
+    M = menu(g, 'gate'); SC.confirm = async () => { RS.menu = null; return true; }; M.list.btn(/^쉬기/).click(); await tick(); assert.equal(rested, 1, '묻는 사이에 메뉴가 닫혔다'); RS.rest = rest0; SC.confirm = async (o) => { ask = o; return yes; }; }
   // 다음 회차: 되돌릴 수 없으니 되묻는 창으로 묻는다. 끝을 본 옛 이야기 기록은 심연 아래에서 깨어나지 않는다
-  { const g = openGame(); let started = 0, ask = null, yes = false; g.sys.loot = { canNextCycle: () => true, startNextCycle: () => { started++; } }; SC.confirm = async (o) => { ask = o; return yes; };
+  { const g = openGame(); let started = 0; ask = null; yes = false; g.sys.loot = { canNextCycle: () => true, startNextCycle: () => { started++; } }; SC.confirm = async (o) => { ask = o; return yes; };
     let M = menu(g, 'moss'); M.list.btn(/다음 회차/).click(); M.list.btn(/다음 회차/).click(); await 0; await 0; assert.ok(!started && ask.danger && /처음으로 돌아간다/.test(ask.fine) && RS.menu === M, '취소하면 메뉴가 그대로다');
     yes = true; M.list.btn(/다음 회차/).click(); await 0; await 0; assert.ok(started === 1 && RS.menu === null); SC.confirm = realConfirm;
     const rest = (mode, done, last) => { const st = newState('시험', mode); st.rest = { last, visited: ['first', last] }; if (done) st.flags['ending.done'] = true; RS._initRest(st); return st.rest.last; };
-    assert.deepEqual([rest('story', true, 'b3end'), rest('story', false, 'b3end'), rest('story', true, 'smithy'), rest('open', true, 'b3end')], ['yeommak', 'b3end', 'smithy', 'b3end']); }
+    assert.deepEqual([rest('story', true, 'b3end'), rest('story', false, 'b3end'), rest('story', true, 'smithy'), rest('open', true, 'b3end')], ['yeommak', 'b3end', 'smithy', 'b3end']);
+    { const st = newState('시험', 'story'); st.flags['ending.done'] = true; st.rest = { last: 'b3end', visited: ['first', 'b3end'] }; RS._initRest(st); st.rest.last = 'b3end'; RS._initRest(st); assert.equal(st.rest.last, 'b3end', '끝을 본 뒤에 다시 내려가 쉰 것은 그대로다'); } }
   // 핏빛 달
   g = openGame(); g.sky.hours = 22; g.sky.bloodMoon = true; M = menu(g, 'binul'); M.list.btn(/시간 보내기/).click();
   assert.ok(!M.list.btn(/아침까지/) && !M.list.btn(/해 질 녘까지/) && M.note.textContent.includes('핏빛 달'));
@@ -607,6 +613,23 @@ await t('HUD and photo mode: every weapon has its own icon; chips on paper use a
   const css = await readSrc('src/ui/style.css'), scr = await readSrc('src/ui/screens.css'); assert.ok(/#prompt \{[^}]*word-break: keep-all/.test(css)); assert.ok(/\.tw-pause \{[^}]*overflow-y: auto/.test(scr)); assert.ok(/\.hud\.open \.hud-skill\.maleum[^}]*display: none/.test(css));
   assert.ok(/> \.wf-perks \.wf-perkcell \{[^}]*animation: wfPerkIn/.test(css) && /@keyframes wfPerkIn[^\n]*pointer-events: none/.test(css), '새로 생긴 특기 카드는 잠깐 눌리지 않는다: 단추마다 걸어야 듣는다');
   assert.ok(/\.hud-row\.sugar \.lbl \{[^}]*white-space: nowrap/.test(css), '이야기 모드의 당도 이름표는 글자를 140%로 키워도 한 줄이다');
+});
+
+await t('한 줄 신호의 자리: 다른 글을 비키고, 주인공까지 내려가지 않고, 떠 있는 동안 위로 뛰지 않는다', async () => {
+  const { hudSystem } = await import('../src/ui/hud.js');
+  const box = (l, t, r, b) => ({ left: l, top: t, right: r, bottom: b, width: r - l, height: b - t }), H0 = globalThis.innerHeight; globalThis.innerHeight = 540;
+  const set = (o) => { const cls = new Set(), el = { style: {}, getBoundingClientRect: () => o.cue }, all = { stay: o.stay || [], toast: o.toast || [], soft: o.soft || [] };
+    const wrap = (L) => L.map((q) => ({ getBoundingClientRect: () => q }));
+    const root = { querySelectorAll: (s) => wrap(/ow-row/.test(s) ? [...all.stay, ...(o.quest ? [o.quest] : [])] : /toast/.test(s) ? all.toast : all.soft), querySelector: () => (o.quest ? wrap([o.quest])[0] : null), classList: { toggle: (k, v) => (v ? cls.add(k) : cls.delete(k)), remove: (k) => cls.delete(k) } };
+    const H = Object.assign(Object.create(hudSystem), { cueEl: el, _cue: { dx: 0, y: null }, game: { ui: { root } } });
+    return { H, cls, all, go() { H._placeCue(); const [x, y] = (el.style.translate || '0px 0px').split(' ').map((v) => parseInt(v, 10)); return [x, y || 0]; } }; };
+  let T = set({ cue: box(300, 60, 660, 90), quest: box(700, 60, 940, 200) }); assert.deepEqual(T.go(), [0, 0], '비어 있으면 제자리');
+  T = set({ cue: box(300, 60, 660, 90), stay: [box(20, 80, 400, 100)] }); assert.deepEqual(T.go(), [0, 48], '경험치 줄 아래');
+  T = set({ cue: box(300, 60, 660, 90), quest: box(600, 60, 940, 300) }); assert.deepEqual(T.go(), [-70, 0], '목표 칸이 길면 그 아래가 아니라 왼쪽으로');
+  T = set({ cue: box(300, 60, 660, 90), soft: [box(200, 70, 700, 230)] }); assert.deepEqual(T.go(), [0, 0]); assert.ok(T.cls.has('cue-over'), '아래로 내리면 주인공을 덮는다: 지역 이름을 흐리게 하고 그 위에');
+  T = set({ cue: box(300, 60, 660, 90), toast: [box(300, 60, 660, 100), box(300, 104, 660, 144)] }); const a = T.go(); T.all.toast = [box(300, 60, 660, 100)]; const b = T.go(); T.all.toast = []; const c = T.go(); assert.deepEqual([a, b, c], [[0, 92], [0, 92], [0, 92]], '알림이 하나씩 사라져도 그 자리');
+  for (let i = 0; i < 400; i++) { const q = (n) => 40 + ((i * 7919 + n * 104729) % 460), o = set({ cue: box(300, 60, 660, 100), quest: box(560 + (i % 5) * 40, 60, 940, 100 + q(1)), stay: [box(20, q(2) / 3, 200 + q(3), q(2) / 3 + 20)], toast: [box(300, q(4), 660, q(4) + 40)], soft: [box(200, q(5), 700, q(5) + 60)] }), [, y] = o.go(); assert.ok(100 + y <= 243, `언제나 화면 높이의 45% 위: ${100 + y}`); }
+  globalThis.innerHeight = H0;
 });
 
 console.log(`\n${n} checks passed`);

@@ -284,43 +284,50 @@ export const hudSystem = {
     C.t = o.sec || 3.2; C.pos = o.pos && Number.isFinite(+o.pos.x) && Number.isFinite(+o.pos.z) ? { x: +o.pos.x, z: +o.pos.z } : null;
     C.text = plain(this.game, text); C.shown = null; // 자유 탐험: 다른 알림과 같은 말로
     this.cueEl.className = 'hud-cue on' + (o.tone === 'warn' ? ' warn' : '') + (C.pos ? '' : ' nodir');
-    C.dy = 0; C.placeT = 0;
+    C.dx = 0; C.y = null; C.placeT = 0;
     this._tickCue(0);
   },
-  /** 한 줄 신호가 다른 글(경험치·은화 줄, 목표 칸, 버프, 지역 이름, 첫 조작 안내)을 덮으면 그 아래로 내린다. 글자 크기와 창 크기에 따라 자리가 달라 실제로 재서 정한다. 떠 있는 동안에는 내려가기만 한다. */
+  /**
+   * 한 줄 신호의 자리: 다른 글(경험치·은화 줄, 목표 칸, 버프, 알림, 지역 이름, 첫 조작 안내)을 덮으면 그 아래로 내린다. 글자 크기와 창 크기에 따라 자리가 달라 실제로 재서 정한다.
+   * 주인공이 선 가운데(위에서 45 %)까지는 내려가지 않는다. 자리가 모자라면 목표 칸의 왼쪽으로 비키고, 그래도 모자라면 곧 사라질 지역 이름과 조작 안내 위에 놓고 그쪽을 흐리게 한다(cue-over).
+   * 떠 있는 동안에는 위로 올라가지 않는다(C.y: 놓인 높이): 밑의 글이 하나씩 사라질 때마다 위아래로 뛰었다.
+   */
   _placeCue() {
     const C = this._cue, el = this.cueEl, root = this.game?.ui?.root;
     if (typeof el.getBoundingClientRect !== 'function' || typeof root?.querySelectorAll !== 'function') return;
-    el.style.marginTop = '';
+    el.style.translate = '';
     const r = el.getBoundingClientRect();
     if (!(r.height > 0)) return;
     const boxes = (sel) => [...root.querySelectorAll(sel)].map((q) => q.getBoundingClientRect()).filter((q) => q.width > 0 && q.height > 0);
-    const below = (others) => {
-      let dy = C.dy || 0;
-      for (let i = 0, hit = true; i < 8 && hit; i++) {
-        hit = false;
-        for (const q of others) if (r.left < q.right + 4 && r.right > q.left - 4 && r.top + dy < q.bottom + 4 && r.bottom + dy > q.top - 2) { dy = Math.ceil(q.bottom + 8 - r.top); hit = true; }
-      }
-      return dy;
+    const stay = boxes('.ow-row, .hud-quest, .hud-buffs .bf'), pass = boxes('.toast'), soft = boxes('#banner.show > div, .ow-hint.on');
+    const hits = (q, dx, dy) => r.left + dx < q.right + 4 && r.right + dx > q.left - 4 && r.top + dy < q.bottom + 4 && r.bottom + dy > q.top - 2;
+    const low = (globalThis.innerHeight || 720) * 0.45, from = C.y == null ? 0 : Math.max(0, C.y - r.top);
+    const below = (others, dx) => { // others를 모두 비킨 가장 위의 자리. 없으면 null
+      let dy = from;
+      for (let i = 0; i < 12; i++) { const q = others.find((o) => hits(o, dx, dy)); if (!q) return r.bottom + dy <= low ? dy : null; dy = Math.ceil(q.bottom + 8 - r.top); }
+      return null;
     };
-    const fixed = boxes('.ow-row, .hud-quest, .hud-buffs .bf'), low = (globalThis.innerHeight || 720) * 0.72;
-    let dy = below([...fixed, ...boxes('#banner.show > div, .ow-hint.on')]);
-    if (r.bottom + dy > low) dy = below(fixed); // 자리가 모자란 작은 창: 곧 사라질 글보다 늘 떠 있는 숫자와 목표를 먼저 비킨다
-    if (r.bottom + dy > low) dy = C.dy || 0;
-    C.dy = dy;
-    el.style.marginTop = dy ? `${dy}px` : '';
+    const quest = root.querySelector('.hud-quest')?.getBoundingClientRect(), side = quest?.width > 0 ? Math.floor(quest.left - 10 - r.right) : 0, dxs = [C.dx || 0];
+    if (side < 0 && r.left + side >= 8 && !dxs.includes(side)) dxs.push(side);
+    if (!dxs.includes(0)) dxs.push(0);
+    let at = null;
+    for (const others of [[...stay, ...pass, ...soft], [...stay, ...pass], stay]) { for (const dx of dxs) { const dy = below(others, dx); if (dy != null) { at = [dx, dy]; break; } } if (at) break; }
+    const [dx, dy] = at || [C.dx || 0, from];
+    C.dx = dx; C.y = r.top + dy;
+    el.style.translate = dx || dy ? `${dx}px ${dy}px` : ''; // margin으로 옮기면 남는 너비가 달라져 줄이 다시 접힌다
+    root.classList.toggle('cue-over', soft.some((q) => hits(q, dx, dy)));
   },
-  _clearCue() { if (!this.cueEl) return; this._cue.t = 0; this._cue.last = {}; this.cueEl.className = 'hud-cue'; },
+  _clearCue() { if (!this.cueEl) return; this._cue.t = 0; this._cue.last = {}; this.cueEl.className = 'hud-cue'; this.game?.ui?.root?.classList?.remove('cue-over'); },
   /** 카메라가 보는 쪽 기준 방향 말: 앞 / 오른쪽 / 뒤 / 왼쪽 (+ 화살표 회전) */
   _tickCue(dt) {
     const C = this._cue;
     if (!(C.t > 0)) return;
     C.t -= dt;
-    if (C.t <= 0) { this.cueEl.classList.remove('on'); return; }
+    if (C.t <= 0) { this.cueEl.classList.remove('on'); this.game?.ui?.root?.classList?.remove('cue-over'); return; }
     // the system-line stack ([안내] …) sits in the same slot under the compass: step below it instead of hiding behind it
     // (a line is 16px of padding, border and gap plus about 19px of text, and only the text follows the font size setting)
     const stackN = this.game?.sys?.systemUI?.stackEl?.childElementCount | 0;
-    if (C.stackN !== stackN) { C.stackN = stackN; this.cueEl.style.top = stackN ? `calc(${16 + stackN * 16}px + ${38 + stackN * 19}px * var(--tb, 1))` : ''; }
+    if (C.stackN !== stackN) { C.stackN = stackN; C.placeT = 0; this.cueEl.style.top = stackN ? `calc(${16 + stackN * 16}px + ${38 + stackN * 19}px * var(--tb, 1))` : ''; }
     let word = '';
     if (C.pos && this.game?.player && this.game.camera) {
       const p = this.game.player, dir = this.game.camera.getWorldDirection(this._v);

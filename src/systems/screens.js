@@ -450,8 +450,11 @@ export const screensSystem = {
       let done = false;
       const born = performance.now();
       this._asking = true;
-      const ref = {};
-      const finish = (v) => { if (done) return; done = true; this._asking = false; resolve(v); ref.close && ref.close(); };
+      const ref = {}, ui = this.game.ui;
+      // 묻는 동안 뒤의 창은 눌리지 않는다: 비켜 뜬 창 옆으로 보이는 목록의 빈 칸을 누르면, 물음이 떠 있는 채로 새 게임이 시작됐다
+      const behind = [...(ui.modalLayer?.children || [])].filter((q) => !q.inert);
+      const end = () => { this._asking = false; for (const q of behind) q.inert = false; };
+      const finish = (v) => { if (done) return; done = true; end(); resolve(v); ref.close && ref.close(); if (ui.modalOpen) ui.focusPanel?.(); };
       const noBtn = h('button.btn.ghost', { onclick: () => { sfx(this.game, 'ui'); finish(false); } }, no);
       const wait = danger || sys ? CONFIRM_WAIT : 0;
       const yesBtn = h('button.btn' + (danger ? '.danger' : sys ? '.sys' : '.accent') + (wait ? '.wait' : ''), { onclick: (e) => {
@@ -470,7 +473,8 @@ export const screensSystem = {
         e.preventDefault(); e.stopPropagation();
         (document.activeElement === noBtn ? yesBtn : noBtn).focus();
       });
-      ref.close = this._open(el, { pause: false, onClose: () => { if (!done) { done = true; this._asking = false; resolve(false); } } });
+      ref.close = this._open(el, { pause: false, onClose: () => { if (!done) { done = true; end(); resolve(false); if (ui.modalOpen) ui.focusPanel?.(); } } });
+      for (const q of behind) q.inert = true;
       noBtn.focus?.();
       // '예'가 방금 누른 자리에 놓였으면 창을 그 위로 비켜 띄운다: 아무리 천천히 두 번 눌러도 답이 되지 않는다
       const P = this.game.ui?.pointer, r = P && typeof yesBtn.getBoundingClientRect === 'function' ? yesBtn.getBoundingClientRect() : null;
@@ -1154,11 +1158,11 @@ export const screensSystem = {
       const [x, z] = toWorld(ev), t = travelNear(x, z);
       return t && (!it || it.mark || Math.hypot(t.x - x, t.z - z) < Math.hypot(it.x - x, it.z - z)) ? t : null;
     };
-    const put = (el, x, z, tipText, onClick, mark = false) => {
+    const put = (el, x, z, tipText, onClick, mark = false, own = false) => { // own: 곁에 다른 쉼터가 있어도 제 일을 한다
       const it = { el, x, z, mark };
       items.push(it);
       if (tipText) { el.addEventListener('mouseenter', () => { say(typeof tipText === 'function' ? tipText() : tipText, el); }); el.addEventListener('mouseleave', () => say('')); }
-      if (onClick) el.addEventListener('click', (ev) => { ev.stopPropagation(); if (performance.now() - (V._dragEnd || -1e9) < 250) return; const t = travelAt(ev, it); if (t) t.go(); else onClick(ev); });
+      if (onClick) el.addEventListener('click', (ev) => { ev.stopPropagation(); if (performance.now() - (V._dragEnd || -1e9) < 250) return; const t = own ? null : travelAt(ev, it); if (t) t.go(); else onClick(ev); });
       layer.appendChild(el);
       return el;
     };
@@ -1218,12 +1222,12 @@ export const screensSystem = {
       if (isOpen(game) && s.found && canTravel) under.push({ x: s.x, z: s.z, name: s.name, tip: tipText, go });
     }
     // '다음' 줄이 지도에서 누르라고 한 곳(쉼터·전망 지점): 이름을 적어 준다. 아이콘만으로는 어느 것인지 찾을 수 없다
-    let goSpot = null;
+    let goSpot = null, goEl = null;
     if (isOpen(game) && deep < 0) {
       let G = null;
       try { G = game.settings?.hudNextGoal === false ? null : game.sys.progress?.nextGoal?.() || null; } catch (_) { G = null; }
       const want = G?.travel?.id ?? (G?.kind === 'rest' ? G.id : null), t = want == null ? null : travel.find((q) => q.id === want);
-      if (t) { goSpot = t; put(h('div.tw-map-go', {}, t.name), t.x, t.z, t.tip, t.go); }
+      if (t) { goSpot = t; goEl = put(h('div.tw-map-go', {}, t.name), t.x, t.z, t.tip, t.go, false, true); }
     }
     // 추적 중인 목표(나침반에 올라 있는 표식)
     // 이 표식은 장소 아이콘 위에 겹쳐 놓인다(가까운 탐험 장소 셋이 늘 그렇다). 그곳의 이름이 붙은 표식이면 말풍선과 누르기를 밑의 아이콘에 맡기고('의뢰 · ' 같은 앞말은 남긴다), 아니면 그 자리에 표식을 찍는다.
@@ -1259,6 +1263,15 @@ export const screensSystem = {
           const size = view.clientWidth || VS, half = (it.w / 2 / size) * 100, halfH = (it.hh / 2 / size) * 100;
           if (half) { it.el.style.left = `${clamp(l, Math.min(half, 50), Math.max(100 - half, 50)).toFixed(2)}%`; it.el.style.top = `${clamp(t, halfH, 100 - halfH).toFixed(2)}%`; }
         }
+      }
+      // 누르라고 한 곳의 이름: 아이콘 위, 아래, 왼쪽, 오른쪽 가운데 그림 안이고 다른 쉼터나 단추를 덮지 않는 자리에 놓는다
+      if (goEl && goEl.style.display !== 'none') {
+        const W = view.clientWidth || VS, H = view.clientHeight || W, w = goEl.offsetWidth || 0, hh = goEl.offsetHeight || 0, [gl, gt] = toPct(goSpot.x, goSpot.z), px = (gl / 100) * W, py = (gt / 100) * H;
+        const bw = (btns.offsetWidth || 0) + 10, bh = (btns.offsetHeight || 0) + 10, cx = clamp(px, w / 2 + 2, Math.max(w / 2 + 2, W - w / 2 - 2));
+        const free = ([x, y]) => x - w / 2 >= 1 && x + w / 2 <= W - 1 && y >= 1 && y + hh <= H - 1 && !(x + w / 2 > W - bw && y + hh > H - bh)
+          && travel.every((q) => { if (q === goSpot) return true; const [ql, qt] = toPct(q.x, q.z); return Math.abs((ql / 100) * W - x) > w / 2 + 7 || (qt / 100) * H < y - 7 || (qt / 100) * H > y + hh + 7; });
+        const at = [[cx, py - 11 - hh], [cx, py + 11], [px - w / 2 - 13, py - hh / 2], [px + w / 2 + 13, py - hh / 2], [cx, H - bh - hh - 2]], [x, y] = at.find(free) || [cx, clamp(at[0][1], 1, Math.max(1, H - hh - 1))];
+        goEl.style.left = `${x.toFixed(1)}px`; goEl.style.top = `${y.toFixed(1)}px`;
       }
       // 표식이 쉼터·전망 지점이나 먼저 그린 표식을 덮으면 바로 곁의 빈자리로 한 칸 비켜 세운다
       const k = pxPerM(), used = travel.map((t) => [t.x * k, t.z * k, 14]);
@@ -1352,8 +1365,8 @@ export const screensSystem = {
     body.appendChild(wrap);
     this._mapView = { me, toPct, redraw, at, ver: -1, key: '' };
     // 처음 열 때, 그리고 내가 화면 밖에 있을 때는 내 자리를 가운데로
-    { const half = 1024 / V.zoom; if (!prev || prev.owner !== game.state) { V.cx = p0.x; V.cz = p0.z; V.zoom = 1.6; } else if (Math.abs(p0.x - V.cx) > half * 0.9 || Math.abs(p0.z - V.cz) > half * 0.9) { V.cx = p0.x; V.cz = p0.z; } }
-    // 누르라고 한 곳이 그림 밖이면, 나와 그곳이 함께 보이게 연다(곳마다 한 번)
+    { const half = 1024 / V.zoom; if (!prev || prev.owner !== game.state) { V.cx = p0.x; V.cz = p0.z; V.zoom = 1.6; } else if (Math.abs(p0.x - V.cx) > half * 0.9 || Math.abs(p0.z - V.cz) > half * 0.9) { V.cx = p0.x; V.cz = p0.z; V.fit = null; } }
+    // 누르라고 한 곳이 그림 밖이면, 나와 그곳이 함께 보이게 연다(곳마다 한 번. 내 자리로 다시 맞춘 뒤에는 새로 센다)
     if (goSpot && V.fit !== goSpot.id) {
       V.fit = goSpot.id;
       const half = 1024 / V.zoom, dx = Math.abs(goSpot.x - p0.x), dz = Math.abs(goSpot.z - p0.z);

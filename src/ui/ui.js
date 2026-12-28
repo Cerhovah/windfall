@@ -24,6 +24,7 @@ export class UI {
     this.subtitleEl = this.root.querySelector('#subtitle');
     this.screenLayer = this.root.querySelector('#screen-layer');
     this.modalLayer = this.root.querySelector('#modal-layer');
+    this.modalLayer.addEventListener('mousedown', (e) => { if (e.target === this.modalLayer) e.preventDefault(); }); // 창 밖을 눌러도 초점은 창에 남는다
     this.fadeEl = this.root.querySelector('#fade');
     this.clickToPlay = this.root.querySelector('#click-to-play');
     this.noticeEl = this.root.querySelector('#ui-notice');
@@ -78,6 +79,7 @@ export class UI {
    * Open a modal. `el` is an HTMLElement (usually .panel). Returns close function.
    * While any modal is open: gameplay input disabled, pointer lock released.
    * opts.onClose called when closed (Esc or close()).
+   * opts.keys: 키보드로도 고른다. 창에 초점을 주고, Tab은 그 창의 단추 사이만 돈다.
    */
   openModal(el, opts = {}) {
     const entry = { el, opts };
@@ -90,7 +92,24 @@ export class UI {
     if (!opts.silent) this.game.audio.sfx('uiOpen');
     const close = () => this.closeModal(entry);
     entry.close = close;
+    if (opts.keys) {
+      el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab') return;
+        const L = [...el.querySelectorAll('button:not(:disabled), input, select, textarea')].filter((q) => q.offsetParent !== null), i = L.indexOf(document.activeElement);
+        e.preventDefault(); e.stopPropagation();
+        if (L.length) L[(i < 0 ? (e.shiftKey ? L.length - 1 : 0) : i + (e.shiftKey ? -1 : 1) + L.length) % L.length].focus();
+      });
+      this.focusPanel(el);
+    }
     return close;
+  }
+
+  /** 창에 초점을 준다: 여기서 Tab을 누르면 그 창의 첫 단추로 간다(초점이 없으면 게임이 Tab을 가져가 키보드로는 고를 수 없다). 첫 단추에 바로 주지는 않는다: 누르고 있던 Enter·Space가 그 단추를 누른다. */
+  focusPanel(el = this.modals[this.modals.length - 1]?.el) {
+    if (!el || typeof el.focus !== 'function') return;
+    if (!el.hasAttribute?.('tabindex')) el.tabIndex = -1;
+    el.style.outline = 'none';
+    el.focus({ preventScroll: true });
   }
 
   closeModal(entry) {
