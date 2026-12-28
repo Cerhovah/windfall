@@ -611,7 +611,7 @@ await t('HUD and photo mode: every weapon has its own icon; chips on paper use a
   const { fontPx } = await import('../src/systems/photo.js'); assert.equal(fontPx('500 10px "Pretendard", sans-serif'), 10); assert.equal(fontPx('12.5px serif'), 12.5);
   const ph = await readSrc('src/systems/photo.js'); assert.ok(!/parseFloat\(ctx\.font\)/.test(ph), '글자 굵기를 크기로 읽지 않는다'); for (const sel of ['.twp-chip', '.twp-chip.on', '.twp-row input[type=text]', '.twp-row select']) { const r = ph.split('\n').find((l) => l.startsWith(sel + ' {')); assert.ok(r && !/color: var\(/.test(r), sel + ': ' + r); }
   const css = await readSrc('src/ui/style.css'), scr = await readSrc('src/ui/screens.css'); assert.ok(/#prompt \{[^}]*word-break: keep-all/.test(css)); assert.ok(/\.tw-pause \{[^}]*overflow-y: auto/.test(scr)); assert.ok(/\.hud\.open \.hud-skill\.maleum[^}]*display: none/.test(css));
-  assert.ok(/> \.wf-perks \.wf-perkcell \{[^}]*animation: wfPerkIn/.test(css) && /@keyframes wfPerkIn[^\n]*pointer-events: none/.test(css), '새로 생긴 특기 카드는 잠깐 눌리지 않는다: 단추마다 걸어야 듣는다');
+  assert.ok(/#ui \.wf-sys \.wf-perkcell \{[^}]*animation: wfPerkIn/.test(css) && /@keyframes wfPerkIn[^\n]*pointer-events: none/.test(css), '새로 생긴 특기 카드는 잠깐 눌리지 않는다: 단추마다 걸어야 듣는다');
   assert.ok(/\.hud-row\.sugar \.lbl \{[^}]*white-space: nowrap/.test(css), '이야기 모드의 당도 이름표는 글자를 140%로 키워도 한 줄이다');
 });
 

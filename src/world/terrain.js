@@ -185,6 +185,7 @@ function seabedApron(material) {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('colorHarvest', new THREE.Float32BufferAttribute(colH, 3)); g.setIndex(idx);
+  g.computeVertexNormals(); // the chunks have normals too: a shared material takes its shader from the first mesh drawn
   const mesh = new THREE.Mesh(g, material);
   mesh.name = 'terrain.apron'; mesh.receiveShadow = true; mesh.visible = false; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false;
   return mesh;

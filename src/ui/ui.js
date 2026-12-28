@@ -114,9 +114,9 @@ export class UI {
   }
 
   /** 창에 초점을 준다: 여기서 Tab을 누르면 그 창의 첫 단추로 간다(초점이 없으면 게임이 Tab을 가져가 키보드로는 고를 수 없다). 첫 단추에 바로 주지는 않는다: 누르고 있던 Enter·Space가 그 단추를 누른다. */
-  focusPanel(el = this.modals[this.modals.length - 1]?.el) {
+  focusPanel(el = this.modals[this.modals.length - 1]?.el, keep = false) { // keep: 같은 쪽을 다시 그렸다. Tab은 눌렀던 자리로 돌아간다
     if (!el || typeof el.focus !== 'function') return;
-    const m = this.modals.find((q) => q.el === el); if (m) m.at = -1;
+    const m = this.modals.find((q) => q.el === el); if (m && !keep) m.at = -1;
     if (!el.hasAttribute?.('tabindex')) el.tabIndex = -1;
     el.style.outline = 'none';
     el.focus({ preventScroll: true });

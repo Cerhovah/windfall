@@ -1580,7 +1580,7 @@ export const screensSystem = {
       this._keyNote = lost.length ? this._lostKeyText(code, lost) : '';
       render();
     };
-    this._capture = (e) => { e.preventDefault(); e.stopPropagation(); if (e.code === 'Escape') this._cancelCapture(cancelled); else done(e.code); };
+    this._capture = (e) => { e.preventDefault(); e.stopPropagation(); if (e.repeat) return; /* 칸을 고른 Enter를 누르고 있다 */ if (e.code === 'Escape') this._cancelCapture(cancelled); else done(e.code); };
     // 마우스 버튼은 이 칸 위에서 눌렀을 때만 건다. 다른 곳을 누르면 취소하고, 그 클릭은 누른 곳에 그대로 넘긴다.
     this._captureM = (e) => {
       if (e.target !== btn && !btn.contains?.(e.target)) { this._cancelCapture(cancelled); return; }

@@ -581,7 +581,7 @@ export const progressSystem = {
   },
   _goalVillage(v, s) { return this._mk('village', v.id, v.name, `마을에 들른다 (${v.name}) · 쉼터와 게시판이 있다`, s); },
   /** 바로 곁에, 지키던 적은 쓰러졌는데 아직 열지 않은 상자(다쳐서 쉼터를 권하는 사이에 풀린 상자를 두고 가게 했다) */
-  _leftOpen(C) { return C.pois.find((P) => P.cleared && !P.opened && P.d <= GOAL.keepOpen * 0.7 && !C.off.includes(P.id)) || null; },
+  _leftOpen(C) { return C.pois.find((P) => P.cleared && !P.opened && !P.active && P.d <= GOAL.keepOpen * (this._goal?.id === P.id ? 1 : 0.7) && !C.off.includes(P.id)) || null; }, // active: 쉬는 사이에 지키는 적이 돌아왔다
   /** 지금 목표를 그대로 둘 때의 번호와 새로 쓴 글. 끝났거나 너무 멀어졌으면 null. */
   _keepGoal(C, G) {
     if (this._leftOpen(C) && G.id !== this._leftOpen(C).id) return null;

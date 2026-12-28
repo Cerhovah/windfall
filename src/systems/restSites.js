@@ -568,7 +568,8 @@ export const restSitesSystem = {
   _fill(items, last) {
     const M = this.menu, had = HAS_DOM && !!M.panel?.contains?.(document.activeElement);
     M.list.replaceChildren(...items); M.foot.replaceChildren(last);
-    if (had) this.game.ui.focusPanel?.(M.panel); // 다시 그리면 눌렀던 단추가 사라진다: 키보드로 이어서 고를 수 있게
+    const same = M.drawn === M.page; M.drawn = M.page;
+    if (had) this.game.ui.focusPanel?.(M.panel, same); // 다시 그리면 눌렀던 단추가 사라진다: 키보드로 이어서 고를 수 있게
   },
   /** 쉼터에서 연 창을 닫으면 쉼터 메뉴로 돌아온다. */
   _reopen(S) { return () => { if (!this.menu && this.game.mode === 'play' && this._here(S)) this.openMenu(S.id); }; },

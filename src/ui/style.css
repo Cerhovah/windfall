@@ -440,7 +440,8 @@ body #wf-combat-fx .wf-combo b { font-size: max(12px, calc(30px * var(--ts))); }
 #ui .wf-sys.wf-level:has(> .wf-perks) > .wf-stats { grid-column: 1; grid-row: 5; }
 #ui .wf-sys.wf-level > .wf-perks { grid-column: 2 !important; grid-row: 5; grid-template-columns: minmax(0, 1fr); align-content: start; }
 /* 카드마다 건다: '#ui button'이 pointer-events를 auto로 두므로 묶음에 걸면 단추는 그대로 눌린다 */
-#ui .wf-sys.wf-level > .wf-perks .wf-perkcell { min-height: 0; border-color: #e0b25a; animation: wfPerkIn .7s ease-out; }
+#ui .wf-sys .wf-perkcell { animation: wfPerkIn .7s ease-out; }
+#ui .wf-sys.wf-level > .wf-perks .wf-perkcell { min-height: 0; border-color: #e0b25a; }
 @keyframes wfPerkIn { 0% { opacity: .3; pointer-events: none; } 99% { opacity: 1; pointer-events: none; } 100% { pointer-events: auto; } }
 /* 창이 열려 있는 동안 첫 조작 안내가 창을 덮지 않는다 */
 #ui:has(#modal-layer.show) .ow-hint { visibility: hidden; }
