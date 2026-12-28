@@ -277,7 +277,7 @@ export const contractsSystem = {
       root.appendChild(h('div.wf-row', {}, h('span.wf-sp'), h('button.wf-btn.main', { onclick: () => close?.() }, '닫기')));
     };
     render();
-    close = g.ui.openModal(root, { onClose: () => opts?.onClose?.() });
+    close = g.ui.openModal(root, { keys: true, onClose: () => opts?.onClose?.() });
     return true;
   },
 

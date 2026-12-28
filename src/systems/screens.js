@@ -410,7 +410,7 @@ export const screensSystem = {
     el.addEventListener('keydown', (e) => { if (e.code === 'Tab') e.preventDefault(); });
     let closed = false;
     return game.ui.openModal(el, {
-      escClose: opts.escClose, silent: opts.silent,
+      escClose: opts.escClose, silent: opts.silent, keys: opts.keys,
       onClose: () => { if (closed) return; closed = true; if (pausing) this._resumeWorld(); if (opts.onClose) opts.onClose(); },
     });
   },
@@ -547,7 +547,7 @@ export const screensSystem = {
       Object.assign(menu.style, how === 'taken' ? { display: 'grid', gridTemplateColumns: '1fr 1fr' } : { display: '', gridTemplateColumns: '' }); // 두 줄로: 720 높이 화면에도 다 들어간다
     };
     this._pauseNote();
-    ref.close = this._open(el, { onClose: () => { this._pauseOpen = false; this._pauseNote = null; } });
+    ref.close = this._open(el, { keys: true, onClose: () => { this._pauseOpen = false; this._pauseNote = null; } });
   },
   /** 일시정지 메뉴 안: 다른 탭이 이 칸을 이어 했다. 그쪽 저장을 불러오거나, 이 탭의 것을 남긴다. */
   _takenCard(done) {
@@ -1264,13 +1264,16 @@ export const screensSystem = {
           if (half) { it.el.style.left = `${clamp(l, Math.min(half, 50), Math.max(100 - half, 50)).toFixed(2)}%`; it.el.style.top = `${clamp(t, halfH, 100 - halfH).toFixed(2)}%`; }
         }
       }
-      // 누르라고 한 곳의 이름: 아이콘 위, 아래, 왼쪽, 오른쪽 가운데 그림 안이고 다른 쉼터나 단추를 덮지 않는 자리에 놓는다
+      // 누르라고 한 곳의 이름: 아이콘 위, 아래, 왼쪽, 오른쪽, 비스듬히 위아래 가운데 그림 안이고 다른 쉼터나 단추를 덮지 않는 자리에 놓는다
       if (goEl && goEl.style.display !== 'none') {
         const W = view.clientWidth || VS, H = view.clientHeight || W, w = goEl.offsetWidth || 0, hh = goEl.offsetHeight || 0, [gl, gt] = toPct(goSpot.x, goSpot.z), px = (gl / 100) * W, py = (gt / 100) * H;
         const bw = (btns.offsetWidth || 0) + 10, bh = (btns.offsetHeight || 0) + 10, cx = clamp(px, w / 2 + 2, Math.max(w / 2 + 2, W - w / 2 - 2));
         const free = ([x, y]) => x - w / 2 >= 1 && x + w / 2 <= W - 1 && y >= 1 && y + hh <= H - 1 && !(x + w / 2 > W - bw && y + hh > H - bh)
           && travel.every((q) => { if (q === goSpot) return true; const [ql, qt] = toPct(q.x, q.z); return Math.abs((ql / 100) * W - x) > w / 2 + 7 || (qt / 100) * H < y - 7 || (qt / 100) * H > y + hh + 7; });
-        const at = [[cx, py - 11 - hh], [cx, py + 11], [px - w / 2 - 13, py - hh / 2], [px + w / 2 + 13, py - hh / 2], [cx, H - bh - hh - 2]], [x, y] = at.find(free) || [cx, clamp(at[0][1], 1, Math.max(1, H - hh - 1))];
+        const up = py - 11 - hh, dn = py + 11, a = w / 2 - 10, b = w / 2 + 8;
+        const at = [[cx, up], [cx, dn], [px - w / 2 - 13, py - hh / 2], [px + w / 2 + 13, py - hh / 2], ...[a, -a, b, -b].flatMap((d) => [[px + d, up], [px + d, dn]])];
+        if (py > H - bh - hh - 40) at.push([cx, H - bh - hh - 2]); // 아이콘이 아래쪽 단추들 사이에 있다
+        const [x, y] = at.find(free) || [cx, clamp(at[0][1], 1, Math.max(1, H - hh - 1))];
         goEl.style.left = `${x.toFixed(1)}px`; goEl.style.top = `${y.toFixed(1)}px`;
       }
       // 표식이 쉼터·전망 지점이나 먼저 그린 표식을 덮으면 바로 곁의 빈자리로 한 칸 비켜 세운다
@@ -1286,6 +1289,7 @@ export const screensSystem = {
       }
       layer.classList.toggle('far', V.zoom < 1.8);
     };
+    if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(() => { if (view.isConnected) layout(); else ro.disconnect(); }); ro.observe(view); } // 창 크기를 바꾸면 이름의 자리도 다시 잰다
     const refreshWp = () => {
       const w = M.waypoint;
       if (w) { wpItem.x = w.x; wpItem.z = w.z; }
@@ -1666,7 +1670,7 @@ export const screensSystem = {
       body.appendChild(h('div.tw-fine', {}, open ? `강화 한 단계마다 무기의 기본 공격력이 +${ITEMDATA.UPGRADE_MAX}까지는 10%, 그 위로는 ${Math.round(ITEMDATA.UPGRADE_AP_STEP_HIGH * 100)}% 오른다(능력치로 붙는 몫은 그대로다). 실패는 없고, 가장 높은 단계는 +${maxLv}이다.` : '강화마다 AP +10%. +3부터는 쇠울음의 신뢰가 필요하다.'));
     };
     const el = h('div.panel.tw.tw-shop.ember', {}, isOpen(game) ? head(cap ? '작업대' : '대장간', cap ? `은화와 재료로 무기를 +${cap}까지 강화한다.` : '은화와 재료로 무기를 강화한다.', ref) : head('쇠말의 대장간', '“…두고 가. 해 지기 전에 와.”', ref), body);
-    ref.close = this._open(el);
+    ref.close = this._open(el, { keys: true });
     render();
     game.events.emit('smith:open', {});
   },
@@ -1764,7 +1768,7 @@ export const screensSystem = {
       }
     };
     const el = h('div.panel.tw.tw-shop.ember', {}, head(opts.title || SHOP_TITLES[village] || SHOP_TITLES.yeommak, isOpen(game) ? '은화로 거래한다.' : '소금으로 거래한다.', ref), body);
-    ref.close = this._open(el);
+    ref.close = this._open(el, { keys: true });
     render();
     game.events.emit('shop:open', { shop: 'native', village });
   },
@@ -1824,7 +1828,7 @@ export const screensSystem = {
       body.appendChild(h('div.tw-fine', {}, '결제된 최대 체력은 되돌아오지 않는다. 원주민이 보고 있을 수 있다.'));
     };
     const el = h('div.panel.tw.tw-shop.sys', {}, head('[안내] 마름 상점', '결제 수단: 최대 체력', ref), body);
-    ref.close = this._open(el);
+    ref.close = this._open(el, { keys: true });
     render();
     game.events.emit('shop:open', { shop: 'maleum' });
   },

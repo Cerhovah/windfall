@@ -352,7 +352,7 @@ export const poisSystem = {
   // ---------------------------------------------------------------- 조회(지도·의뢰)
   /** [{id, type, name, x, z, region, level, discovered, cleared, active, glide}] — active: 지키는 적이 지금 있다. */
   list() {
-    return POIS.map((P) => { const s = this.state(P.id); return { id: P.id, type: P.type, name: P.name, x: P.x, z: P.z, region: P.region, level: P.level, discovered: !!s.d, cleared: !!s.c, active: this.armed(P) && P.type !== 'vista', glide: !!P.glide }; });
+    return POIS.map((P) => { const s = this.state(P.id); return { id: P.id, type: P.type, name: P.name, x: P.x, z: P.z, region: P.region, level: P.level, discovered: !!s.d, cleared: !!s.c, active: this.armed(P) && P.type !== 'vista', glide: !!P.glide, guarded: !!P.guard?.length }; });
   },
   typeInfo(type) { const T = POI_TYPES[type]; return T ? { label: T.label, icon: T.icon, color: T.color, hint: T.hint } : null; },
   types() { return POI_TYPE_ORDER.slice(); },

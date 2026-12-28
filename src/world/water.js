@@ -4,7 +4,7 @@
 // API: setSurge(x,z,r,h,{ease}) local water-level bump (늘봄 해일), clearSurge(), levelAt(x,z),
 //      addPool(x,y,z,r,opts) small reflective basin planes (소금 대야 / 진짜 상태), removePool(mesh), setVisible(v).
 import * as THREE from 'three';
-import { macroData, HALF } from './heightfield.js';
+import { macroData, height, HALF } from './heightfield.js';
 import { restoreMask, openGrade, RESTORE_GLSL, GRADE_GLSL } from './restore.js';
 
 const WAVE_GLSL = `
@@ -37,7 +37,7 @@ void main() {
 const FRAG = `
 uniform float uTime; uniform sampler2D uDepth; uniform vec4 uSurge;
 uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFoam; uniform vec3 uSky; uniform vec3 uSunDir; uniform float uHalf; uniform float uNight;
-uniform vec3 uHarvestDeep; uniform vec3 uHarvestShallow; uniform float uRefl; uniform vec3 uHero; uniform float uClear;
+uniform vec3 uHarvestDeep; uniform vec3 uHarvestShallow; uniform float uRefl; uniform vec3 uHero;
 varying vec3 vWorld; varying float vSurge;
 ${RESTORE_GLSL}
 ${GRADE_GLSL}
@@ -73,7 +73,7 @@ void main() {
   col = mix(col, vec3(l) * vec3(0.95, 0.92, 1.0), m.b * 0.6);
   col *= 1.0 - uNight * 0.6;
   // deep water hides the straight edge where the seabed mesh ends; not right around the hero, or a crest covers the swimmer completely
-  gl_FragColor = vec4(col, mix(0.94, 1.0, smoothstep(14.0, 24.0, depth) * smoothstep(uClear * 0.5, uClear, distance(uHero, vWorld))));
+  gl_FragColor = vec4(col, mix(0.94, 1.0, smoothstep(14.0, 24.0, depth) * smoothstep(9.0, 18.0, distance(uHero, vWorld))));
   #include <fog_fragment>
 }`;
 
@@ -106,6 +106,29 @@ void main() {
   #include <fog_fragment>
 }`;
 
+/**
+ * The seabed beyond the world: the terrain mesh stops at HALF, and a swimmer near the edge saw through the clear water
+ * around him the straight line where it ends (the sky behind it is brighter). A plain dark floor goes on from there.
+ * It starts a little inside and below the edge, so no gap shows at any level of detail.
+ */
+function seabedApron() {
+  const IN = HALF - 6, OUT = HALF + 1500, STEP = 32, v = [], idx = [];
+  const side = (at) => {
+    const n0 = v.length / 3, m = Math.round(2 * IN / STEP);
+    for (let i = 0; i <= m; i++) {
+      const t = -1 + 2 * i / m, [x, z] = at(t * IN, IN), [X, Z] = at(t * OUT, OUT), y = Math.min(-6, height(x, z) - 1.5);
+      v.push(x, y, z, X, y, Z);
+      if (i) { const k = n0 + i * 2; idx.push(k - 2, k - 1, k, k, k - 1, k + 1); }
+    }
+  };
+  side((a, b) => [a, b]); side((a, b) => [-a, -b]); side((a, b) => [b, -a]); side((a, b) => [-b, a]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: '#1f2427', side: THREE.DoubleSide }));
+  m.name = 'water.apron'; m.visible = false; m.frustumCulled = false; m.matrixAutoUpdate = false;
+  return m;
+}
+
 export class Water {
   constructor(scene) {
     this.scene = scene;
@@ -129,7 +152,7 @@ export class Water {
       uHarvestDeep: { value: new THREE.Color('#2f7fa8') }, uHarvestShallow: { value: new THREE.Color('#6fe0d6') },
       uSky: { value: new THREE.Color('#9a978d') }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
       uHalf: { value: HALF }, uNight: { value: 0 }, uRefl: { value: 0.25 },
-      uSurge: { value: new THREE.Vector4(0, 0, 1, 0) }, uHero: { value: new THREE.Vector3(0, 9999, 0) }, uClear: { value: 18 },
+      uSurge: { value: new THREE.Vector4(0, 0, 1, 0) }, uHero: { value: new THREE.Vector3(0, 9999, 0) },
     }]);
     for (const k of ['uRestoreMask', 'uHarvestGlobal', 'uEmberGlobal', 'uBlightGlobal', 'uWorldHalf']) this.uniforms[k] = restoreMask.uniforms[k];
     this.uniforms.uGrade = openGrade.uGrade; this.uniforms.uGradeLift = openGrade.uGradeLift; // shared: the sky writes them
@@ -149,15 +172,17 @@ export class Water {
     this.mesh.renderOrder = 1;
     this.mesh.name = 'water.sea';
     scene.add(this.mesh);
+    this.apron = seabedApron();
+    scene.add(this.apron);
     this.pools = [];
     this._surge = { x: 0, z: 0, r: 1, h: 0, target: 0, ease: 0 };
     this._visible = true;
   }
 
   update(dt, camera, sky, hero = null) {
-    if (hero) { // the clear circle around the swimmer shrinks towards the edge of the seabed mesh: from there the camera looks through it past the edge
+    if (hero) {
       this.uniforms.uHero.value.copy(hero);
-      this.uniforms.uClear.value = 5 + 13 * THREE.MathUtils.smoothstep(HALF - Math.max(Math.abs(hero.x), Math.abs(hero.z)), 130, 260);
+      this.apron.visible = this.mesh.visible && HALF - Math.max(Math.abs(hero.x), Math.abs(hero.z)) < 420; // one draw call, only where it can be seen
     }
     this.uniforms.uTime.value += dt;
     this.mesh.position.set(Math.round(camera.position.x / 20) * 20, 0, Math.round(camera.position.z / 20) * 20);
@@ -248,7 +273,7 @@ export class Water {
   /** Hide/show the sea (interiors). Pools created with {interior:true} stay visible. */
   setVisible(v) {
     this._visible = !!v;
-    this.mesh.visible = !!v;
+    this.mesh.visible = !!v; if (!v) this.apron.visible = false;
     for (const p of this.pools) if (!p.userData.interiorPool) p.visible = !!v;
   }
 }

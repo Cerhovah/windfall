@@ -417,13 +417,13 @@ export const progressSystem = {
   _villageOf(region) { return MAP_VILLAGES.find((v) => { try { return regionAt(v.x, v.z) === region; } catch (_) { return false; } }) || null; },
   /** 마을에 닿는 자리: 그 마을의 쉼터(다가가면 불이 켜지고, 그러면 들른 것이 된다) */
   _villageSite(C, v) { const s = C.sites.find((q) => q.id === VILLAGE_SITE[v.id]); return s || { id: v.id, x: v.x, z: v.z, open: false }; },
-  /** 아직 자리 잡지 않은 지역인가: 가 보지 않았거나, 마을이 있는데 그 지역의 쉼터를 하나도 켜지 않았다(가장자리를 스치거나 장소 하나만 끝낸 지역). 지금 서 있는 지역은 그 마을과 장소가 앞 번호에서 맡는다(kept: 가는 중이면 그대로 둔다). 마을로 가 보려다 막혀 미뤄 두었으면 아니다. */
+  /** 아직 자리 잡지 않은 지역인가: 가 보지 않았거나, 마을이 있는데 그 지역의 쉼터를 하나도 켜지 않았고 할 일이 남았다(가장자리를 스치거나 장소 하나만 끝낸 지역). 지금 서 있는 지역은 그 마을과 장소가 앞 번호에서 맡는다(kept: 가는 중이면 그대로 둔다). 마을로 가 보려다 막혀 미뤄 두었으면 아니다. */
   _newRegion(C, id, kept = false) {
     const v = this._villageOf(id), s = v && this._villageSite(C, v);
     if (s && (C.off.includes(v.id) || C.off.includes('rest.' + s.id))) return false;
     if (!this._knownRegion(C, id)) return true;
     if (id === C.region && !kept) return false;
-    return !!s && !C.sites.some((q) => q.open && regionAt(q.x, q.z) === id);
+    return !!s && !C.sites.some((q) => q.open && regionAt(q.x, q.z) === id) && C.pois.some((P) => P.region === id && !P.cleared);
   },
   _knownRegion(C, id) { return (C.g.state.progress?.regions || []).includes(id); },
   _bossReady(C, id) { return !this.bossDown(id) && !C.off.includes(id) && C.L >= bossLevel(id) - GOAL.bossL && (id !== 'root' || this.abyssOpen()); },
@@ -436,8 +436,8 @@ export const progressSystem = {
    * 권하지 않는 동안에도 HUD의 '쉼터에서 레벨 업' 표시와 한 번 뜨는 알림(_canTick)은 그대로다.
    */
   _restGoal(C, o, rank) {
-    if (C.hurt) { // 병도 체력도 없다: 쉼터부터(눈앞의 상자나 전망은 마저 본다). 켜진 쉼터보다 가까운 새 쉼터가 걸어서 fresh의 1.4배 안에 있으면 그쪽(다가가면 켜진다)
-      const P = o?.kind === 'poi' && C.pois.find((q) => q.id === o.id), safe = P && P.d <= REST.hold && (P.cleared || P.type === 'vista' || P.type === 'chest');
+    if (C.hurt) { // 병도 체력도 없다: 쉼터부터(눈앞의 전망이나, 지키는 적이 없는 상자는 마저 본다). 켜진 쉼터보다 가까운 새 쉼터가 걸어서 fresh의 1.4배 안에 있으면 그쪽(다가가면 켜진다)
+      const P = o?.kind === 'poi' && C.pois.find((q) => q.id === o.id), safe = P && P.d <= REST.hold && (P.cleared || P.type === 'vista' || (P.type === 'chest' && !P.guarded));
       const h = C.sites.find((q) => q.open), nu = C.sites.find((q) => q.d <= REST.fresh * 1.4 && this._freshWay(C, q) && this.regionLevel(regionAt(q.x, q.z)) <= C.L + GOAL.villageL);
       if (nu && !safe && !(h && h.d <= nu.d)) { this._restFrom = nu.d; return this._mkRest(C, nu); }
       if (h && (h.d <= REST.hurt * (this._goal?.hurt ? 1.3 : 1) || typeof C.g.sys.restSites?.fastTravel === 'function') && !safe) { this._restFrom = h.d; return this._mkRest(C, h); }
@@ -451,7 +451,8 @@ export const progressSystem = {
       if ((C.ready < 3 || od <= REST.ahead) && o.kind === 'village' && s.id !== VILLAGE_SITE[o.id] && extra > REST.hold) return null; // 가고 있는 마을에도 쉼터가 있다
       // 이 지역의 새 마을이 멀지 않으면, 그 사이의 장소를 먼저 권하는 동안에도 되돌아가지 않는다(가는 길의 상자 때문에 첫 마을 앞에서 등을 돌렸다)
       const v = s.open && s.d > REST.near && C.region >= 0 ? this._villageOf(C.region) : null, vs = v && !C.off.includes(v.id) ? this._villageSite(C, v) : null;
-      if (vs && vs.id !== s.id && this._freshWay(C, vs) && this.regionLevel(C.region) <= C.L + GOAL.villageL && C.to(vs.x, vs.z).d <= REST.ahead) return null;
+      if (vs && vs.id !== s.id && this._freshWay(C, vs) && this.regionLevel(C.region) <= C.L + GOAL.villageL && C.to(vs.x, vs.z).d <= REST.ahead
+        && (C.dist(o.x, o.z) <= GOAL.keepNear || Math.hypot(o.x - vs.x, o.z - vs.z) <= C.dist(vs.x, vs.z) + REST.hold)) return null; // 먼 할 일이 마을 반대쪽이면 아니다
       if (C.ready === 1 && !(near && onWay)) return null;
       if (!near) {
         // 둘이 쌓였고 쉼터가 다음 할 일보다 가까우면 거기부터(길을 너무 많이 되짚지는 않는다). 가는 길에 들르게 되는 쉼터는 가까워진 다음에
@@ -600,7 +601,7 @@ export const progressSystem = {
     }
     if (G.kind === 'village') {
       const v = MAP_VILLAGES.find((q) => q.id === G.id), s = v && this._villageSite(C, v);
-      return s && !s.open && (d <= GOAL.keepArea || this._villageOf(C.region) === v) ? [d <= GOAL.near ? 2 : 3, G] : null;
+      return s && !s.open && (d <= GOAL.keepArea || this._villageOf(C.region) === v) ? [d <= REST.ahead ? 2 : 3, G] : null; // 다 와 가는 마을은 길에서 벗어난 가까운 장소보다 먼저다
     }
     if (G.kind === 'boss') return this.bossDown(G.id) ? null : [this._bossLate(C, G.id) || (BOSS_REGION[G.id] === C.region || d <= GOAL.keepArea ? 5 : 8), G];
     if (G.kind === 'beacon') { const q = BEACONS.find((b) => 'beacon.' + b.n === G.id); return F[G.id] || !q ? null : [this._beaconLate(C, q) ? 6.5 : 6, G]; }

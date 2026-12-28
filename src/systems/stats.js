@@ -501,7 +501,7 @@ export const statsSystem = {
       root.appendChild(h('div.wf-row', {}, h('span.wf-sp'), h('button.wf-btn', { onclick: () => closeFn && closeFn() }, '나중에 고른다')));
     };
     render();
-    closeFn = g.ui.openModal(root, { onClose: () => opts.onClose?.() });
+    closeFn = g.ui.openModal(root, { keys: true, onClose: () => opts.onClose?.() });
     return true;
   },
   /** 특기 선택 블록(숙성 화면·특기 창 공용): 셋 중 하나를 누르면 바로 정해진다. */
@@ -1031,7 +1031,7 @@ export const statsSystem = {
         h('button.wf-btn.main', { onclick: () => close() }, '닫기')));
     };
     render();
-    closeFn = g.ui.openModal(root, { onClose: () => { this._modal = null; opts.onClose?.(); } });
+    closeFn = g.ui.openModal(root, { keys: true, onClose: () => { this._modal = null; opts.onClose?.(); } });
     this._modal = { root, close };
     return true;
   },
@@ -1234,6 +1234,7 @@ export const statsSystem = {
     render();
     const startLevel = st.ripen;
     closeFn = g.ui.openModal(root, {
+      keys: true,
       onClose: () => {
         this._modal = null;
         if (st.stats.pts > 0) sysLine(g, 'pts', { n: st.stats.pts });

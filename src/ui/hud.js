@@ -288,7 +288,7 @@ export const hudSystem = {
     this._tickCue(0);
   },
   /**
-   * 한 줄 신호의 자리: 다른 글(경험치·은화 줄, 목표 칸, 버프, 알림, 지역 이름, 첫 조작 안내)을 덮으면 그 아래로 내린다. 글자 크기와 창 크기에 따라 자리가 달라 실제로 재서 정한다.
+   * 한 줄 신호의 자리: 다른 글(경험치·은화 줄, 목표 칸, 버프, 알림, 전리품, 지역 이름, 첫 조작 안내)을 덮으면 그 아래로 내린다. 글자 크기와 창 크기에 따라 자리가 달라 실제로 재서 정한다.
    * 주인공이 선 가운데(위에서 45 %)까지는 내려가지 않는다. 자리가 모자라면 목표 칸의 왼쪽으로 비키고, 그래도 모자라면 곧 사라질 지역 이름과 조작 안내 위에 놓고 그쪽을 흐리게 한다(cue-over).
    * 떠 있는 동안에는 위로 올라가지 않는다(C.y: 놓인 높이): 밑의 글이 하나씩 사라질 때마다 위아래로 뛰었다.
    */
@@ -299,7 +299,7 @@ export const hudSystem = {
     const r = el.getBoundingClientRect();
     if (!(r.height > 0)) return;
     const boxes = (sel) => [...root.querySelectorAll(sel)].map((q) => q.getBoundingClientRect()).filter((q) => q.width > 0 && q.height > 0);
-    const stay = boxes('.ow-row, .hud-quest, .hud-buffs .bf'), pass = boxes('.toast'), soft = boxes('#banner.show > div, .ow-hint.on');
+    const stay = boxes('.ow-row, .hud-quest, .hud-buffs .bf'), pass = boxes('.toast, .hud-loot .ll'), soft = boxes('#banner.show > div, .ow-hint.on');
     const hits = (q, dx, dy) => r.left + dx < q.right + 4 && r.right + dx > q.left - 4 && r.top + dy < q.bottom + 4 && r.bottom + dy > q.top - 2;
     const low = (globalThis.innerHeight || 720) * 0.45, from = C.y == null ? 0 : Math.max(0, C.y - r.top);
     const below = (others, dx) => { // others를 모두 비킨 가장 위의 자리. 없으면 null
@@ -339,9 +339,9 @@ export const hudSystem = {
       if (C.deg !== deg) { C.deg = deg; this.cueArrow.style.transform = `rotate(${deg}deg)`; }
     }
     const t = word ? `${C.text} · ${word}` : C.text;
-    if (C.shown !== t) { C.shown = t; this.cueText.textContent = t; }
+    if (C.shown !== t) { C.shown = t; C.placeT = 0; this.cueText.textContent = t; }
     C.placeT = (C.placeT || 0) - dt;
-    if (C.placeT <= 0) { C.placeT = 0.5; this._placeCue(); }
+    if (C.placeT <= 0) { C.placeT = 0.25; this._placeCue(); }
   },
 
   // ------------------------------------------------------------------ 버프 줄
@@ -412,7 +412,7 @@ export const hudSystem = {
     try { const o = game.sys.progress?.isOpenWorld?.(); if (typeof o === 'boolean') open = o; } catch (_) { /* optional */ }
     this._set('open', open, (v) => this.root.classList.toggle('open', v));
     if (this._loot.length && show) this._tickLoot(dt);
-    if (show) this._tickCue(dt);
+    if (show) this._tickCue(dt); else if (this._cue) { this._cue.placeT = 0; this.game.ui?.root?.classList?.remove('cue-over'); } // 가려진 동안에는 다른 글을 흐리게 두지 않는다
     const p = game.player;
     // 몸의 신호(§5.5): 실제 체력 기준. 모드와 무관하게 플레이 중이면 갱신
     const realFrac = p.hpMax > 0 ? p.hp / p.hpMax : 1;
