@@ -514,7 +514,7 @@ export const statsSystem = {
       : `[안내] 특기 하나를 고릅니다. 숙성 ${PERK_EVERY}단계마다 하나씩, 고르면 바꿀 수 없습니다.${K.pending > 1 ? ` (남은 선택 ${K.pending})` : ''}`));
     const grid = h('div.wf-perks');
     for (const p of list) {
-      grid.appendChild(h('button.wf-cell.wf-perkcell', { onclick: () => { if (this.pickPerk(p.id)) { rerender(); after?.(); } } },
+      grid.appendChild(h('button.wf-cell.wf-perkcell', { onclick: (e) => { const el = e?.currentTarget; if (el && typeof getComputedStyle === 'function' && getComputedStyle(el).pointerEvents === 'none') return; /* 막 나타난 카드: 마우스처럼 키보드로도 아직 고르지 못한다 */ if (this.pickPerk(p.id)) { rerender(); after?.(); } } },
         h('span.k', {}, '특기'), h('span.nm', {}, p.name), h('span.b', {}, p.text)));
     }
     root.appendChild(grid);

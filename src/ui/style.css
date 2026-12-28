@@ -406,7 +406,7 @@ body #wf-combat-fx .wf-combo { font-size: max(12px, calc(14px * var(--ts))); }
 body #wf-combat-fx .wf-combo b { font-size: max(12px, calc(30px * var(--ts))); }
 
 /* 쉼터에서 여는 창(레벨 업·숙성·계약·특기, stats.js가 넣는 .wf-*): 색은 그 파일 것이고 글자 크기만 설정을 따른다 */
-#ui .wf-sys { font-size: max(12px, calc(14px * var(--ts))); width: min(calc(780px * var(--tb)), 94vw); word-break: keep-all; }
+#ui .wf-sys { font-size: max(12px, calc(14px * var(--ts))); scroll-padding-bottom: calc(66px * var(--ts, 1)); width: min(calc(780px * var(--tb)), 94vw); word-break: keep-all; }
 #ui .wf-sys h3 { font-size: max(12px, calc(15px * var(--ts))); }
 #ui .wf-sys.wf-level { width: min(calc(640px * var(--tb)), 94vw); }
 #ui .wf-sys.wf-level h3 { font-size: max(12px, calc(20px * var(--ts))); }

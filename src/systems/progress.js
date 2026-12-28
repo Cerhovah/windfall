@@ -504,7 +504,8 @@ export const progressSystem = {
   },
   /** 레벨 업 다음의 것들(번호 2부터). */
   _nextBest(C) {
-    const { L } = C;
+    const { L } = C, box = this._leftOpen(C);
+    if (box) return [1.1, this._goalPoi(box)];
     // 활공해야 닿는 장소는 걸어서 닿는 장소가 없을 때만
     const left = C.pois.filter((P) => !P.cleared && !C.off.includes(P.id)).sort((a, b) => (a.glide ? 1 : 0) - (b.glide ? 1 : 0) || a.d - b.d);
     const easy = left.filter((P) => P.level <= L + GOAL.poiL);
@@ -579,8 +580,11 @@ export const progressSystem = {
     return [1.2, this._mk('smith', T.id, VILLAGE_SMITH[T.id].name, `무기를 강화한다 (${VILLAGE_SMITH[T.id].name})`, at)];
   },
   _goalVillage(v, s) { return this._mk('village', v.id, v.name, `마을에 들른다 (${v.name}) · 쉼터와 게시판이 있다`, s); },
+  /** 바로 곁에, 지키던 적은 쓰러졌는데 아직 열지 않은 상자(다쳐서 쉼터를 권하는 사이에 풀린 상자를 두고 가게 했다) */
+  _leftOpen(C) { return C.pois.find((P) => P.cleared && !P.opened && P.d <= GOAL.keepOpen * 0.7 && !C.off.includes(P.id)) || null; },
   /** 지금 목표를 그대로 둘 때의 번호와 새로 쓴 글. 끝났거나 너무 멀어졌으면 null. */
   _keepGoal(C, G) {
+    if (this._leftOpen(C) && G.id !== this._leftOpen(C).id) return null;
     const d = C.dist(G.x, G.z), F = C.g.state.flags || {};
     if (G.kind === 'board' || G.kind === 'smith') { const w = this._visitGoal(C); return w && w[1].kind === G.kind && w[1].id === G.id ? w : null; }
     if (G.kind === 'rest' && G.hurt) { // 켜지 않은 쉼터는 갈 수 있고, 켜진 것이 더 가까워지지 않은 동안만

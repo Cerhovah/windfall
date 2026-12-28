@@ -558,8 +558,9 @@ export const screensSystem = {
     return h('div.tw-card', { style: { marginBottom: '.7em' } },
       h('div.tw-desc', {}, '다른 탭에서 이 기록을 이어 했다. 어느 쪽을 남길지 고른다.'),
       line ? h('div.tw-sub', {}, line) : null,
-      h('button.btn.sm.accent', { onclick: () => {
+      h('button.btn.sm.accent', { onclick: async () => {
         sfx(game, 'ui');
+        if (!await this.confirm({ text: '다른 탭의 저장을 불러온다. 이 탭에서 한 것은 사라진다.', yes: '불러오기', danger: true })) return;
         // 타이틀에서 이어하기를 누른 것과 같은 길
         this.returnToTitle(); T?.continueSlot?.(slot);
       } }, '다른 탭의 저장 불러오기'),
@@ -678,7 +679,7 @@ export const screensSystem = {
       jobSec, ksSec, dexSec);
     const el = h('div.panel.tw.tw-journal', {}, head('의뢰서', '', ref), body, h('div.tw-foot', {}, h('span', {}, h('span.key', {}, this._k('journal')), ' 닫기')));
     this._journal = { el };
-    ref.close = this._open(el, { onClose: () => { this._journal = null; } });
+    ref.close = this._open(el, { keys: true, onClose: () => { this._journal = null; } });
     this._journal.close = ref.close;
   },
 
@@ -1268,12 +1269,13 @@ export const screensSystem = {
       if (goEl && goEl.style.display !== 'none') {
         const W = view.clientWidth || VS, H = view.clientHeight || W, w = goEl.offsetWidth || 0, hh = goEl.offsetHeight || 0, [gl, gt] = toPct(goSpot.x, goSpot.z), px = (gl / 100) * W, py = (gt / 100) * H;
         const bw = (btns.offsetWidth || 0) + 10, bh = (btns.offsetHeight || 0) + 10, cx = clamp(px, w / 2 + 2, Math.max(w / 2 + 2, W - w / 2 - 2));
-        const free = ([x, y]) => x - w / 2 >= 1 && x + w / 2 <= W - 1 && y >= 1 && y + hh <= H - 1 && !(x + w / 2 > W - bw && y + hh > H - bh)
-          && travel.every((q) => { if (q === goSpot) return true; const [ql, qt] = toPct(q.x, q.z); return Math.abs((ql / 100) * W - x) > w / 2 + 7 || (qt / 100) * H < y - 7 || (qt / 100) * H > y + hh + 7; });
+        const covers = ([x, y]) => travel.reduce((n, q) => { if (q === goSpot) return n; const [ql, qt] = toPct(q.x, q.z), X = (ql / 100) * W, Y = (qt / 100) * H; return n + (Math.abs(X - x) <= w / 2 + 7 && Y >= y - 7 && Y <= y + hh + 7 ? 1 : 0); }, 0);
+        const inside = ([x, y]) => x - w / 2 >= 1 && x + w / 2 <= W - 1 && y >= 1 && y + hh <= H - 1 && !(x + w / 2 > W - bw && y + hh > H - bh);
         const up = py - 11 - hh, dn = py + 11, a = w / 2 - 10, b = w / 2 + 8;
         const at = [[cx, up], [cx, dn], [px - w / 2 - 13, py - hh / 2], [px + w / 2 + 13, py - hh / 2], ...[a, -a, b, -b].flatMap((d) => [[px + d, up], [px + d, dn]])];
         if (py > H - bh - hh - 40) at.push([cx, H - bh - hh - 2]); // 아이콘이 아래쪽 단추들 사이에 있다
-        const [x, y] = at.find(free) || [cx, clamp(at[0][1], 1, Math.max(1, H - hh - 1))];
+        const ok = at.filter(inside).map((q) => [covers(q), q]).sort((q, r) => q[0] - r[0])[0]; // 빈자리가 없으면 가장 적게 덮는 자리
+        const [x, y] = ok ? ok[1] : [cx, clamp(at[0][1], 1, Math.max(1, H - hh - 1))];
         goEl.style.left = `${x.toFixed(1)}px`; goEl.style.top = `${y.toFixed(1)}px`;
       }
       // 표식이 쉼터·전망 지점이나 먼저 그린 표식을 덮으면 바로 곁의 빈자리로 한 칸 비켜 세운다
@@ -1456,7 +1458,7 @@ export const screensSystem = {
             this._keyNote = '';
             render();
           } }, '처음 값으로')));
-      ref.close = this._open(el, { onClose: () => { this._cancelCapture(); this._setTab = st.tab; game.saveSettings(); resolve(); } });
+      ref.close = this._open(el, { keys: true, onClose: () => { this._cancelCapture(); this._setTab = st.tab; game.saveSettings(); resolve(); } });
       render();
     });
   },
@@ -1624,7 +1626,7 @@ export const screensSystem = {
     const el = h('div.panel.tw.tw-controls', {}, head('조작', '공격과 구르기 입력은 0.25초 동안 기억된다.', ref),
       h('div.tw-body', {}, h('div.tw-keys', {}, ...rows.map(([a, k]) => h('div.tw-key-row', {}, h('span.nm', {}, a), h('span.k', {}, k)))),
         !isOpen(game) && !game.player?.abilities?.cloak ? null : h('div.tw-row.tw-glide', {}, h('span.lbl', {}, '활공'), h('span.val', {}, `공중에서 ${this._k('jump')} 키로 날개를 펴고 접는다. 아무것도 누르지 않으면 가장 멀리 난다. ${move[inv ? 2 : 0]} 급강하, ${move[inv ? 0 : 2]} 감속, ${move[1]} · ${move[3]} 방향.`))));
-    ref.close = this._open(el, { onClose: () => { this._sheetClose = null; } });
+    ref.close = this._open(el, { keys: true, onClose: () => { this._sheetClose = null; } });
     this._sheetClose = ref.close;
   },
 

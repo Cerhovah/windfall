@@ -166,6 +166,31 @@ function gridIndex(n) {
 }
 const byD = (a, b) => a.d - b.d;
 
+/**
+ * The seabed beyond the world: the chunks stop at HALF, and a swimmer near the edge saw through the clear water around him
+ * the straight line where they end (the sky behind it is brighter). A floor in the same material and colours goes on from there.
+ * It starts a little inside and below everything the chunks can show at the edge, so no gap opens at any level of detail.
+ */
+function seabedApron(material) {
+  const IN = HALF - 6, OUT = HALF + 1500, STEP = 16, pos = [], col = [], colH = [], idx = [], c = new THREE.Color(), ch = new THREE.Color();
+  for (const at of [(a, b) => [a, b], (a, b) => [-a, -b], (a, b) => [b, -a], (a, b) => [-b, a]]) { // each runs so that the faces look up
+    const n0 = pos.length / 3, m = Math.round(2 * IN / STEP), low = [];
+    for (let i = 0; i <= m; i++) { const t = -IN + 2 * IN * i / m; low.push(Math.min(...[IN, HALF].flatMap((r) => [-8, 0, 8].map((d) => { const [x, z] = at(t + d, r); return height(x, z); })))); }
+    for (let i = 0; i <= m; i++) {
+      const t = -1 + 2 * i / m, [x, z] = at(t * IN, IN), [X, Z] = at(t * OUT, OUT), y = Math.min(-6, low[Math.max(0, i - 1)], low[i], low[Math.min(m, i + 1)]) - 1.5;
+      terrainColor(x, z, y, 1, c, ch);
+      pos.push(x, y, z, X, y, Z); col.push(c.r, c.g, c.b, c.r, c.g, c.b); colH.push(ch.r, ch.g, ch.b, ch.r, ch.g, ch.b);
+      if (i) { const k = n0 + i * 2; idx.push(k - 2, k - 1, k, k, k - 1, k + 1); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('colorHarvest', new THREE.Float32BufferAttribute(colH, 3)); g.setIndex(idx);
+  const mesh = new THREE.Mesh(g, material);
+  mesh.name = 'terrain.apron'; mesh.receiveShadow = true; mesh.visible = false; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false;
+  return mesh;
+}
+const APRON_NEAR = 420; // m from the edge: drawn (one call) only where it can be seen
+
 export class Terrain {
   constructor(scene) {
     this.scene = scene;
@@ -173,6 +198,8 @@ export class Terrain {
     this.group.name = 'terrain';
     scene.add(this.group);
     this.material = patchRestore(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), { harvestAttr: true });
+    this.apron = seabedApron(this.material);
+    this.group.add(this.apron);
     this.chunks = [];
     this.nodes = []; // every node, children before parents
     const top = LEVELS.length - 1, tsize = LEVELS[top].size, tcount = 2 * HALF / tsize;
@@ -376,6 +403,7 @@ export class Terrain {
 
   update(camX, camZ) {
     if (!this.group.visible) return;
+    this.apron.visible = HALF - Math.max(Math.abs(camX), Math.abs(camZ)) < APRON_NEAR;
     // settled and the camera moved < 1 m: nothing can change (LOD/merge hysteresis is 24 m)
     const mx = camX - this._lastX, mz = camZ - this._lastZ, m2 = mx * mx + mz * mz;
     if (this._settled && m2 < 1) return;

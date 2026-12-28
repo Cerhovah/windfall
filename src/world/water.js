@@ -4,7 +4,7 @@
 // API: setSurge(x,z,r,h,{ease}) local water-level bump (늘봄 해일), clearSurge(), levelAt(x,z),
 //      addPool(x,y,z,r,opts) small reflective basin planes (소금 대야 / 진짜 상태), removePool(mesh), setVisible(v).
 import * as THREE from 'three';
-import { macroData, height, HALF } from './heightfield.js';
+import { macroData, HALF } from './heightfield.js';
 import { restoreMask, openGrade, RESTORE_GLSL, GRADE_GLSL } from './restore.js';
 
 const WAVE_GLSL = `
@@ -106,29 +106,6 @@ void main() {
   #include <fog_fragment>
 }`;
 
-/**
- * The seabed beyond the world: the terrain mesh stops at HALF, and a swimmer near the edge saw through the clear water
- * around him the straight line where it ends (the sky behind it is brighter). A plain dark floor goes on from there.
- * It starts a little inside and below the edge, so no gap shows at any level of detail.
- */
-function seabedApron() {
-  const IN = HALF - 6, OUT = HALF + 1500, STEP = 32, v = [], idx = [];
-  const side = (at) => {
-    const n0 = v.length / 3, m = Math.round(2 * IN / STEP);
-    for (let i = 0; i <= m; i++) {
-      const t = -1 + 2 * i / m, [x, z] = at(t * IN, IN), [X, Z] = at(t * OUT, OUT), y = Math.min(-6, height(x, z) - 1.5);
-      v.push(x, y, z, X, y, Z);
-      if (i) { const k = n0 + i * 2; idx.push(k - 2, k - 1, k, k, k - 1, k + 1); }
-    }
-  };
-  side((a, b) => [a, b]); side((a, b) => [-a, -b]); side((a, b) => [b, -a]); side((a, b) => [-b, a]);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: '#1f2427', side: THREE.DoubleSide }));
-  m.name = 'water.apron'; m.visible = false; m.frustumCulled = false; m.matrixAutoUpdate = false;
-  return m;
-}
-
 export class Water {
   constructor(scene) {
     this.scene = scene;
@@ -172,18 +149,13 @@ export class Water {
     this.mesh.renderOrder = 1;
     this.mesh.name = 'water.sea';
     scene.add(this.mesh);
-    this.apron = seabedApron();
-    scene.add(this.apron);
     this.pools = [];
     this._surge = { x: 0, z: 0, r: 1, h: 0, target: 0, ease: 0 };
     this._visible = true;
   }
 
   update(dt, camera, sky, hero = null) {
-    if (hero) {
-      this.uniforms.uHero.value.copy(hero);
-      this.apron.visible = this.mesh.visible && HALF - Math.max(Math.abs(hero.x), Math.abs(hero.z)) < 420; // one draw call, only where it can be seen
-    }
+    if (hero) this.uniforms.uHero.value.copy(hero);
     this.uniforms.uTime.value += dt;
     this.mesh.position.set(Math.round(camera.position.x / 20) * 20, 0, Math.round(camera.position.z / 20) * 20);
     this.uniforms.uSky.value.copy(sky.colors.bottom).lerp(sky.colors.top, 0.3);
@@ -273,7 +245,7 @@ export class Water {
   /** Hide/show the sea (interiors). Pools created with {interior:true} stay visible. */
   setVisible(v) {
     this._visible = !!v;
-    this.mesh.visible = !!v; if (!v) this.apron.visible = false;
+    this.mesh.visible = !!v;
     for (const p of this.pools) if (!p.userData.interiorPool) p.visible = !!v;
   }
 }

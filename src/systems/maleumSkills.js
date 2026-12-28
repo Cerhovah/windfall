@@ -111,7 +111,7 @@ export const maleumSkillsSystem = {
     sysLine(g, [`[안내] 마름 스킬 하사 대상입니다: '${S.name}'.`, `[통지] 마름 스킬 하사: '${S.name}'.`, `[수확] 받아라. '${S.name}'.`]);
     let close = null;
     let answered = false;
-    const root = h('div.wf-sys',
+    const root = h('div.wf-sys', {},
       h('h3', {}, '[안내] 마름 스킬 하사'),
       h('div.wf-line', {}, `'${S.name}'`),
       h('div.wf-line.wf-dim', {}, S.text),
@@ -121,7 +121,7 @@ export const maleumSkillsSystem = {
       h('div.wf-row', {},
         h('button.wf-btn.main', { onclick: () => { answered = true; this.grant(id); close?.(); } }, '수령'),
         h('button.wf-btn', { onclick: () => { answered = true; this.refuse(level); close?.(); } }, '거절')));
-    close = g.ui.openModal(root, { escClose: false, onClose: () => { if (!answered && !g._quitting) this.refuse(level); } });
+    close = g.ui.openModal(root, { escClose: false, keys: true, onClose: () => { if (!answered && !g._quitting) this.refuse(level); } });
     return true;
   },
   refuse(level) {

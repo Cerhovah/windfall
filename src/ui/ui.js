@@ -101,11 +101,16 @@ export class UI {
   _tab(e) {
     const top = this.modals[this.modals.length - 1];
     if (e.key !== 'Tab' || !top?.opts.keys || e.altKey || e.ctrlKey || e.metaKey) return;
-    const L = [...top.el.querySelectorAll('button:not(:disabled), input, select, textarea')].filter((q) => q.offsetParent !== null), i = L.indexOf(document.activeElement);
+    if (this.game.sys?.screens?._capture) return; // 새 키를 기다리는 중: 그 키가 Tab일 수 있다
+    const all = [...top.el.querySelectorAll('button, input, select, textarea')].filter((q) => q.offsetParent !== null), L = all.filter((q) => !q.disabled), i = L.indexOf(document.activeElement);
     e.preventDefault(); e.stopPropagation();
     if (!L.length) return;
-    const n = i >= 0 ? (i + (e.shiftKey ? -1 : 1) + L.length) % L.length : top.at >= 0 ? Math.min(top.at, L.length - 1) : e.shiftKey ? L.length - 1 : 0;
-    top.at = n; L[n].focus();
+    let to = L[i >= 0 ? (i + (e.shiftKey ? -1 : 1) + L.length) % L.length : e.shiftKey ? L.length - 1 : 0];
+    if (i < 0 && top.at >= 0) { // 눌러서 다시 그려졌다: 같은 단추로. 그 단추를 더 누를 수 없거나 단추의 수가 달라졌으면 닫는 단추로(Enter, Tab을 거듭 누르던 손이 옆의 물건을 사거나 특기를 고른다)
+      const same = all.length === top.n && all[top.at];
+      to = same && !same.disabled ? same : L.find((q) => /^(?:×|닫기|떠나기|돌아가기|나중에 고른다)$/.test(q.textContent.trim())) || L[0];
+    }
+    top.at = all.indexOf(to); top.n = all.length; to.focus();
   }
 
   /** 창에 초점을 준다: 여기서 Tab을 누르면 그 창의 첫 단추로 간다(초점이 없으면 게임이 Tab을 가져가 키보드로는 고를 수 없다). 첫 단추에 바로 주지는 않는다: 누르고 있던 Enter·Space가 그 단추를 누른다. */
@@ -125,7 +130,7 @@ export class UI {
     if (!entry.opts.silent) this.game.audio.sfx('uiClose');
     if (entry.opts.onClose) entry.opts.onClose();
     const top = this.modals[this.modals.length - 1];
-    if (top?.opts.keys && !top.el.contains?.(document.activeElement)) this.focusPanel(top.el);
+    if (top && !top.el.contains?.(document.activeElement)) this.focusPanel(top.el);
     if (!this.modals.length) {
       this.modalLayer.classList.remove('show');
       this.game.input.enabled = true;
